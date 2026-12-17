@@ -23,40 +23,31 @@ Static here means Titan modules, not necessarily libc or platform libraries. Kee
 
 The bootstrap knows only the small, versioned engine entry contract and the OS calls needed to load an image. It doesn't know the module graph, registry layout, allocator, platform resources or frame loop. Static and regular dynamic builds call the linked engine entry point directly and omit the replacement machinery.
 
-**The engine is itself a reloadable module.** It runs the main loop, detects new builds and manages all other modules, including memory, platform, jobs, audio, graphics, physics and gameplay. It creates the state root on first entry, resumes it on subsequent entries and tears it down on exit. Module handles, API slots and state live in persistent storage reachable from the root, never in the engine image. Replacing the engine need not reload its children.
+**The engine is itself a reloadable module.** It runs the main loop. Reload is currently manual; later the engine will detect new builds and manage other modules, including memory, platform, jobs, audio, graphics, physics and gameplay. It creates the state root on first entry, resumes it on subsequent entries and tears it down on exit. Module handles, API slots and state live in persistent storage reachable from the root, never in the engine image. Replacing the engine need not reload its children.
 
 There are two reload paths:
 
 - **Ordinary module:** the running engine swaps just that module between frames. The bootstrap never regains control.
-- **Engine itself:** the engine stops work at a safe point and returns to the bootstrap with the root and a reload request identifying the candidate. The bootstrap opens the candidate alongside the old engine, checks the entry ABI and asks the candidate to validate the opaque state without modifying it. On failure it closes the candidate and re-enters the old engine. On success it retires the old image and enters the new engine with the same root. Neither path reruns startup. The engine never unloads itself from its own call stack.
+- **Engine itself:** the engine stops work between ticks and returns `ENGINE_RELOAD` to the bootstrap, retaining the opaque root. The bootstrap opens the latest `libtitan_engine.so` alongside the old engine, checks the entry ABI and asks the candidate to validate the opaque state without modifying it. On failure it closes the candidate and re-enters the old engine. On success it retires the old image and enters the new engine with the same root. Neither path reruns startup. The engine never unloads itself from its own call stack.
 
 ## Cross-module calls in hot mode
 
-The engine allocates a stable `PhysicsApi` slot in the persistent registry. Gameplay receives a pointer to that slot when bound. Its forwarding code is part of gameplay itself, **not** a permanent dispatch library. Gameplay doesn't link against any generation of physics. The engine opens `physics.<generation>.so` with `RTLD_NOW | RTLD_LOCAL` and resolves one query symbol with `dlsym`.
+The engine allocates a stable `titan_physics_api` slot in the persistent registry. Gameplay receives a pointer to that slot when bound. Its forwarding code is part of gameplay itself, **not** a permanent dispatch library. Gameplay doesn't link against any generation of physics. The engine opens `physics.<generation>.so` with `RTLD_NOW | RTLD_LOCAL` and resolves one query symbol with `dlsym`.
 
 ```c
 // Public physics.h — unchanged for all consumers.
+#include "titan.h"
 typedef struct PhysicsWorld PhysicsWorld;
-void physics_step(PhysicsWorld *world, float dt);
-
-// Private reload interface shared by the engine, consumer and provider.
-typedef struct PhysicsApi {
-    void (*step)(PhysicsWorld *world, float dt);
-} PhysicsApi;
-
-// Hot-only binding compiled into each consumer, with module-local visibility.
-static const PhysicsApi *physics;
-void bind_physics(const PhysicsApi *slot) { physics = slot; }
-void physics_step(PhysicsWorld *world, float dt) {
-    physics->step(world, dt);
-}
+TITAN_API void physics_step(PhysicsWorld *world, float dt);
 ```
 
-In physics, implement `static void step(...)` once. Normal builds expose `physics_step(...)` calling `step`. Hot builds instead export `physics_get_api(...)`, filling a caller-provided table with `step`. Don't export another `physics_step` from the hot provider: same-named ELF symbols can bind to the wrong generation. Keep the query side-effect-free, including library constructors. No global symbol lookup or `-rdynamic` required.
+Implement `physics_step` once as an ordinary C function. In hot builds `misc/bindings.py` scans only `TITAN_API` prototypes and generates a table, a `titan_physics_get_api` query and a wrapper compiled into each consumer. The generated names header gives implementations and wrappers distinct module-specific symbols even on TinyCC. Static and dynamic builds skip generation entirely.
+
+The query checks the ordered signature fingerprint and table size before filling caller-provided storage. This doesn't detect changes behind typedefs or validate persistent state. Keep the query side-effect-free, including library constructors. No global symbol lookup or `-rdynamic` required.
 
 **On reload, replace the contents of the slot, not its address.** Slots must never move when the registry grows. A consumer can keep the slot pointer across provider or engine swaps, but must bind its own imports again when the consumer itself reloads. Don't cache individual function pointers across swaps. Even a forwarding wrapper becomes invalid when its consumer unloads.
 
-The cost is an extra call through dispatch in hot builds, plus one forwarding definition per public function. Keep tight loops inside modules and expose operations on batches. Handwrite the first API. Once a second module repeats the boilerplate, use one signature list per module to emit declarations, wrappers and table entries, rather than maintaining parallel signatures or parsing arbitrary C headers.
+The cost is an extra call through dispatch in hot builds, plus one forwarding definition per public function. Keep tight loops inside modules and expose operations on batches. The marked prototypes are the single source of truth. Keep the supported declaration syntax small rather than building a general C parser.
 
 ## Ownership and reload rules
 
@@ -66,7 +57,7 @@ The cost is an extra call through dispatch in hot builds, plus one forwarding de
 
 Reload only between frames, initially on one thread:
 
-1. Link to a temporary file and publish a complete artifact by atomic rename on the same filesystem. Load an immutable, uniquely named generation. Never truncate a mapped library. A failed link publishes nothing.
+1. Link to a temporary file and publish a complete artifact by atomic rename on the same filesystem. On Linux, pin the published inode with an open descriptor until `dlclose`, and load through `/proc/self/fd/<fd>` so the live and candidate paths differ. Compare device and inode before `dlopen` to skip unchanged builds. Never truncate a mapped library. A failed link publishes nothing.
 2. Open the candidate alongside the current generation. Query into a temporary table. If loading or validation fails, discard the candidate, log why, and continue with the old code and untouched state.
 3. Ensure no calls or queued work can run old code. Replace the live table and handle, then close the old handle. Resume with the same state. A struct copy is **not** thread synchronization; introduce a job barrier before adding workers or asynchronous callbacks.
 
@@ -75,13 +66,14 @@ This protects against failed builds, loads and compatibility checks, not crashes
 ## Implementation order
 
 1. **Build graph.** Extend `configure.py` and keep Ninja. Describe each module by name, sources, direct dependencies and whether it's reloadable. Generate separate `build/{static,dynamic,hot}/` paths and Ninja aliases. Keep self-regeneration, add header depfiles, separate compile/link flags, and support compiler overrides. Probe TinyCC by building and running a small shared-library test on native targets; don't pass it the release flags.
-2. **Static and dynamic baseline.** Replace hello-world with a headless engine, gameplay and physics counter. Gameplay calls the same public function in both builds. Verify equal results and inspect the dynamic dependencies. No graphics, ECS or watcher yet.
+2. **Static and dynamic baseline.** Run the same headless engine counter through the linked entry point in both builds. Verify equal results and inspect the dynamic dependencies.
 3. **Bootstrap and engine swap.** Implement the opaque root and versioned entry contract. Manually replace the running engine, then reject an incompatible engine and resume the previous one. Verify the counter survives both transitions and startup runs only once.
-4. **Independent module swaps.** Add the persistent registry, consumer bindings and versioned module queries. Swap physics without reloading gameplay. Verify gameplay has no link-time dependency on physics or a permanent dispatch library. Swap the engine again with both modules live, then reload gameplay and verify its imports are rebound.
-5. **Iteration loop.** Publish generations after successful Ninja links; have the engine poll a completion marker before adding a filesystem watcher. Repeat swaps, test missing exports and broken builds, clean up old artifacts and automate repetitive bindings.
+4. **Independent module swaps.** Split gameplay and physics out of the headless counter. Add a persistent registry that uses the generated consumer bindings and versioned module queries. Swap physics without reloading gameplay. Verify gameplay has no link-time dependency on physics or a permanent dispatch library. Swap the engine again with both modules live, then reload gameplay and verify its imports are rebound.
+5. **Iteration loop.** Publish generations after successful Ninja links; have the engine poll a completion marker before adding a filesystem watcher. Repeat swaps, test missing exports and broken builds, and clean up old artifacts.
 
 ## Acceptance tests
 
 - **Baseline:** without swaps, all three modes produce `1, 2, 3`. Run with TinyCC and the system compiler where available.
-- **Physics:** start at zero. Tick with `+1`, swap to `+10`, tick, reject a `+100` build with a different state schema, tick again. Expect `1, 11, 21` in one process with one gameplay load.
-- **Engine:** continue from `21`. Replace the engine and tick, then reject an incompatible engine and tick. Expect `31, 41` with the same root, physics and gameplay generations, and no repeated initialization. Verify the new engine can still reload physics afterward.
+- **Engine (implemented):** after an unchanged reload, tick once. Swap to `+10`, then try an incompatible state version, a missing query symbol and a missing file. Finally swap back to `+1`. Expect `1, 11, 21, 31, 41, 42` in one process.
+- **Physics (planned):** start at zero. Tick with `+1`, swap to `+10`, tick, reject a `+100` build with a different state schema, tick again. Expect `1, 11, 21` in one process with one gameplay load.
+- **Engine with live children (planned):** continue from `21`. Replace the engine and tick, then reject an incompatible engine and tick. Expect `31, 41` with the same root, physics and gameplay generations, and no repeated initialization. Verify the new engine can still reload physics afterward.

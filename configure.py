@@ -18,13 +18,16 @@ from misc import ninja_syntax as ninja
 class Module:
     sources: tuple[str, ...]
     deps: tuple[str, ...] = ()
+    api: str = ""
 
 
 # Only the executable stays resident in hot builds.
 MODULES = {
-    "hello": Module(("hello.c",)),
+    "engine": Module(("src/engine/engine.c",), api="src/engine/engine.h"),
 }
-EXECUTABLE = Module(("main.c",), deps=("hello",))
+EXECUTABLE = Module(("src/bootstrap/main.c",), deps=("engine",))
+# Test-only generations, built by `ninja check` without touching the live library.
+TEST_ENGINES = {"step": "ENGINE_STEP=10", "schema": "ENGINE_STATE_VERSION=2"}
 MODES = ("static", "dynamic", "hot")
 
 
@@ -86,7 +89,7 @@ def write_mode(w, mode, compiler, profile, lto):
     cc = shell([compiler.command])
     out = f"build/{mode}"
     debug = profile == "debug" or (profile is None and mode != "static")
-    cflags = ["-std=c11", "-Wall", "-Wextra", f"-DTITAN_{mode.upper()}"]
+    cflags = ["-std=c11", "-Wall", "-Wextra", "-I.", f"-DTITAN_{mode.upper()}"]
     cflags.append("-MD" if compiler.tiny else "-MMD")
     ldflags = []
     if debug:
@@ -103,12 +106,37 @@ def write_mode(w, mode, compiler, profile, lto):
     if mode != "static":
         ldflags += [f"-L{out}", "-Wl,-rpath=$ORIGIN"]
 
-    def compile_objects(name, module, shared=False):
+    generated = f"{out}/generated"
+    if mode == "hot":
+        for name, module in MODULES.items():
+            outputs = [f"{generated}/{name}_{suffix}" for suffix in
+                       ("names.h", "api.h", "provider.c", "imports.c")]
+            w.build(outputs, "bindings", module.api, implicit=["misc/bindings.py", "misc/tokenizer.py"],
+                    variables={"module": name, "dir": generated})
+
+    def compile_objects(name, module, shared=False, variant=""):
         flags = cflags + (["-fPIC"] if shared else [])
+        objdir = f"{out}/obj/{name}"
+        if variant:
+            flags.append(f"-D{TEST_ENGINES[variant]}")
+            objdir += f"/{variant}"
+        sources = list(module.sources)
+        headers = []
+        if mode == "hot":
+            # Give implementations and wrappers distinct symbols even on TinyCC,
+            # which doesn't reliably honor ELF visibility attributes.
+            flags += [f"-I{generated}", f"-DTITAN_LOCAL(fn)=titan_local_{name}_##fn"]
+            if shared:
+                sources.append(f"{generated}/{name}_provider.c")
+            sources.extend(f"{generated}/{dep}_imports.c" for dep in module.deps)
+            apis = (name, *module.deps) if shared else module.deps
+            for api in apis:
+                flags += ["-include", f"{generated}/{api}_names.h"]
+                headers += [f"{generated}/{api}_names.h", f"{generated}/{api}_api.h"]
         objects = []
-        for src in module.sources:
-            obj = f"{out}/obj/{name}/{src}.o"
-            w.build(obj, "cc", src, variables={"cc": cc, "cflags": shell(flags)})
+        for src in sources:
+            obj = f"{objdir}/{src.removeprefix(out + '/')}.o"
+            w.build(obj, "cc", src, implicit=headers, variables={"cc": cc, "cflags": shell(flags)})
             objects.append(obj)
         return objects
 
@@ -132,6 +160,9 @@ def write_mode(w, mode, compiler, profile, lto):
     exe = f"{out}/titan"
     if mode == "hot":
         link(exe, objects, (), ["-ldl"], order_only=list(libs.values()))
+        for variant in TEST_ENGINES:
+            parts = compile_objects("engine", MODULES["engine"], shared=True, variant=variant)
+            link(f"{out}/test/{variant}.so", parts, (), ["-shared"])
     else:
         link(exe, objects, EXECUTABLE.deps)
     w.build(mode, "phony", exe)
@@ -169,18 +200,22 @@ def main():
         w.variable("builddir", "build")
         w.rule("regenerate", shell(regen), description="REGENERATE build.ninja", generator=True)
         w.build("build.ninja", "regenerate", ["configure.py", "misc/ninja_syntax.py"])
+        w.rule("bindings", shell([sys.executable, "-m", "misc.bindings"]) + " $module $in $dir",
+               description="BIND $module", restat=True)
         w.rule("cc", "$cc $cflags -MF $out.d -c $in -o $out", description="CC $out",
                depfile="$out.d", deps="gcc")
         # Never truncate a shared object that might still be mapped by a running process.
         w.rule("link", "$cc $in $ldflags -o $out.tmp && mv -f $out.tmp $out", description="LINK $out")
-        w.rule("smoke", shell([sys.executable, "misc/check_build.py"]) + " $in",
+        w.rule("smoke", shell([sys.executable, "-m", "unittest", "misc.test_bindings"]) + " && " +
+               shell([sys.executable, "misc/check_build.py"]) + " $in",
                description="CHECK executables and module dependencies")
         exes = []
         for mode in MODES:
             compiler = system if mode == "static" else dev
             exes.append(write_mode(w, mode, compiler, args.profile, args.lto))
         w.build("all", "phony", exes)
-        w.build("check", "smoke", exes, implicit="misc/check_build.py")
+        fixtures = [f"build/hot/test/{v}.so" for v in TEST_ENGINES]
+        w.build("check", "smoke", exes, implicit=["misc/check_build.py", "misc/test_bindings.py", *fixtures])
         w.default("dynamic")
 
 
