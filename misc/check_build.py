@@ -126,6 +126,24 @@ def check_automatic(hot):
             shutil.copy(hot.parent / source, directory / "link.tmp")
             (directory / "link.tmp").replace(target)
 
+        # A link can overtake titan.ready before launch, not just during a swap.
+        for name, variant in (("physics", "physics_fast"), ("engine", "step")):
+            link(name, variant)
+            result = subprocess.run([directory / "titan"], cwd="/", input="tick\n", text=True,
+                                    capture_output=True, timeout=5)
+            if (result.returncode != 1 or result.stdout or
+                    f"{name}: not from the published build" not in result.stderr):
+                sys.exit(f"hot: expected startup to reject unpublished {name}: {result}")
+            publish(marker, libraries)
+
+        # Both replacements now belong to the same publication.
+        output = subprocess.check_output([directory / "titan"], cwd="/", input="tick\n", text=True, timeout=5)
+        if output != "100\n":
+            sys.exit(f"hot: unexpected tick after republishing: {output!r}")
+        link("physics")
+        link("engine")
+        publish(marker, libraries)
+
         with subprocess.Popen([directory / "titan"], cwd="/", stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0) as process:
             def expect(prefix):

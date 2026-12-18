@@ -12,6 +12,9 @@ typedef struct {
 
 enum ImageResult { IMAGE_FAILED, IMAGE_UNCHANGED, IMAGE_READY };
 
+// Pin the startup publication and check the already loaded engine against it.
+// Only a missing marker permits a manual launch (*manifest = -1).
+int build_start(int *manifest, int engine_fd);
 // Observe each published manifest once, even when a build is rejected.
 int build_poll(int *manifest);
 int build_matches(int manifest, const char *name, int fd);
