@@ -51,6 +51,7 @@ Each launch picks a new run seed, shown below the sector number. To play the sam
 | 1–4 | Select a shipyard upgrade after docking, or press again to deselect |
 | Enter | Launch the next sector and buy the selected upgrade, if any |
 | M | Mute / unmute |
+| F1 | Toggle the engine profiler (debug builds) |
 | Q | Quit |
 
 Let go of thrust to coast. The ship keeps drifting even as you turn; releasing the turn key fires counter-thrusters to steady the nose. Hold **S** to brake in the direction opposite your drift, regardless of where you're aiming. Braking takes priority over thrust.
@@ -73,6 +74,16 @@ Each part can be bought once per run. **R** restores the bank and equipment you 
 ### Sound
 
 The thruster sound follows actual engine and maneuvering jet output. Guns, hits, explosions, hull damage and salvage pickups use synthesized effects. Tweak the cues in [sound.c](src/game/sound.c) or the stereo mixer in [audio.c](src/audio/audio.c) while playing. No sound files or additional packages are needed. If SDL can't open an output device, the game continues silently. `ninja check` mixes samples offline without opening a device.
+
+## Engine profiler
+
+Press **F1** while playing a debug build (the default for `hot` and `dynamic`). Sampling continues while hidden. The graph shows the last 120 frame intervals, newest on the right, with a 16.7 ms line. Amber bars exceed roughly one 60 Hz frame, red bars exceed two, and the graph clips at 40 ms.
+
+- **FPS** and timings average up to 30 completed frames. **Update** includes fixed steps and recording, **Mix** covers audio refill, **Draw** measures game rendering calls and **Swap** includes waiting for presentation. These are elapsed milliseconds on the main thread, not GPU timings.
+- **Steps** is the current frame's simulation tick count. **Drop** totals time discarded by the 100 ms catch-up cap. **Queue** is audio left before refill. **Empty** counts observations of an empty queue after startup or unmuting, not an exact device underrun count.
+- In `hot` mode the four module numbers are live generations, starting at one. Green means the latest swap succeeded; red means it was rejected. The last reload time excludes compilation. Rejected builds increment **Reject** without advancing any generation.
+
+F1 never enters game input or recordings. Release builds omit profiling. Restart once when upgrading from a pre-profiler engine or switching between debug and release hot builds.
 
 ## Record and compare a flight
 

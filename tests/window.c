@@ -56,6 +56,34 @@ int SDL_QueueAudio(SDL_AudioDeviceID device, const void *data, Uint32 bytes) {
   return result;
 }
 
+// The overlay's solid status stripe is cyan at startup, green after a swap
+// and red on rollback. Check real pixels without comparing font rasterization.
+static void check_profile(SDL_Window *window) {
+  if (frame == 1 || frame == 29) {
+    SDL_Event event = {.key = {.type = SDL_KEYDOWN, .keysym.sym = SDLK_F1}};
+    check(SDL_PushEvent(&event) == 1, SDL_GetError());
+  }
+  if (frame != stage * 8 + 4 && frame != 31)
+    return;
+  int w, h;
+  SDL_GL_GetDrawableSize(window, &w, &h);
+  float scale = fminf(w/1280.0f, h/800.0f);
+  void (*read_pixels)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *) =
+      SDL_GL_GetProcAddress("glReadPixels");
+  unsigned char pixel[4];
+  check(read_pixels != NULL, "glReadPixels unavailable");
+  read_pixels(w - 200*scale, h - 78*scale, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+  int green = pixel[0] < 120 && pixel[1] > 210 && pixel[2] > 150 && pixel[2] < 210;
+  if (frame == 31)
+    check(!green, "F1 did not hide the profiler");
+  else if (stage == 0)
+    check(pixel[0] < 120 && pixel[1] > 210 && pixel[2] > 220, "F1 did not open the profiler");
+  else if (stage == 2)
+    check(pixel[0] > 220 && pixel[1] < 150, "profiler missed a rejected reload");
+  else
+    check(green, "profiler missed an accepted reload");
+}
+
 void SDL_GL_SwapWindow(SDL_Window *window) {
   if (!context)
     context = SDL_GL_GetCurrentContext();
@@ -63,6 +91,7 @@ void SDL_GL_SwapWindow(SDL_Window *window) {
         "lost or replaced GL context");
   // Resolve through SDL so the probe doesn't keep the game's GL library loaded.
   GLenum (*get_error)(void) = SDL_GL_GetProcAddress("glGetError");
+  check_profile(window);
   check(get_error && get_error() == GL_NO_ERROR, "OpenGL error drawing frame");
   NEXT(SDL_GL_SwapWindow)(window);
   check(get_error() == GL_NO_ERROR, "OpenGL error swapping buffers");

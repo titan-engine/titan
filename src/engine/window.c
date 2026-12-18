@@ -48,12 +48,11 @@ static void open_audio(Window *window) {
   SDL_PauseAudioDevice(window->device, 0);
 }
 
-static void queue_audio(Window *window) {
+static void queue_audio(Window *window, Uint32 queued) {
   // Refill to about 43 ms, not one block per frame. Never chase the audio
   // thread in a loop if a frame takes longer than the buffered sound.
   enum { TARGET = 2048 };
   float samples[TARGET * AUDIO_CHANNELS];
-  Uint32 queued = SDL_GetQueuedAudioSize(window->device) / (sizeof(float) * AUDIO_CHANNELS);
   if (queued >= TARGET)
     return;
   Uint32 frames = TARGET - queued;
@@ -106,7 +105,7 @@ fail:
   return NULL;
 }
 
-int window_frame(Window *window, Game *game, GameTrace *trace) {
+int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile) {
   GameInput *input = &window->input;
   SDL_Event event;
   while (SDL_PollEvent(&event)) {
@@ -117,11 +116,17 @@ int window_frame(Window *window, Game *game, GameTrace *trace) {
     if (event.type == SDL_KEYDOWN && !event.key.repeat) {
       switch (event.key.keysym.sym) {
       case SDLK_q: return 0;
+#ifndef NDEBUG
+      case SDLK_F1: profile->visible = !profile->visible; break;
+#endif
       case SDLK_m:
         if (window->device) {
           window->muted = !window->muted;
           SDL_PauseAudioDevice(window->device, window->muted);
           SDL_ClearQueuedAudio(window->device);
+#ifndef NDEBUG
+          profile->primed = 0;
+#endif
           audio_reset(window->mixer);
         }
         break;
@@ -150,21 +155,48 @@ int window_frame(Window *window, Game *game, GameTrace *trace) {
   Uint64 now = SDL_GetPerformanceCounter();
   double elapsed = (double)(now - window->last) / SDL_GetPerformanceFrequency();
   window->last = now;
-  window->accumulator += elapsed < 0.1 ? elapsed : 0.1;
+  double accepted = elapsed < 0.1 ? elapsed : 0.1;
+  window->accumulator += accepted;
+#ifndef NDEBUG
+  profile_frame(profile, elapsed, accepted);
+#endif
+  PROFILE_START(profile);
   while (window->accumulator >= step) {
     game_update(game, input, (float)step, window->muted ? NULL : window->mixer, trace);
     input->restart = input->pause = input->focus_lost = 0;
     input->new_run = input->advance = input->upgrade = 0;
     input->fire = keys[SDL_SCANCODE_SPACE];
     window->accumulator -= step;
+#ifndef NDEBUG
+    profile->steps++;
+#endif
   }
-  if (window->device && !window->muted)
-    queue_audio(window);
+  PROFILE_STOP(profile, update);
+  if (window->device && !window->muted) {
+    Uint32 queued = SDL_GetQueuedAudioSize(window->device) / (sizeof(float) * AUDIO_CHANNELS);
+#ifndef NDEBUG
+    profile->queued = queued;
+    if (profile->primed && !queued)
+      profile->empty++;
+    profile->primed = 1;
+#endif
+    PROFILE_START(profile);
+    queue_audio(window, queued);
+    PROFILE_STOP(profile, mix);
+  }
   int w, h;
   SDL_GL_GetDrawableSize(window->handle, &w, &h);
   if (w > 0 && h > 0) {
+    PROFILE_START(profile);
     game_draw(game, w, h);
+    PROFILE_STOP(profile, draw);
+#ifndef NDEBUG
+    if (profile->visible)
+      profile_draw(profile, w, h, window->device != 0, window->muted);
+#endif
+    PROFILE_START(profile);
     SDL_GL_SwapWindow(window->handle);
+    PROFILE_STOP(profile, swap);
   }
   if (SDL_GetWindowFlags(window->handle) & SDL_WINDOW_MINIMIZED)
     SDL_Delay(50);

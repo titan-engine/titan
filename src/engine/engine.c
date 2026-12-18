@@ -32,7 +32,7 @@ static int bind_import(const Image *image, const char *symbol, uint64_t abi, con
 
 // Bump for incompatible changes, even when sizeof(EngineState) is unchanged.
 #ifndef ENGINE_STATE_VERSION
-#define ENGINE_STATE_VERSION 8
+#define ENGINE_STATE_VERSION 9
 #endif
 
 // This prefix stays readable across all engine state versions.
@@ -46,8 +46,11 @@ typedef struct {
   Game *game;
   Window *window;
   GameTrace trace;
+#ifndef NDEBUG
+  Profile profile;
+#endif
 #ifdef TITAN_HOT
-  int recorded_engine_fd;
+  int live_engine_fd;
   uint64_t registry_abi;
   Modules modules;
   int manifest;
@@ -94,16 +97,36 @@ static void trace_begin(GameTrace *trace, FILE *file, const char *source, uint32
 }
 
 #ifdef TITAN_HOT
-// Identify the live images, not the latest (possibly rejected) publication.
-static void trace_build(EngineState *state, int engine_fd) {
-  FILE *out = state->trace.file;
-  if (!out)
-    return;
-  state->recorded_engine_fd = engine_fd;
+// Both diagnostics use live images, never the latest files on disk. A new
+// image is pinned before its predecessor closes, so the two fds must differ.
+static void observe_build(EngineState *state, int engine_fd, int accepted) {
   const struct { const char *name; int fd; } images[] = {
     {"engine", engine_fd}, {"game", state->modules.game_image.fd},
     {"physics", state->modules.physics_image.fd}, {"audio", state->modules.audio_image.fd},
   };
+#ifndef NDEBUG
+  if (state->window) {
+    Profile *p = &state->profile;
+    _Static_assert(sizeof(images)/sizeof(images[0]) == sizeof(p->generation)/sizeof(p->generation[0]),
+                   "Update the profiler's module list");
+    if (state->live_engine_fd >= 0) {
+      p->reload_ms = profile_ms() - p->started_ms;
+      p->attempts++;
+      p->rejected = !accepted;
+      p->failures += p->rejected;
+    }
+    for (size_t i = 0; i < sizeof(images)/sizeof(images[0]); i++) {
+      if (!p->generation[i] || p->fd[i] != images[i].fd) {
+        p->generation[i]++;
+        p->fd[i] = images[i].fd;
+      }
+    }
+  }
+#endif
+  state->live_engine_fd = engine_fd;
+  FILE *out = state->trace.file;
+  if (!out || !accepted)
+    return;
   fprintf(out, "{\"tick\":%" PRIu64 ",\"build\":{", state->trace.tick);
   for (size_t i = 0; i < sizeof(images)/sizeof(images[0]); i++) {
     struct stat s = {0};
@@ -167,7 +190,7 @@ static EngineState *start_engine(uint32_t seed) {
   state->header.version = ENGINE_STATE_VERSION;
   state->header.size = sizeof(*state);
 #ifdef TITAN_HOT
-  state->recorded_engine_fd = -1;
+  state->live_engine_fd = -1;
   state->manifest = -1;
   build_poll(&state->manifest);
   state->registry_abi = TITAN_REGISTRY_ABI;
@@ -244,7 +267,7 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv)
     if (simulate) {
       trace_begin(&state->trace, stdout, "replay", seed);
 #ifdef TITAN_HOT
-      trace_build(state, engine_fd);
+      observe_build(state, engine_fd, 1);
 #endif
       int result = replay(state, seed);
       shutdown_engine(state);
@@ -272,31 +295,38 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv)
               engine_fd >= 0 ? " | auto reload on | r [engine|game|physics|audio]: retry" : "");
   }
 
+  Profile *profile = NULL;
+#ifndef NDEBUG
+  profile = &state->profile;
+#endif
 #ifdef TITAN_HOT
   // On a rejected engine swap we resume with exactly the same pinned fd.
-  if (state->recorded_engine_fd != engine_fd)
-    trace_build(state, engine_fd);
+  observe_build(state, engine_fd, state->live_engine_fd != engine_fd);
 #endif
   char command[64];
   int result = ENGINE_EXIT;
   for (;;) {
 #ifdef TITAN_HOT
     if (build_poll(&state->manifest)) {
+#ifndef NDEBUG
+      if (state->window)
+        profile->started_ms = profile_ms();
+#endif
       if (!build_matches(state->manifest, "engine", engine_fd)) {
         *manifest = state->manifest;
         return ENGINE_RELOAD;
       }
       enum ImageResult update = modules_reload(&state->modules, NULL, state->manifest);
+      if (update != IMAGE_UNCHANGED)
+        observe_build(state, engine_fd, update == IMAGE_READY);
       if (update == IMAGE_FAILED)
         fprintf(stderr, "Reload rejected; continuing with the previous build.\n");
-      else if (update == IMAGE_READY) {
-        trace_build(state, engine_fd);
+      else if (update == IMAGE_READY)
         fprintf(stderr, "Modules reloaded.\n");
-      }
     }
 #endif
     if (state->window) {
-      if (!window_frame(state->window, state->game, &state->trace))
+      if (!window_frame(state->window, state->game, &state->trace, profile))
         break;
       FILE *file = state->trace.file;
       if (file && (ferror(file) || fflush(file))) {

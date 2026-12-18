@@ -28,6 +28,10 @@ The engine opens the SDL output device only for windowed play. It owns an opaque
 
 Mix on the main thread and queue 48 kHz float stereo to SDL. The playback thread only sees copied samples, never a Titan callback. Compatible reloads don't reopen the device or restart voices. A 2048-frame queue covers about 43 ms; longer stalls can still underrun. A missing audio device isn't fatal.
 
+## Development profiler
+
+Measure main-thread work at the existing module boundaries. The debug engine root holds a bounded frame history, audio queue observations and live image generations. F1 draws the overlay after game rendering, without touching simulation input or traces. Time the entire reload across the return to the bootstrap and re-entry into the engine; only advance a module's generation when its pinned descriptor changes. No profiler callbacks, label pointers or GL resources survive a swap. Release builds omit the profiler and have a different root size.
+
 ## What the call resolves to
 
 | Mode | `physics_step` is defined by | Compiler default |

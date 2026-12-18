@@ -2,7 +2,7 @@
 
 From the repository root, run `python3 -m misc.check_window` with GCC or Clang (`CC`, default `cc`). This is separate from `ninja check`. It configures and builds in a temporary directory, never in the checkout's `build/hot`. Set `TMPDIR` to an executable filesystem if `/tmp` is mounted `noexec`.
 
-The private hot game runs `--play --record run.jsonl --seed 42` with SDL offscreen video and dummy audio. A process-local `LD_PRELOAD` probe supplies a frame clock and keyboard input, checks GL errors and non-silent queued samples, and waits at frame boundaries for publication. The test replaces all four libraries, publishes incompatible audio, then replaces it with good audio. It checks recorded inputs and live build changes, one continuous GL context and audio device, and normal shutdown via `SDL_QUIT`. The rejection in the log is expected.
+The private hot game runs `--play --record run.jsonl --seed 42` with SDL offscreen video and dummy audio. A process-local `LD_PRELOAD` probe supplies a frame clock and keyboard input, checks GL errors and non-silent queued samples, and waits at frame boundaries for publication. The test replaces all four libraries, publishes incompatible audio, then replaces it with good audio. It toggles the F1 profiler, samples its status stripe across reload, rejection and recovery, and checks recorded inputs and live build changes, one continuous GL context and audio device, and normal shutdown via `SDL_QUIT`. The rejection in the log is expected.
 
 The `window` job in `.github/workflows/ci.yml` runs separately from the eight `ninja check` builds. To reproduce it on Ubuntu 24.04 with Mesa software rendering (no display, GPU or speakers required):
 
