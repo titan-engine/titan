@@ -196,6 +196,9 @@ def write_mode(w, mode, compiler, profile, lto, sanitize):
                 extra.append("-ldl")
             link(libs[name], parts, module.deps, extra)
 
+    memory = compile_objects("test", Module(("tests/memory.c", "src/memory.c")))
+    link(f"{out}/test/memory", memory, ())
+
     if mode == "static":
         test_modules = ["game", "physics", "audio"]
         parts = [obj for name in test_modules for obj in module_objects[name]]
@@ -280,6 +283,7 @@ def main():
             exes.append(write_mode(w, mode, compiler, args.profile, args.lto, args.sanitize))
         w.build("all", "phony", list(MODES))
         fixtures = ["build/static/test/instances", "build/static/test/flight", "build/static/test/audio",
+                    *(f"build/{mode}/test/memory" for mode in MODES),
                     *(f"build/hot/test/{v}.so" for v in TEST_IMAGES)]
         w.build("check", "smoke", exes, implicit=["misc/check_build.py", "misc/test_bindings.py",
                                                  "watch.py", "misc/test_watch.py", "replay.py", "misc/replay.html",
