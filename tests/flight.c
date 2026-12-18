@@ -58,6 +58,18 @@ static int check_controls(void) {
   steps(&f, (GameInput){.brake=1}, 24);
   CHECK(f.ship.vx == 0 && f.ship.vy == 0);
   CHECK(f.brake_forward == 0 && f.brake_right == 0);
+
+  // A one-second burn in a clear lane should leave 300 ms to react,
+  // then enough room to brake without bouncing off the upper wall.
+  flight_reset(&f);
+  for (int i = 0; i < ROCKS; i++)
+    f.rocks[i].hp = -1;
+  steps(&f, (GameInput){.thrust=1}, 120);
+  steps(&f, (GameInput){0}, 36);
+  CHECK(f.ship.vy > 0);
+  for (int i = 0; i < 60 && f.ship.vy > 0; i++)
+    steps(&f, (GameInput){.brake=1}, 1);
+  CHECK(f.ship.vy == 0 && f.ship.y < FIELD_Y - f.ship.radius);
   return 0;
 }
 
@@ -71,7 +83,7 @@ int main(void) {
 
   // The starting shot has a clear path to the first rock. Keep flying
   // straight to pick up the exposed core without taking damage.
-  steps(&f, (GameInput){.thrust=1, .fire=1}, 100);
+  steps(&f, (GameInput){.thrust=1, .fire=1}, 120);
   CHECK(f.phase == FLYING && f.hull == HULL && f.cargo == 1);
   CHECK(f.ship.y > 0 && fabsf(f.ship.x) < 0.001f);
   float speed = f.ship.vy;
@@ -88,7 +100,7 @@ int main(void) {
 
   steps(&f, (GameInput){.restart=1}, 1);
   CHECK(f.phase == READY && !f.cargo);
-  steps(&f, (GameInput){.thrust=1}, 100);
+  steps(&f, (GameInput){.thrust=1}, 120);
   CHECK(f.hull == HULL - 1 && f.shield > 0);
   f.shield = 0;
   f.hull = 1;
@@ -99,7 +111,7 @@ int main(void) {
 
   flight_reset(&f);
   f.cargo = QUOTA - 1;
-  steps(&f, (GameInput){.thrust=1, .fire=1}, 100);
+  steps(&f, (GameInput){.thrust=1, .fire=1}, 120);
   CHECK(f.phase == RECOVERED && f.cargo == QUOTA);
 
   Body2D a = {0,0,1,0,1}, b = {1,0,-1,0,1};

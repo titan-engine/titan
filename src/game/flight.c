@@ -4,10 +4,10 @@
 #include <string.h>
 
 // Accelerations are per unit mass, time in seconds, angles in radians.
-#define ENGINE_FORCE 18.0f
+#define ENGINE_FORCE 13.5f
 #define BRAKE_FORCE 34.0f
 #define COAST_DRAG 0.12f
-#define CRUISE_SPEED 12.0f
+#define CRUISE_SPEED 9.0f
 #define TURN_RATE 3.8f
 #define TURN_ACCEL 38.0f
 #define COUNTER_TORQUE 55.0f
