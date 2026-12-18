@@ -9,14 +9,14 @@
 #define GAME_HZ 120
 
 #ifndef TITAN_GAME_STATE_VERSION
-#define TITAN_GAME_STATE_VERSION 3
+#define TITAN_GAME_STATE_VERSION 4
 #endif
 
 typedef struct Game Game;
 
 typedef struct {
   int turn, thrust, brake, fire;
-  int pause, restart, focus_lost;
+  int pause, restart, focus_lost, new_run, advance;
 } GameInput;
 
 // Borrowed for one update. The engine owns both the stream and the clock.
@@ -25,7 +25,7 @@ typedef struct {
   uint64_t tick;
 } GameTrace;
 
-TITAN_API Game *game_create(const TitanAllocator *allocator);
+TITAN_API Game *game_create(const TitanAllocator *allocator, uint32_t seed);
 TITAN_API void game_destroy(Game *game, const TitanAllocator *allocator);
 TITAN_API uint64_t game_tick(Game *game, uint64_t step);
 // Both outputs are optional and borrowed for this step only.

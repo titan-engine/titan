@@ -10,8 +10,11 @@ from pathlib import Path
 import replay
 
 
-def simulate(inputs, mode="hot"):
-    result = subprocess.run([f"build/{mode}/titan", "--replay"], input=inputs, text=True,
+def simulate(inputs, mode="hot", seed=None):
+    args = [f"build/{mode}/titan", "--replay"]
+    if seed is not None:
+        args += ["--seed", str(seed)]
+    result = subprocess.run(args, input=inputs, text=True,
                             stdout=subprocess.PIPE, check=True, timeout=5)
     return [json.loads(line) for line in result.stdout.splitlines()]
 
@@ -35,6 +38,27 @@ class ReplayTests(unittest.TestCase):
                 collision, loss = damage["events"]
                 self.assertEqual(collision["kind"], "collision")
                 self.assertEqual(loss, {"kind": "hull_loss", "rock": collision["rock"], "from": 4, "to": 3})
+
+    def test_seeded_run(self):
+        idle = "0 0 0 0 0 0 0 0 0\n"
+        burn = "0 1 0 0 0 0 0 0 0\n"
+        retry = "0 0 0 0 0 1 0 0 0\n"
+        new = "0 0 0 0 0 0 0 1 0\n"
+        inputs = idle + burn * 45 + retry + new + burn * 10 + retry
+        seed = 4294967295
+        header, build, *steps = simulate(inputs, seed=seed)
+        self.assertEqual((header["trace"], header["seed"]), (2, seed))
+        self.assertEqual(steps[0]["rocks"], steps[46]["rocks"])
+        self.assertNotEqual(steps[47]["seed"], seed)
+        self.assertNotEqual(steps[47]["rocks"], steps[0]["rocks"])
+        self.assertEqual(steps[-1]["rocks"], steps[47]["rocks"])
+        for mode in ("static", "dynamic"):
+            self.assertEqual(simulate(idle, mode, seed)[1]["rocks"], steps[0]["rocks"])
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp)/"flight", Path(tmp)/"replay"
+            src.write_text("".join(json.dumps(r) + "\n" for r in [header, build, *steps]))
+            subprocess.run([sys.executable, "replay.py", "run", src, dst], check=True, timeout=5)
+            self.assertEqual(list(replay.records(dst)), [header, build, *steps])
 
     def test_round_trip(self):
         header, build, *steps = simulate("0 1 0 1 0 0 0\n" * 120 + "0 0 0 0 0 0 1\n"

@@ -10,7 +10,7 @@ struct Game {
   Flight flight;
 };
 
-Game *game_create(const TitanAllocator *allocator) {
+Game *game_create(const TitanAllocator *allocator, uint32_t seed) {
   Game *game = allocator->allocate(sizeof(*game));
   if (!game)
     return NULL;
@@ -19,7 +19,7 @@ Game *game_create(const TitanAllocator *allocator) {
     allocator->release(game);
     return NULL;
   }
-  flight_reset(&game->flight);
+  flight_start(&game->flight, seed, 1);
   return game;
 }
 
@@ -36,7 +36,8 @@ void game_update(Game *game, const GameInput *input, float dt, AudioMixer *audio
   enum Phase before = game->flight.phase;
   FlightEvents events = flight_update(&game->flight, input, dt);
   if (audio) {
-    if (input->restart || (before != PAUSED && game->flight.phase == PAUSED))
+    if (input->restart || input->new_run || (game->flight.phase == READY && before != READY) ||
+        (game->flight.phase == PAUSED && before != PAUSED))
       audio_reset(audio);
     flight_sound(audio, &game->flight, events);
   }

@@ -51,7 +51,7 @@ int main(void) {
   CHECK(!memcmp(samples, split, sizeof(samples)));
 
   Flight f;
-  flight_reset(&f);
+  flight_start(&f, 0, 1);
   int starts = 0, shots = 0, hits = 0, destroyed = 0, pickups = 0;
   for (int tick = 0; tick < 120; tick++) {
     GameInput input = {.fire = 1, .thrust = 1};
@@ -80,7 +80,7 @@ int main(void) {
   flight_sound(m, &f, (FlightEvents){0});
   CHECK(energy(m) > 0);
 
-  Game *game = game_create(&allocator);
+  Game *game = game_create(&allocator, 42);
   CHECK(game);
   const float dt = 1.0f/GAME_HZ;
   game_update(game, &(GameInput){.restart=1}, dt, m, NULL);

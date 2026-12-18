@@ -245,6 +245,11 @@ static void hud(const Flight *f) {
   draw_rect(-16,-10,32,1.52f);
   draw_text(-15.45f,9.52f,0.075f,WHITE,"DRIFT");
   draw_text(-12.42f,9.52f,0.075f,ICE,"SALVAGE");
+  char sector[32];
+  snprintf(sector, sizeof(sector), "SECTOR %d / %d", f->sector, SECTORS);
+  draw_text(-7.8f,9.5f,0.049f,0xa0b9cf,sector);
+  snprintf(sector, sizeof(sector), "SEED %u", (unsigned)f->seed);
+  draw_text(-7.8f,9.0f,0.038f,0xa0b9cf,sector);
   draw_text(-2.75f,9.45f,0.052f,0xa0b9cf,"HULL");
   for (int i = 0; i < HULL; i++) {
     draw_tint(i < f->hull ? (f->hull == 1 ? 0xff5955 : ICE) : 0x283949, 1);
@@ -253,8 +258,8 @@ static void hud(const Flight *f) {
   char goal[24];
   snprintf(goal,sizeof(goal),"CORES  %d / %d", f->cargo, QUOTA);
   draw_text(9.3f,9.52f,0.073f,GOLD,goal);
-  draw_text_centered(0,-9.01f,0.055f,0xb6ccda,
-                     "A D  TURN     W  THRUST     S  BRAKE     SPACE  FIRE     ESC  PAUSE     Q  QUIT");
+  draw_text_centered(0,-9.01f,0.05f,0xb6ccda,
+                     "A D TURN   W THRUST   S BRAKE   SPACE FIRE   R RETRY   N NEW RUN   ESC PAUSE   Q QUIT");
   if (f->phase == READY) {
     draw_tint(0x07111f,0.88f);
     draw_rect(-5.3f,-3.74f,10.6f,1.0f);
@@ -262,9 +267,20 @@ static void hud(const Flight *f) {
   } else if (f->phase != FLYING) {
     draw_tint(0x040918, 0.6f);
     draw_rect(-16,-8.4f,32,16.8f);
-    const char *title = f->phase == PAUSED ? "PAUSED" : f->phase == LOST ? "HULL LOST" : "CARGO SECURED";
+    const char *title = "HULL LOST", *action = "R  RETRY SECTOR    N  NEW RUN";
+    if (f->phase == PAUSED) {
+      title = "PAUSED";
+      action = "ESC  RESUME    R  RETRY SECTOR    N  NEW RUN";
+    } else if (f->phase == RECOVERED) {
+      if (f->sector < SECTORS) {
+        title = "CARGO SECURED";
+        action = "ENTER  NEXT SECTOR    R  RETRY    N  NEW RUN";
+      } else {
+        title = "ALL SECTORS CLEARED";
+      }
+    }
     draw_text_centered(0,1.0f,0.16f, f->phase == LOST ? 0xff7954 : ICE, title);
-    draw_text_centered(0,-0.72f,0.07f,WHITE, f->phase == PAUSED ? "ESC  RESUME    R  RESTART" : "R  FLY AGAIN");
+    draw_text_centered(0,-0.72f,0.07f,WHITE,action);
   }
 }
 
@@ -283,7 +299,7 @@ void flight_draw(const Flight *f, int width, int height) {
   glEnable(GL_BLEND);
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   space(f->time);
-  for (int i = 0; i < ROCKS; i++)
+  for (int i = 0; i < f->rock_count; i++)
     if (f->rocks[i].hp == 0)
       core(f, &f->rocks[i].body);
 
@@ -295,7 +311,7 @@ void flight_draw(const Flight *f, int width, int height) {
   glEnable(GL_COLOR_MATERIAL);
   glLightfv(GL_LIGHT0, GL_POSITION, sun);
   glLightModelfv(GL_LIGHT_MODEL_AMBIENT, fill);
-  for (int i = 0; i < ROCKS; i++)
+  for (int i = 0; i < f->rock_count; i++)
     if (f->rocks[i].hp > 0)
       asteroid(&f->rocks[i], 100*i);
   if (f->phase != LOST)

@@ -9,7 +9,7 @@
 #define FIELD_Y 8.4f
 #define TRACTOR_RANGE 3.6f
 
-enum { ROCKS = 9, SHOTS = 24, SPARKS = 192, QUOTA = 6, HULL = 4 };
+enum { SECTORS = 5, ROCKS = 14, SHOTS = 24, SPARKS = 192, QUOTA = 6, HULL = 4 };
 enum Phase { READY, FLYING, PAUSED, LOST, RECOVERED };
 
 typedef struct {
@@ -30,7 +30,8 @@ typedef struct {
   float brake_right, brake_forward, yaw_jet;
   float cooldown, shield, time, pickup;
   int hull, cargo, next_spark;
-  uint32_t seed;
+  uint32_t seed, effects_rng;
+  int sector, rock_count;
   Rock rocks[ROCKS]; // hp > 0: rock, 0: exposed core, -1: collected
   Particle shots[SHOTS], sparks[SPARKS];
 } Flight;
@@ -41,7 +42,8 @@ typedef struct {
   unsigned hits, destroyed, collisions, damage, pickups;
 } FlightEvents;
 
-void flight_reset(Flight *flight);
+// Seed zero preserves the original, hand-placed field for v1 recordings.
+void flight_start(Flight *flight, uint32_t seed, int sector);
 FlightEvents flight_update(Flight *flight, const GameInput *input, float dt);
 void flight_sound(AudioMixer *mixer, const Flight *flight, FlightEvents events);
 void flight_record(GameTrace *trace, const GameInput *input, const Flight *flight, FlightEvents events);

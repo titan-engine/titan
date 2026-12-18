@@ -10,13 +10,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 FIELDS = ("turn", "thrust", "brake", "fire", "pause", "restart", "focus_lost")
+SEEDED_FIELDS = FIELDS + ("new_run", "advance")
 
 
 def records(path):
     with path.open() as file:
         header = json.loads(file.readline())
-        if header.get("trace") != 1 or header.get("hz") != 120:
-            raise ValueError(f"{path}: expected Titan trace v1 at 120 Hz")
+        if header.get("trace") not in (1, 2) or header.get("hz") != 120:
+            raise ValueError(f"{path}: expected Titan trace v1 or v2 at 120 Hz")
+        seeded = header["trace"] == 2
+        if seeded and (type(header.get("seed")) is not int or not 1 <= header["seed"] <= 0xffffffff):
+            raise ValueError(f"{path}: invalid run seed")
+        fields = set(SEEDED_FIELDS if seeded else FIELDS)
         yield header
         tick = 0
         for line in file:
@@ -27,7 +32,7 @@ def records(path):
             else:
                 tick += 1
                 keys = row["input"]
-                if keys.keys() != set(FIELDS) or any(
+                if keys.keys() != fields or any(
                         type(v) is not int or v not in ((-1, 0, 1) if k == "turn" else (0, 1))
                         for k, v in keys.items()):
                     raise ValueError(f"{path}: invalid input at step {tick}")
@@ -39,7 +44,7 @@ def records(path):
 
 
 def events(rows):
-    previous = dict.fromkeys(FIELDS, 0)
+    previous = None
     build = {}
     for row in rows:
         t = row["tick"]
@@ -50,6 +55,8 @@ def events(rows):
             continue
         # Input is latched at the start; contacts and telemetry are post-step.
         keys = row["input"]
+        if previous is None:
+            previous = dict.fromkeys(keys, 0)
         if keys != previous:
             yield {"tick": t - 1, "kind": "input", "changes": {k: v for k, v in keys.items() if previous[k] != v}}
             previous = keys
@@ -57,11 +64,16 @@ def events(rows):
             yield {"tick": t, **event}
 
 
-def run(args, rows):
-    # Only feed inputs, never state or old build markers, to the native loop.
-    data = "".join(" ".join(str(r["input"][k]) for k in FIELDS) + "\n" for r in rows if "input" in r)
+def run(args, header, rows):
+    # Only feed the initial seed and inputs, never captured simulation state.
+    command = [args.exe, "--replay"]
+    fields = FIELDS
+    if header["trace"] == 2:
+        command += ["--seed", str(header["seed"])]
+        fields = SEEDED_FIELDS
+    data = "".join(" ".join(str(r["input"][k]) for k in fields) + "\n" for r in rows if "input" in r)
     with args.output.open("xb") as out:
-        subprocess.run([args.exe, "--replay"], input=data.encode(), stdout=out, check=True)
+        subprocess.run(command, input=data.encode(), stdout=out, check=True)
 
 
 def timeline(path):
@@ -102,7 +114,7 @@ def main():
     rows = records(args.trace)
     header = next(rows)
     if args.command == "run":
-        return run(args, rows)
+        return run(args, header, rows)
     for event in events(rows):
         print(json.dumps({**event, "seconds": event["tick"] / header["hz"]}))
 

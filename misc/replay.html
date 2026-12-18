@@ -63,7 +63,7 @@ function draw(run, i, tick) {
     ctx.setLineDash(dir > 0 ? [.18,.15] : []);
     for (let j=1; j<=hz; j++) {
       const n = tick-1+j*dir, p = steps[n];
-      if (!p || steps[dir > 0 ? n : n+1].input.restart) break;
+      if (!p || p.seed !== s.seed || p.sector !== s.sector || steps[dir > 0 ? n : n+1].input.restart) break;
       ctx.lineTo(p.x,p.y);
     }
     ctx.stroke();
@@ -83,7 +83,8 @@ function draw(run, i, tick) {
   ctx.fillStyle = color; ctx.fill(); ctx.restore();
   const f = n => n.toFixed(2);
   const line = document.createElement('div'); line.style.color = color;
-  line.textContent = `${i?'B':'A'} · ${run.name} (${run.source}, ${run.mode}) · ${s.phase} · hull ${s.hull} · cargo ${s.cargo} · shield ${f(s.shield)}s\n` +
+  const field = s.seed ? `seed ${s.seed} · sector ${s.sector}` : 'classic';
+  line.textContent = `${i?'B':'A'} · ${run.name} (${run.source}, ${run.mode}) · ${field} · ${s.phase} · hull ${s.hull} · cargo ${s.cargo} · shield ${f(s.shield)}s\n` +
     `    xy ${f(s.x)}, ${f(s.y)} · velocity ${f(s.vx)}, ${f(s.vy)} · speed ${f(v)} · thrust ${f(s.thrust)} · yaw ${f(s.yaw_rate)} rad/s`;
   document.querySelector('#info').append(line);
 }

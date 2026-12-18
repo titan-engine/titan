@@ -27,7 +27,9 @@ ninja check                 # build, inspect and run all three modes
 ./watch.py --play           # build, play and hot-reload on save
 ```
 
-Break asteroids with the ship's guns and fly near the glowing cores to pull them aboard. Collect six before four collisions destroy your hull. Try holding **W + Space** to recover the first core straight ahead.
+Break asteroids with the ship's guns and fly near the glowing cores to pull them aboard. Collect six cores before losing four hull points. A run has five sectors. Each starts with a fresh ship and adds one asteroid to the previous count, with a faster range of drift speeds.
+
+Each launch picks a new run seed, shown below the sector number. To play the same sequence of fields again, use `./watch.py --play --seed 42` or `./build/hot/titan --play --seed 42`, substituting any seed from 1 to 4294967295. The seed and sector determine the layout, not how you flew the previous sector.
 
 | Controls | Action |
 | --- | --- |
@@ -36,7 +38,9 @@ Break asteroids with the ship's guns and fly near the glowing cores to pull them
 | S / Down | Brake |
 | Space | Fire (hold to repeat) |
 | Esc or P | Pause / resume |
-| R | Restart |
+| R | Retry this sector with its original layout |
+| N | New seed, back to sector one |
+| Enter | Advance after clearing a sector |
 | M | Mute / unmute |
 | Q | Quit |
 
@@ -63,9 +67,9 @@ ninja hot
 
 Open the HTML file locally. Jump to an input change, ignition, gunshot, rock hit or destruction, wall bounce, ship/rock contact, hull loss, pickup or build change. Scrub or step one tick at a time. Solid and dashed trails show the second before and after the selected tick. The two colors compare runs with identical inputs. No server, network or Python packages required. Use new output paths; the tools refuse to overwrite files. Short captures work best (roughly 5 MB/minute per run; the HTML loads all steps).
 
-`--play --record FILE` works directly on all three executables. It records **consumed game controls**, not keystrokes or video. Trace v1 starts with a JSON header (`source` is `observed` or `replay`). Each step row contains the seven `GameInput` fields and the resulting ship state, phase, rocks (`[x,y,radius,hp]` by slot) and events. `tick` counts completed 120 Hz steps, including idle, pause and restart. Input in row N applied at N−1; events and telemetry are at N. `events` reports both on that clock, in ticks and seconds. With the tuning from `b9c2a11`, the scripted test in [misc/test_replay.py](misc/test_replay.py) releases thrust at 144, bounces at 168 and loses hull at 210. This is a test case, not a player recording.
+`--play --record FILE` works directly on all three executables. It records **consumed game controls**, not keystrokes or video. Trace v2 starts with the initial seed and source (`observed` or `replay`). Each step row contains the controls (including new run and advance), current seed and sector, ship state, phase, rocks (`[x,y,radius,hp]` by slot) and events. Replay still accepts v1 recordings and uses the original hand-placed field for them. `tick` counts completed 120 Hz steps, including idle, pause and restart. Input in row N applied at N−1; events and telemetry are at N. `events` reports both on that clock, in ticks and seconds. With the tuning from `b9c2a11`, the scripted test in [misc/test_replay.py](misc/test_replay.py) releases thrust at 144, bounces at 168 and loses hull at 210. This is a test case, not a player recording.
 
-`run` drives the native simulation headlessly from its normal reset, with only the recorded inputs. It uses `build/hot/titan` by default (override with `--exe build/static/titan`) and does not reload during replay. Hot traces mark the live engine, game, physics and audio images at startup and after accepted swaps using device, inode and modification time. These markers don't archive code. A single-build replay cannot reconstruct a sequence of swaps, and different reset conditions, tuning, compilers or floating-point behavior can cause divergence. Keep the observed file as the original outcome. Restart Titan once when upgrading from a pre-recorder build: the module APIs and engine state version changed.
+`run` drives the native simulation headlessly from its normal reset, with only the initial seed and recorded inputs. It uses `build/hot/titan` by default (override with `--exe build/static/titan`) and does not reload during replay. Hot traces mark the live engine, game, physics and audio images at startup and after accepted swaps using device, inode and modification time. These markers don't archive code. A single-build replay cannot reconstruct a sequence of swaps, and different reset conditions, tuning, compilers or floating-point behavior can cause divergence. Keep the observed file as the original outcome. Restart Titan once when upgrading from a pre-sector build: the module APIs and engine state version changed.
 
 ## Optional rebuild on save
 

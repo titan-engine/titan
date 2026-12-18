@@ -127,6 +127,8 @@ int window_frame(Window *window, Game *game, GameTrace *trace) {
         break;
       case SDLK_ESCAPE: case SDLK_p: input->pause = 1; break;
       case SDLK_r: input->restart = 1; break;
+      case SDLK_n: input->new_run = 1; break;
+      case SDLK_RETURN: case SDLK_KP_ENTER: input->advance = 1; break;
       case SDLK_SPACE: input->fire = 1; break;
       }
     }
@@ -148,6 +150,7 @@ int window_frame(Window *window, Game *game, GameTrace *trace) {
   while (window->accumulator >= step) {
     game_update(game, input, (float)step, window->muted ? NULL : window->mixer, trace);
     input->restart = input->pause = input->focus_lost = 0;
+    input->new_run = input->advance = 0;
     input->fire = keys[SDL_SCANCODE_SPACE];
     window->accumulator -= step;
   }

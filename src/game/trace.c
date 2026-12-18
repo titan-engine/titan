@@ -13,15 +13,20 @@ void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, Fl
   static const char phases[][sizeof("recovered")] = {"ready", "flying", "paused", "lost", "recovered"};
   FILE *out = trace->file;
   fprintf(out, "{\"tick\":%" PRIu64 ",\"input\":{\"turn\":%d,\"thrust\":%d,\"brake\":%d,\"fire\":%d,"
-               "\"pause\":%d,\"restart\":%d,\"focus_lost\":%d},",
+               "\"pause\":%d,\"restart\":%d,\"focus_lost\":%d",
           ++trace->tick, input->turn, input->thrust, input->brake, input->fire,
           input->pause, input->restart, input->focus_lost);
+  if (f->seed)
+    fprintf(out, ",\"new_run\":%d,\"advance\":%d},\"seed\":%" PRIu32 ",\"sector\":%d,",
+            input->new_run, input->advance, f->seed, f->sector);
+  else
+    fputs("},", out);
   fprintf(out, "\"phase\":\"%s\",\"x\":%.9g,\"y\":%.9g,\"vx\":%.9g,\"vy\":%.9g,\"heading\":%.9g,"
                "\"yaw_rate\":%.9g,\"thrust\":%.9g,\"shield\":%.9g,\"hull\":%d,\"cargo\":%d,"
                "\"field\":[%.9g,%.9g],\"radius\":%.9g,\"rocks\":[",
           phases[f->phase], f->ship.x, f->ship.y, f->ship.vx, f->ship.vy, f->heading,
           f->yaw_rate, f->thrust, f->shield, f->hull, f->cargo, FIELD_X, FIELD_Y, f->ship.radius);
-  for (int i = 0; i < ROCKS; i++) {
+  for (int i = 0; i < f->rock_count; i++) {
     const Rock *rock = &f->rocks[i];
     fprintf(out, "%s[%.9g,%.9g,%.9g,%d]", i ? "," : "", rock->body.x, rock->body.y,
             rock->body.radius, rock->hp);
@@ -45,7 +50,7 @@ void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, Fl
       sep = ",";
     }
   }
-  for (int i = 0; i < ROCKS; i++) {
+  for (int i = 0; i < f->rock_count; i++) {
     unsigned bit = 1u << i;
     if ((events.hits | events.destroyed) & bit) {
       fprintf(out, "%s{\"kind\":\"%s\",\"rock\":%d}", sep,

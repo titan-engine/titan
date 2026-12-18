@@ -20,7 +20,7 @@ void flight_sound(AudioMixer *m, const Flight *f, FlightEvents events) {
     audio_play(m, &(AudioTone){170, 34, 0.42f, .gain=0.40f, .noise=0.45f});
     audio_play(m, &(AudioTone){2100, 110, 0.13f, .gain=0.15f, .noise=0.96f});
   }
-  for (int i = 0; i < ROCKS; i++) {
+  for (int i = 0; i < f->rock_count; i++) {
     unsigned bit = 1u << i;
     if (!((events.hits | events.destroyed) & bit))
       continue;

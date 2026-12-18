@@ -38,7 +38,7 @@ def build():
     return subprocess.call(["ninja", "hot"], stdin=subprocess.DEVNULL) == 0
 
 
-def watch(run, play=False, record=None):
+def watch(run, play=False, record=None, seed=None):
     engine = None
     previous = None
     pending = False
@@ -59,6 +59,8 @@ def watch(run, play=False, record=None):
                     command = ["build/hot/titan"] + (["--play"] if play else [])
                     if record:
                         command += ["--record", record]
+                    if seed is not None:
+                        command += ["--seed", str(seed)]
                     engine = subprocess.Popen(command)
             time.sleep(POLL_SECONDS)
         return engine.returncode
@@ -74,14 +76,17 @@ if __name__ == "__main__":
     mode.add_argument("--run", action="store_true", help="start the headless counter and watch until it exits")
     mode.add_argument("--play", action="store_true", help="start the salvage game and rebuild while playing")
     parser.add_argument("--record", type=Path, metavar="FILE", help="save fixed steps to a new file with --play")
+    parser.add_argument("--seed", type=int, help="reproduce a run with --play (1..4294967295)")
     args = parser.parse_args()
+    if args.seed is not None and (not args.play or not 1 <= args.seed <= 0xffffffff):
+        parser.error("--seed requires --play and a number from 1 to 4294967295")
     if args.record and not args.play:
         parser.error("--record requires --play")
     record = args.record.absolute() if args.record else None
     os.chdir(ROOT)
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
-        sys.exit(watch(args.run or args.play, args.play, record))
+        sys.exit(watch(args.run or args.play, args.play, record, args.seed))
     except KeyboardInterrupt:
         sys.exit(130)
     except OSError as exc:

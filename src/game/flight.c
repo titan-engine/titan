@@ -1,4 +1,5 @@
 #include "flight.h"
+#include "src/random.h"
 
 #include <math.h>
 #include <string.h>
@@ -13,8 +14,45 @@
 #define COUNTER_TORQUE 55.0f
 #define FIRE_INTERVAL 0.15f
 
-void flight_reset(Flight *f) {
-  static const Body2D belt[ROCKS] = {
+// Shuffle cells without replacement. Leaving room for the entire rock
+// inside its cell prevents overlap without a placement retry loop. Use
+// hundredths of a world unit so placement decisions are integer-only.
+static void generate_belt(Flight *f) {
+  enum { COLS = 6, ROWS = 4, WIDTH = 500, HEIGHT = 410 };
+  _Static_assert(7 + SECTORS + 2 <= ROCKS, "Not enough rock slots");
+  _Static_assert(ROCKS <= (COLS-2)*ROWS, "Not enough guaranteed spawn cells");
+  int cells[COLS*ROWS];
+  int remaining = COLS*ROWS;
+  for (int i = 0; i < remaining; i++)
+    cells[i] = i;
+
+  // Never use the particle stream here: previous fights must not affect
+  // retries or the next sector. Mix the sector into the run seed.
+  uint32_t rng = f->seed ^ (0x9e3779b9u * f->sector);
+  // Vary the starting density by run, then add one rock per sector.
+  int count = 7 + f->sector + (int)(f->seed % 3);
+  while (f->rock_count < count) {
+    int pick = (int)random_below(&rng, remaining);
+    int cell = cells[pick];
+    cells[pick] = cells[--remaining];
+    int radius = 65 + (int)random_below(&rng, 100);
+    int inset = radius + 16;
+    int x = (cell % COLS - COLS/2)*WIDTH + inset + (int)random_below(&rng, WIDTH-2*inset);
+    int y = (cell / COLS - ROWS/2)*HEIGHT + inset + (int)random_below(&rng, HEIGHT-2*inset);
+    // Spawn at (0,-1). Only the middle two columns can fail this test.
+    int clear = radius + 400;
+    if (x*x + (y+100)*(y+100) < clear*clear)
+      continue;
+    float angle = random_unit(&rng) * 6.2831853f;
+    float speed = 0.4f + 0.19f*(f->sector-1) + 0.95f*random_unit(&rng);
+    Rock *rock = &f->rocks[f->rock_count++];
+    rock->body = (Body2D){x/100.0f, y/100.0f, speed*cosf(angle), speed*sinf(angle), radius/100.0f};
+    rock->spin = random_unit(&rng) * 360;
+  }
+}
+
+void flight_start(Flight *f, uint32_t seed, int sector) {
+  static const Body2D classic[] = {
     {  0.0f,  5.3f,  0.28f, -0.2f,  1.15f},
     { -6.8f,  2.8f,  1.1f,  -0.7f,  1.55f},
     {  7.5f,  4.9f, -1.2f,  -0.4f,  0.91f},
@@ -29,25 +67,29 @@ void flight_reset(Flight *f) {
   f->ship = (Body2D){0, -1, 0, 0, 0.48f};
   f->heading = 1.57079633f;
   f->hull = HULL;
-  f->seed = 2027;
-  for (int i = 0; i < ROCKS; i++) {
-    f->rocks[i].body = belt[i];
-    f->rocks[i].hp = 1 + (int)(belt[i].radius * 2);
-    f->rocks[i].spin = i * 47;
+  f->seed = seed;
+  f->sector = sector;
+  f->effects_rng = 2027;
+  if (seed) {
+    generate_belt(f);
+  } else {
+    f->rock_count = sizeof(classic)/sizeof(classic[0]);
+    for (int i = 0; i < f->rock_count; i++) {
+      f->rocks[i].body = classic[i];
+      f->rocks[i].spin = i * 47;
+    }
   }
-}
-
-static float random_unit(Flight *f) {
-  f->seed = f->seed * 1664525u + 1013904223u;
-  return (f->seed >> 8) / 16777216.0f;
+  for (int i = 0; i < f->rock_count; i++)
+    f->rocks[i].hp = 1 + (int)(f->rocks[i].body.radius * 2);
 }
 
 static void burst(Flight *f, float x, float y, int count) {
   for (int i = 0; i < count; i++) {
-    float a = random_unit(f) * 6.2831853f, v = 1 + 6 * random_unit(f);
+    float a = random_unit(&f->effects_rng) * 6.2831853f;
+    float v = 1 + 6 * random_unit(&f->effects_rng);
     Particle *p = &f->sparks[f->next_spark];
     f->next_spark = (f->next_spark + 1) % SPARKS;
-    *p = (Particle){x, y, v*cosf(a), v*sinf(a), 0.1f + 0.42f * random_unit(f)};
+    *p = (Particle){x, y, v*cosf(a), v*sinf(a), 0.1f + 0.42f * random_unit(&f->effects_rng)};
   }
 }
 
@@ -164,8 +206,20 @@ static void hit_rock(Flight *f, Rock *rock) {
 
 FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
   FlightEvents events = {0};
+  if (input->new_run) {
+    uint32_t seed = f->seed;
+    // Zero is reserved for classic replays.
+    if (!random_u32(&seed))
+      random_u32(&seed);
+    flight_start(f, seed, 1);
+    return events;
+  }
   if (input->restart) {
-    flight_reset(f);
+    flight_start(f, f->seed, f->sector);
+    return events;
+  }
+  if (input->advance && f->phase == RECOVERED && f->sector < SECTORS) {
+    flight_start(f, f->seed, f->sector + 1);
     return events;
   }
   if (input->focus_lost && f->phase == FLYING)
@@ -192,7 +246,7 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
     if (fabsf(p->x) > FIELD_X || fabsf(p->y) > FIELD_Y)
       p->life = 0;
   }
-  for (int i = 0; i < ROCKS; i++) {
+  for (int i = 0; i < f->rock_count; i++) {
     Rock *rock = &f->rocks[i];
     if (rock->hp < 0)
       continue;

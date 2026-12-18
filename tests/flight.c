@@ -1,6 +1,7 @@
 #include "src/game/flight.h"
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 // Release builds run this too, so don't use assert under NDEBUG.
 #define CHECK(condition) do { if (!(condition)) { \
@@ -12,11 +13,50 @@ static void steps(Flight *flight, GameInput input, int count) {
     flight_update(flight, &input, 1.0f / 120);
 }
 
+static int check_sectors(void) {
+  Flight f;
+  for (uint32_t seed = 1; seed <= 1000; seed++) {
+    flight_start(&f, seed, 1);
+    for (int sector = 1; sector <= SECTORS; sector++) {
+      CHECK(f.phase == READY && f.seed == seed && f.sector == sector);
+      CHECK(f.hull == HULL && f.cargo == 0);
+      CHECK(f.rock_count >= QUOTA && f.rock_count <= ROCKS);
+      for (int i = 0; i < f.rock_count; i++) {
+        Body2D a = f.rocks[i].body;
+        CHECK(f.rocks[i].hp > 0 && a.radius > 0);
+        CHECK(fabsf(a.x) + a.radius < FIELD_X && fabsf(a.y) + a.radius < FIELD_Y);
+        CHECK(hypotf(a.x-f.ship.x, a.y-f.ship.y) >= a.radius + 3.99f);
+        for (int j = 0; j < i; j++) {
+          Body2D b = f.rocks[j].body;
+          CHECK(hypotf(a.x-b.x, a.y-b.y) > a.radius + b.radius);
+        }
+      }
+      Flight initial = f;
+      steps(&f, (GameInput){.advance=1}, 1);
+      CHECK(f.phase == READY && f.sector == sector);
+      steps(&f, (GameInput){.turn=1}, 1);
+      steps(&f, (GameInput){0}, GAME_HZ);
+      CHECK(f.hull == HULL);
+      steps(&f, (GameInput){.restart=1}, 1);
+      CHECK(f.rock_count == initial.rock_count && !memcmp(f.rocks, initial.rocks, sizeof(f.rocks)));
+      f.cargo = QUOTA;
+      steps(&f, (GameInput){.fire=1}, 1);
+      CHECK(f.phase == RECOVERED);
+      steps(&f, (GameInput){.advance=1}, 1);
+      if (sector < SECTORS)
+        CHECK(f.rock_count == initial.rock_count + 1);
+    }
+    CHECK(f.phase == RECOVERED && f.sector == SECTORS);
+    steps(&f, (GameInput){.new_run=1}, 1);
+    CHECK(f.seed && f.seed != seed && f.sector == 1 && f.phase == READY);
+  }
+  return 0;
+}
+
 static int check_controls(void) {
   Flight f;
-  flight_reset(&f);
-  for (int i = 0; i < ROCKS; i++)
-    f.rocks[i].hp = -1;
+  flight_start(&f, 42, 1);
+  f.rock_count = 0;
 
   // Rotation spools up, then counter-thrust arrests it without reversing.
   steps(&f, (GameInput){.turn=1}, 1);
@@ -61,9 +101,8 @@ static int check_controls(void) {
 
   // A one-second burn in a clear lane should leave 300 ms to react,
   // then enough room to brake without bouncing off the upper wall.
-  flight_reset(&f);
-  for (int i = 0; i < ROCKS; i++)
-    f.rocks[i].hp = -1;
+  flight_start(&f, 42, 1);
+  f.rock_count = 0;
   steps(&f, (GameInput){.thrust=1}, 120);
   steps(&f, (GameInput){0}, 36);
   CHECK(f.ship.vy > 0);
@@ -74,10 +113,10 @@ static int check_controls(void) {
 }
 
 int main(void) {
-  if (check_controls())
+  if (check_controls() || check_sectors())
     return 1;
   Flight f;
-  flight_reset(&f);
+  flight_start(&f, 0, 1);
   steps(&f, (GameInput){0}, 120);
   CHECK(f.phase == READY && f.hull == HULL && f.cargo == 0);
 
@@ -109,7 +148,7 @@ int main(void) {
   steps(&f, (GameInput){0}, 1);
   CHECK(f.phase == LOST && f.hull == 0);
 
-  flight_reset(&f);
+  flight_start(&f, 0, 1);
   f.cargo = QUOTA - 1;
   steps(&f, (GameInput){.thrust=1, .fire=1}, 120);
   CHECK(f.phase == RECOVERED && f.cargo == QUOTA);
@@ -124,7 +163,7 @@ int main(void) {
   CHECK(physics_move(&corner, 1, 2, 2) == (WALL_TOP | WALL_RIGHT));
 
   // A contact under shield is still a collision, but not a hull loss.
-  flight_reset(&f);
+  flight_start(&f, 0, 1);
   f.shield = 1;
   f.rocks[0].body = f.ship;
   FlightEvents events = flight_update(&f, &(GameInput){.thrust=1}, 1.0f / GAME_HZ);
