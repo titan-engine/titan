@@ -189,6 +189,8 @@ executables = [Path(arg).resolve() for arg in sys.argv[1:]]
 by_mode = {exe.parent.name: exe for exe in executables}
 for exe in by_mode.values():
     check_baseline(exe)
+    subprocess.run([exe.parent / "test/memory"], check=True, timeout=5)
+print("virtual memory and arenas: OK")
 subprocess.run([by_mode["static"].parent / "test/instances"], check=True, timeout=5)
 print("independent game instances and allocation cleanup: OK")
 # The flight sweep simulates 5,000 sectors, including under debug sanitizers.
