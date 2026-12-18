@@ -3,13 +3,18 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define CHECK(condition) do { if (!(condition)) { \
   fprintf(stderr, "dungeon_game:%d: %s\n", __LINE__, #condition); return 1; \
 } } while (0)
 
+// Let the Python round-trip test capture the actual live adapter's rows.
+static GameTrace trace;
+
 static void step(Game *game, TitanInput *input, AudioMixer *audio) {
-  game_update_live(game, input, 1.f / GAME_HZ, audio, NULL);
+  trace.tick++;
+  game_update_live(game, input, 1.f / GAME_HZ, audio, &trace);
   input_consumed(input);
 }
 
@@ -27,14 +32,18 @@ static int audible(AudioMixer *audio) {
   return 0;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "--record"))
+    trace.file = stdout;
   const TitanAllocator allocator = {malloc, free};
   AudioMixer *audio = audio_create(&allocator);
   Game *game = game_create(&allocator, 42);
   CHECK(game && audio && !game->paused && !game->room.tick);
   uint32_t seed = 42;
-  CHECK(!game_trace_format(game, &seed));
+  CHECK(game_trace_format(game, &seed) == 1001 && !seed);
   CHECK(!game_replay_step(game, "", 1.f / GAME_HZ, NULL));
+  CHECK(!game_replay_step(game, "D1 1 1 1 1 0 0 0 NaN", 1.f / GAME_HZ, &trace));
+  CHECK(!game->paused && !game->room.tick && !trace.tick);
   Room *r = &game->room;
   Vec2 spawn = r->player;
   TitanInput input = {0};
@@ -67,6 +76,7 @@ int main(void) {
   unsigned tick = r->tick;
   input_focus_lost(&input);
   tap(&input, TK_P);
+  tap(&input, TK_R); // Focus loss wins over both shortcuts.
   input_button(left, 1); // Refocus click must not shoot, even after resume.
   step(game, &input, audio);
   CHECK(game->paused && r->tick == tick && !audible(audio));
@@ -106,6 +116,7 @@ int main(void) {
 
   game_destroy(game, &allocator);
   audio_destroy(audio, &allocator);
-  puts("dungeon adapter: ok");
+  if (!trace.file)
+    puts("dungeon adapter: ok");
   return 0;
 }

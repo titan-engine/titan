@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Re-simulate or inspect a Drift Salvage fixed-step trace."""
+"""Re-simulate or inspect a Drift Salvage or Ember Vault fixed-step trace."""
 
 import argparse
 import json
@@ -11,16 +11,30 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 FIELDS = ("turn", "thrust", "brake", "fire", "pause", "restart", "focus_lost")
 SEEDED_FIELDS = FIELDS + ("new_run", "advance")
-TRACE_FIELDS = {1: FIELDS, 2: SEEDED_FIELDS, 3: SEEDED_FIELDS + ("upgrade",)}
-CHOICES = {"turn": (-1, 0, 1), "upgrade": (0, 1, 2, 3, 4)}
+DUNGEON = 1001
+TRACE_FIELDS = {
+    1: FIELDS, 2: SEEDED_FIELDS, 3: SEEDED_FIELDS + ("upgrade",),
+    DUNGEON: ("move_x", "move_y", "fire", "pause", "restart", "focus_lost", "aim_x", "aim_y"),
+}
+CHOICES = {"turn": (-1, 0, 1), "upgrade": (0, 1, 2, 3, 4), "move_x": (-1, 0, 1), "move_y": (-1, 0, 1)}
+
+
+def valid_control(key, value):
+    if key in ("aim_x", "aim_y"):
+        # Match the native world-space range; reject booleans, NaN and infinity.
+        return type(value) in (float, int) and (value == 0 or 2**-126 <= abs(value) <= 2**36)
+    return type(value) is int and value in CHOICES.get(key, (0, 1))
 
 
 def records(path):
     with path.open() as file:
         header = json.loads(file.readline())
         if type(header.get("trace")) is not int or header["trace"] not in TRACE_FIELDS or header.get("hz") != 120:
-            raise ValueError(f"{path}: expected Titan trace v1, v2 or v3 at 120 Hz")
-        seeded = header["trace"] >= 2
+            raise ValueError(f"{path}: expected Drift v1–3 or Dungeon 1001 at 120 Hz")
+        dungeon = header["trace"] == DUNGEON
+        if dungeon and "seed" in header:
+            raise ValueError(f"{path}: Dungeon traces have no seed")
+        seeded = header["trace"] in (2, 3)
         if seeded and (type(header.get("seed")) is not int or not 1 <= header["seed"] <= 0xffffffff):
             raise ValueError(f"{path}: invalid run seed")
         fields = set(TRACE_FIELDS[header["trace"]])
@@ -31,14 +45,15 @@ def records(path):
             if "build" in row:
                 if "input" in row:
                     raise ValueError(f"{path}: build marker mixed with input at tick {tick}")
+                if dungeon and not isinstance(row["build"], dict):
+                    raise ValueError(f"{path}: invalid build at tick {tick}")
             else:
                 tick += 1
                 keys = row["input"]
-                if keys.keys() != fields or any(
-                        type(v) is not int or v not in CHOICES.get(k, (0, 1))
-                        for k, v in keys.items()):
+                if not isinstance(keys, dict) or keys.keys() != fields or not all(
+                        valid_control(k, v) for k, v in keys.items()):
                     raise ValueError(f"{path}: invalid input at step {tick}")
-            if row["tick"] != tick:
+            if row["tick"] != tick or (dungeon and type(row["tick"]) is not int):
                 raise ValueError(f"{path}: expected tick {tick}, got {row['tick']}")
             yield row
         if not tick:
@@ -68,11 +83,20 @@ def events(rows):
 
 def run(args, header, rows):
     # Only feed the initial seed and inputs, never captured simulation state.
-    command = [args.exe, "--replay"]
+    dungeon = header["trace"] == DUNGEON
+    default = ROOT / ("build/dungeon/hot/titan" if dungeon else "build/hot/titan")
+    command = [args.exe or default, "--replay"]
     fields = TRACE_FIELDS[header["trace"]]
-    if header["trace"] >= 2:
+    if header["trace"] in (2, 3):
         command += ["--seed", str(header["seed"])]
-    data = "".join(" ".join(str(r["input"][k]) for k in fields) + "\n" for r in rows if "input" in r)
+
+    def encode(keys):
+        # Nine significant digits per aim component keep lines below Titan's 62-byte limit.
+        values = (keys[k] for k in fields)
+        controls = " ".join(f"{v:.8e}" if type(v) is float else str(v) for v in values)
+        return ("D1 " if dungeon else "") + controls + "\n"
+
+    data = "".join(encode(r["input"]) for r in rows if "input" in r)
     with args.output.open("xb") as out:
         subprocess.run(command, input=data.encode(), stdout=out, check=True)
 
@@ -80,6 +104,8 @@ def run(args, header, rows):
 def timeline(path):
     rows = records(path)
     header = next(rows)
+    if header["trace"] == DUNGEON:
+        raise ValueError("view only supports Drift Salvage; use events for Ember Vault")
     data = list(rows)
     return {"name": path.name, **header, "events": list(events(data)),
             "steps": [r for r in data if "input" in r]}
@@ -106,11 +132,11 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     simulate = commands.add_parser("run", help="replay inputs into a new trace")
     extract = commands.add_parser("events", help="emit timed events as JSON lines")
-    render = commands.add_parser("view", help="write a standalone HTML scrubber")
+    render = commands.add_parser("view", help="write a standalone Drift Salvage HTML scrubber")
     for command in (simulate, extract, render):
         command.add_argument("trace", type=Path)
     simulate.add_argument("output", type=Path)
-    simulate.add_argument("--exe", type=Path, default=ROOT / "build/hot/titan")
+    simulate.add_argument("--exe", type=Path, help="override the recorded game's hot executable")
     render.add_argument("output", type=Path)
     render.add_argument("--compare", type=Path, help="overlay another run of the same inputs")
     args = parser.parse_args()
