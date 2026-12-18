@@ -24,16 +24,15 @@ static void check(int ok, const char *message) {
 // Advance the simulation clock by frame, not by the cost of software rendering.
 // The real SDL dummy audio thread still runs on wall time.
 Uint64 SDL_GetPerformanceCounter(void) {
-  return frame * SDL_GetPerformanceFrequency() / 60;
+  // Frame 1 receives a tap but takes no steps. Frame 2 catches up.
+  return frame == 1 ? 0 : frame * SDL_GetPerformanceFrequency() / 60;
 }
 
-const Uint8 *SDL_GetKeyboardState(int *count) {
-  static Uint8 keys[SDL_NUM_SCANCODES];
-  if (count)
-    *count = SDL_NUM_SCANCODES;
-  keys[SDL_SCANCODE_W] = 1;
-  keys[SDL_SCANCODE_SPACE] = stage % 2;
-  return keys;
+static void key(SDL_Scancode code, SDL_Keycode symbol, int down) {
+  SDL_Event event = {.key = {.type = down ? SDL_KEYDOWN : SDL_KEYUP,
+                             .state = down ? SDL_PRESSED : SDL_RELEASED,
+                             .keysym = {.scancode = code, .sym = symbol}}};
+  check(SDL_PushEvent(&event) == 1, SDL_GetError());
 }
 
 SDL_AudioDeviceID SDL_OpenAudioDevice(const char *name, int capture, const SDL_AudioSpec *want,
@@ -59,10 +58,8 @@ int SDL_QueueAudio(SDL_AudioDeviceID device, const void *data, Uint32 bytes) {
 // The overlay's solid status stripe is cyan at startup, green after a swap
 // and red on rollback. Check real pixels without comparing font rasterization.
 static void check_profile(SDL_Window *window) {
-  if (frame == 1 || frame == 29) {
-    SDL_Event event = {.key = {.type = SDL_KEYDOWN, .keysym.sym = SDLK_F1}};
-    check(SDL_PushEvent(&event) == 1, SDL_GetError());
-  }
+  if (frame == 1 || frame == 29)
+    key(SDL_SCANCODE_F1, SDLK_F1, 1);
   if (frame != stage * 8 + 4 && frame != 31)
     return;
   int w, h;
@@ -96,6 +93,13 @@ void SDL_GL_SwapWindow(SDL_Window *window) {
   NEXT(SDL_GL_SwapWindow)(window);
   check(get_error() == GL_NO_ERROR, "OpenGL error swapping buffers");
 
+  if (!frame) {
+    key(SDL_SCANCODE_W, SDLK_w, 1);
+    key(SDL_SCANCODE_SPACE, SDLK_SPACE, 1);
+    key(SDL_SCANCODE_SPACE, SDLK_SPACE, 0);
+    key(SDL_SCANCODE_4, SDLK_4, 1);
+    key(SDL_SCANCODE_KP_2, SDLK_KP_2, 1);
+  }
   // Hold the clock at each checkpoint until real non-silent samples were queued.
   // Block here while the parent publishes, before Titan polls the next marker.
   if (frame < (stage + 1) * 8) {
@@ -111,6 +115,8 @@ void SDL_GL_SwapWindow(SDL_Window *window) {
       check(SDL_PushEvent(&event) == 1, SDL_GetError());
     }
     stage++;
+    if (!quitting)
+      key(SDL_SCANCODE_SPACE, SDLK_SPACE, stage % 2);
     audible = 0;
   }
 }

@@ -1,4 +1,5 @@
 #include "window.h"
+#include "input_state.h"
 
 // SDL's umbrella header otherwise includes GCC's x86 intrinsic headers,
 // which TinyCC doesn't ship. We don't use SDL's SIMD intrinsics.
@@ -18,7 +19,8 @@ struct Window {
   SDL_GLContext context;
   Uint64 last;
   double accumulator;
-  GameInput input;
+  TitanInput input;
+  int unfocused;
   SDL_AudioDeviceID device;
   AudioMixer *mixer;
   int muted;
@@ -105,19 +107,87 @@ fail:
   return NULL;
 }
 
+static enum TitanKey key_position(SDL_Scancode code) {
+  if (code >= SDL_SCANCODE_A && code <= SDL_SCANCODE_Z)
+    return TK_A + (code - SDL_SCANCODE_A);
+  if (code >= SDL_SCANCODE_1 && code <= SDL_SCANCODE_9)
+    return TK_1 + (code - SDL_SCANCODE_1);
+  if (code >= SDL_SCANCODE_KP_1 && code <= SDL_SCANCODE_KP_9)
+    return TK_KP_1 + (code - SDL_SCANCODE_KP_1);
+  switch (code) {
+  case SDL_SCANCODE_0: return TK_0;
+  case SDL_SCANCODE_KP_0: return TK_KP_0;
+  case SDL_SCANCODE_LEFT: return TK_LEFT;
+  case SDL_SCANCODE_RIGHT: return TK_RIGHT;
+  case SDL_SCANCODE_UP: return TK_UP;
+  case SDL_SCANCODE_DOWN: return TK_DOWN;
+  case SDL_SCANCODE_SPACE: return TK_SPACE;
+  case SDL_SCANCODE_ESCAPE: return TK_ESCAPE;
+  case SDL_SCANCODE_RETURN: return TK_ENTER;
+  case SDL_SCANCODE_KP_ENTER: return TK_KP_ENTER;
+  case SDL_SCANCODE_TAB: return TK_TAB;
+  case SDL_SCANCODE_BACKSPACE: return TK_BACKSPACE;
+  case SDL_SCANCODE_LSHIFT: return TK_LSHIFT;
+  case SDL_SCANCODE_RSHIFT: return TK_RSHIFT;
+  case SDL_SCANCODE_LCTRL: return TK_LCTRL;
+  case SDL_SCANCODE_RCTRL: return TK_RCTRL;
+  case SDL_SCANCODE_LALT: return TK_LALT;
+  case SDL_SCANCODE_RALT: return TK_RALT;
+  default: return TK_NONE;
+  }
+}
+
+static enum TitanKey key_symbol(SDL_Keycode code) {
+  if (code >= SDLK_a && code <= SDLK_z)
+    return TK_A + (code - SDLK_a);
+  if (code >= SDLK_0 && code <= SDLK_9)
+    return TK_0 + (code - SDLK_0);
+  if (code & SDLK_SCANCODE_MASK)
+    return key_position(code & ~SDLK_SCANCODE_MASK);
+  switch (code) {
+  case SDLK_SPACE: return TK_SPACE;
+  case SDLK_ESCAPE: return TK_ESCAPE;
+  case SDLK_RETURN: return TK_ENTER;
+  case SDLK_TAB: return TK_TAB;
+  case SDLK_BACKSPACE: return TK_BACKSPACE;
+  default: return TK_NONE;
+  }
+}
+
 int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile) {
-  GameInput *input = &window->input;
+  TitanInput *input = &window->input;
   SDL_Event event;
   while (SDL_PollEvent(&event)) {
     if (event.type == SDL_QUIT)
       return 0;
-    if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
-      input->focus_lost = 1;
-    if (event.type == SDL_KEYDOWN && !event.key.repeat) {
+    if (event.type == SDL_WINDOWEVENT) {
+      if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+        window->unfocused = 1;
+        input_focus_lost(input);
+      } else if (event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
+        window->unfocused = 0;
+      } else if (event.window.event == SDL_WINDOWEVENT_LEAVE) {
+        for (int i = 0; i < MOUSE_COUNT; i++)
+          input_button(&input->mouse[i], 0);
+      }
+    }
+    if (window->unfocused)
+      continue;
+    if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP) {
+      int down = event.type == SDL_MOUSEBUTTONDOWN;
+      switch (event.button.button) {
+      case SDL_BUTTON_LEFT: input_button(&input->mouse[MOUSE_LEFT], down); break;
+      case SDL_BUTTON_MIDDLE: input_button(&input->mouse[MOUSE_MIDDLE], down); break;
+      case SDL_BUTTON_RIGHT: input_button(&input->mouse[MOUSE_RIGHT], down); break;
+      }
+    }
+    if (event.type == SDL_KEYUP) {
+      input_key(input, key_position(event.key.keysym.scancode), TK_NONE, 0);
+    } else if (event.type == SDL_KEYDOWN && !event.key.repeat) {
       switch (event.key.keysym.sym) {
       case SDLK_q: return 0;
 #ifndef NDEBUG
-      case SDLK_F1: profile->visible = !profile->visible; break;
+      case SDLK_F1: profile->visible = !profile->visible; continue;
 #endif
       case SDLK_m:
         if (window->device) {
@@ -129,25 +199,16 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
 #endif
           audio_reset(window->mixer);
         }
-        break;
-      case SDLK_ESCAPE: case SDLK_p: input->pause = 1; break;
-      case SDLK_r: input->restart = 1; break;
-      case SDLK_n: input->new_run = 1; break;
-      case SDLK_RETURN: case SDLK_KP_ENTER: input->advance = 1; break;
-      case SDLK_1: case SDLK_2: case SDLK_3: case SDLK_4:
-        input->upgrade = event.key.keysym.sym - SDLK_1 + 1; break;
-      case SDLK_KP_1: case SDLK_KP_2: case SDLK_KP_3: case SDLK_KP_4:
-        input->upgrade = event.key.keysym.sym - SDLK_KP_1 + 1; break;
-      case SDLK_SPACE: input->fire = 1; break;
+        continue;
       }
+      input_key(input, key_position(event.key.keysym.scancode), key_symbol(event.key.keysym.sym), 1);
     }
   }
-  const Uint8 *keys = SDL_GetKeyboardState(NULL);
-  input->turn = (keys[SDL_SCANCODE_A] || keys[SDL_SCANCODE_LEFT]) -
-                (keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_RIGHT]);
-  input->thrust = keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP];
-  input->brake = keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN];
-  input->fire |= keys[SDL_SCANCODE_SPACE];
+  int x, y, window_w, window_h, w, h;
+  SDL_GetMouseState(&x, &y);
+  SDL_GetWindowSize(window->handle, &window_w, &window_h);
+  SDL_GL_GetDrawableSize(window->handle, &w, &h);
+  input_pointer(input, x, y, window_w, window_h, w, h, SDL_GetMouseFocus() == window->handle);
 
   // Bound catch-up after a debugger stop or a slow reload. Edge-triggered
   // input stays pending until the first simulation step that consumes it.
@@ -162,10 +223,8 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
 #endif
   PROFILE_START(profile);
   while (window->accumulator >= step) {
-    game_update(game, input, (float)step, window->muted ? NULL : window->mixer, trace);
-    input->restart = input->pause = input->focus_lost = 0;
-    input->new_run = input->advance = input->upgrade = 0;
-    input->fire = keys[SDL_SCANCODE_SPACE];
+    game_update_live(game, input, (float)step, window->muted ? NULL : window->mixer, trace);
+    input_consumed(input);
     window->accumulator -= step;
 #ifndef NDEBUG
     profile->steps++;
@@ -184,8 +243,6 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
     queue_audio(window, queued);
     PROFILE_STOP(profile, mix);
   }
-  int w, h;
-  SDL_GL_GetDrawableSize(window->handle, &w, &h);
   if (w > 0 && h > 0) {
     PROFILE_START(profile);
     game_draw(game, w, h);
