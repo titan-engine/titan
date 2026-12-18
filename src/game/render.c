@@ -3,7 +3,6 @@
 #include "flight.h"
 #include "mothership.h"
 #include "src/draw.h"
-#include "src/viewport.h"
 
 #include <GL/gl.h>
 #include <math.h>
@@ -58,7 +57,7 @@ static void space(float time) {
     float y = (hash(2*i+1) % 24000) * 0.001f - 12;
     float r = i % 23 == 0 ? 0.027f : 0.012f;
     draw_tint(i % 3 ? 0xb3dbff : 0xffdaca, 0.44f + 0.28f*sinf(i + time));
-    glVertex2f(x-r, y); glVertex2f(x, y+r); glVertex2f(x+r, y); glVertex2f(x, y-r);
+    draw_diamond_quad(x, y, r, r);
   }
   glEnd();
   planet();
@@ -287,9 +286,7 @@ static void effects(const Flight *f) {
     if (p->life <= 0)
       continue;
     draw_glow(p->x, p->y, 0.36f, ICE, 0.9f);
-    glPushMatrix();
-    glTranslatef(p->x, p->y, 0);
-    glRotatef(atan2f(p->vy,p->vx) * (360/TITAN_TAU), 0, 0, 1);
+    draw_push_facing(v2(p->x, p->y), v2(p->vx, p->vy));
     draw_tint(ICE, 1);
     draw_rect(-0.49f,-0.045f,0.55f,0.09f);
     glPopMatrix();
@@ -469,17 +466,10 @@ static void hud(const Flight *f) {
 void flight_draw(const Flight *f, int width, int height) {
   // Fit the entire sector on any display. Tilt only the models, never the
   // simulation or aiming plane. Positive Z is closer to the camera.
-  float unit = viewport_scale(width, height, 32, 20);
-  if (!unit)
+  if (!draw_ortho(width, height, 32, 20, -16, 16))
     return;
-  glViewport(0, 0, width, height);
   glClearColor(0.018f,0.034f,0.078f,1);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-  glMatrixMode(GL_PROJECTION);
-  glLoadIdentity();
-  glOrtho(-width/(2*unit), width/(2*unit), -height/(2*unit), height/(2*unit), -16, 16);
-  glMatrixMode(GL_MODELVIEW);
-  glLoadIdentity();
   glEnable(GL_BLEND);
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   space(f->time);

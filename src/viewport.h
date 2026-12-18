@@ -1,7 +1,7 @@
 #ifndef TITAN_VIEWPORT_H
 #define TITAN_VIEWPORT_H
 
-#include "src/titan_math.h"
+#include "titan_math.h"
 
 // Pixels per world unit, fitting the whole rectangle without stretching it.
 static inline float viewport_scale(int width, int height, float world_width, float world_height) {
@@ -17,6 +17,12 @@ static inline Vec2 viewport_world(int width, int height, float world_width, floa
   if (!scale)
     return v2(0, 0);
   return v2((pixel.x - width*0.5f) / scale, (height*0.5f - pixel.y) / scale);
+}
+
+// The top-right drawable corner gives both half-extents of the centered
+// projection, including any extra space beyond the fitted rectangle.
+static inline Vec2 viewport_half_extents(int width, int height, float world_width, float world_height) {
+  return viewport_world(width, height, world_width, world_height, v2(width, 0));
 }
 
 #endif
