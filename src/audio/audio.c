@@ -40,8 +40,20 @@ void audio_reset(AudioMixer *m) {
   *m = (AudioMixer){.seed = 42};
 }
 
+// Positive range checks also reject NaN before it can enter oscillator state.
+static int valid_hz(float hz) {
+  return hz >= 0 && hz <= AUDIO_RATE / 2;
+}
+
+static int valid_levels(float gain, float noise) {
+  return gain >= 0 && gain <= 1 && noise >= 0 && noise <= 1;
+}
+
 void audio_play(AudioMixer *m, const AudioTone *tone) {
-  if (!(tone->duration > 0 && tone->duration <= 10 && tone->delay >= 0 && tone->delay <= 10))
+  if (!(valid_hz(tone->start_hz) && valid_hz(tone->end_hz) &&
+        valid_levels(tone->gain, tone->noise) && tone->pan >= -1 && tone->pan <= 1 &&
+        tone->duration >= 1.0f / AUDIO_RATE && tone->duration <= 10 &&
+        tone->delay >= 0 && tone->delay <= 10))
     return;
   // Reuse idle slots first, then steal round-robin when the pool is full.
   for (int i = 0; i < VOICES; i++) {
@@ -58,6 +70,8 @@ void audio_play(AudioMixer *m, const AudioTone *tone) {
 }
 
 void audio_drone(AudioMixer *m, float hz, float gain, float noise) {
+  if (!valid_hz(hz) || !valid_levels(gain, noise))
+    return;
   m->target_hz = hz;
   m->target_gain = gain;
   m->noise = noise;

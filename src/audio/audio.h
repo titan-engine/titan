@@ -11,8 +11,13 @@ typedef struct AudioMixer AudioMixer;
 
 enum { AUDIO_RATE = 48000, AUDIO_CHANNELS = 2 };
 
-// A decaying pitch sweep blended with low-pass noise. Times are seconds,
-// frequencies are Hz, pan is -1 (left) to 1 (right). Copied on submission.
+// audio_play and audio_drone ignore the entire command if any parameter is
+// non-finite or out of range. Frequencies are 0 to AUDIO_RATE/2 Hz; gain
+// and noise are 0 to 1. All ranges include both endpoints.
+//
+// A decaying pitch sweep blended with low-pass noise. Duration is one sample
+// to 10 seconds, delay is 0 to 10 seconds, pan is -1 (left) to 1 (right).
+// Copied on submission.
 typedef struct {
   float start_hz, end_hz, duration;
   float gain, noise, pan, delay;
