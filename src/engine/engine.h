@@ -11,8 +11,10 @@ enum EngineResult {
   ENGINE_RELOAD = 2,
 };
 
-TITAN_API int engine_run(void **root, int can_reload);
-// A candidate must not mutate the running generation's state.
-TITAN_API int engine_can_resume(const void *root);
+// Hot only: engine_fd identifies the running image. On automatic reload,
+// *manifest receives the borrowed descriptor for the whole published build.
+TITAN_API int engine_run(void **root, int engine_fd, int *manifest);
+// The last fallible step before commit. Failure leaves all live slots intact.
+TITAN_API int engine_resume(void *root, int manifest);
 
 #endif

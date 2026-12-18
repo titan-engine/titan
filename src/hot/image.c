@@ -3,6 +3,7 @@
 
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
@@ -23,7 +24,7 @@ void image_commit(Image *live, Image next) {
   image_close(&old);
 }
 
-static int open_library(const char *name) {
+static int open_sibling(const char *file_name) {
   char path[PATH_MAX];
   ssize_t len = readlink("/proc/self/exe", path, sizeof(path));
   if (len < 0 || len == sizeof(path)) {
@@ -33,33 +34,87 @@ static int open_library(const char *name) {
   path[len] = '\0';
   char *file = strrchr(path, '/') + 1;
   size_t space = sizeof(path) - (file - path);
-  if ((size_t)snprintf(file, space, "libtitan_%s.so", name) >= space) {
-    fprintf(stderr, "Module path too long: %s\n", name);
+  if ((size_t)snprintf(file, space, "%s", file_name) >= space) {
+    fprintf(stderr, "Path too long: %s\n", file_name);
     return -1;
   }
-  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  return open(path, O_RDONLY | O_CLOEXEC);
+}
+
+static int same_file(int first, int second) {
+  struct stat a, b;
+  if (fstat(first, &a) || fstat(second, &b))
+    return -1;
+  return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+
+int build_poll(int *manifest) {
+  int fd = open_sibling("titan.ready");
   if (fd < 0)
-    perror(path);
-  return fd;
+    return 0;
+  if (*manifest >= 0) {
+    if (same_file(*manifest, fd) != 0) {
+      close(fd);
+      return 0;
+    }
+    close(*manifest);
+  }
+  // Pin the marker even on rejection. A later rename cannot reuse its inode.
+  *manifest = fd;
+  return 1;
+}
+
+int build_matches(int manifest, const char *name, int fd) {
+  struct stat info;
+  if (fstat(fd, &info))
+    return 0;
+  int copy = dup(manifest);
+  if (copy < 0)
+    return 0;
+  FILE *file = fdopen(copy, "r");
+  if (!file) {
+    close(copy);
+    return 0;
+  }
+  rewind(file);
+  // Match a complete record from misc/publish.py, not just the file name.
+  uint64_t mtime = (uint64_t)info.st_mtim.tv_sec * 1000000000 + info.st_mtim.tv_nsec;
+  char expected[512], line[512];
+  snprintf(expected, sizeof(expected), "libtitan_%s.so %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
+           name, (uint64_t)info.st_dev, (uint64_t)info.st_ino, mtime);
+  int matches = 0;
+  while (fgets(line, sizeof(line), file)) {
+    if (!strcmp(line, expected)) {
+      matches = 1;
+      break;
+    }
+  }
+  fclose(file);
+  return matches;
 }
 
 enum ImageResult image_open(Image *next, const Image *live, const char *name,
-                            uint64_t abi, size_t size, void *table) {
-  // Ninja publishes by rename. Pin the exact inode before checking it.
-  int fd = open_library(name);
-  if (fd < 0)
+                            uint64_t abi, size_t size, void *table, int manifest) {
+  // Pin the exact inode before checking it. A later link may already have
+  // replaced a sibling, even if the next build hasn't published a marker.
+  char filename[PATH_MAX];
+  snprintf(filename, sizeof(filename), "libtitan_%s.so", name);
+  int fd = open_sibling(filename);
+  if (fd < 0) {
+    perror(filename);
     return IMAGE_FAILED;
+  }
+  if (manifest >= 0 && !build_matches(manifest, name, fd)) {
+    fprintf(stderr, "%s: not from the published build.\n", name);
+    close(fd);
+    return IMAGE_FAILED;
+  }
   if (live->handle) {
     // Don't let dlopen cache a second path as an alias of the live image.
-    struct stat a, b;
-    if (fstat(live->fd, &a) || fstat(fd, &b)) {
-      perror("module stat");
+    int same = same_file(live->fd, fd);
+    if (same != 0) {
       close(fd);
-      return IMAGE_FAILED;
-    }
-    if (a.st_dev == b.st_dev && a.st_ino == b.st_ino) {
-      close(fd);
-      return IMAGE_UNCHANGED;
+      return same > 0 ? IMAGE_UNCHANGED : IMAGE_FAILED;
     }
   }
 

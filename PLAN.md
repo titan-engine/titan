@@ -23,12 +23,14 @@ Static here means Titan modules, not necessarily libc or platform libraries. Kee
 
 The bootstrap knows only the small, versioned engine entry contract and the OS calls needed to load an image. It doesn't know the module graph, registry layout, allocator, platform resources or frame loop. Static and regular dynamic builds call the linked engine entry point directly and omit the replacement machinery.
 
-**The engine is itself a reloadable module.** It runs the main loop. It manages game and physics today. Reload is manual; build detection comes later. It creates the state root on first entry, resumes it on subsequent entries and tears it down on exit. Module handles, API slots and state live in persistent storage reachable from the root, never in the engine image. Replacing the engine need not reload its children.
+**The engine is itself a reloadable module.** It runs the main loop. It manages game and physics today. In hot mode it polls a completion manifest between ticks and while waiting for input. It creates the state root on first entry, resumes it on subsequent entries and tears it down on exit. Module handles, API slots and state live in persistent storage reachable from the root, never in the engine image. Replacing the engine need not reload its children.
 
 There are two reload paths:
 
-- **Ordinary module:** the running engine swaps just that module between frames. The bootstrap never regains control.
-- **Engine itself:** the engine stops work between ticks and returns `ENGINE_RELOAD` to the bootstrap, retaining the opaque root. The bootstrap opens the latest `libtitan_engine.so` alongside the old engine, checks the entry ABI and asks the candidate to validate the opaque state without modifying it. On failure it closes the candidate and re-enters the old engine. On success it retires the old image and enters the new engine with the same root. Neither path reruns startup. The engine never unloads itself from its own call stack.
+- **Ordinary modules:** if the engine image is unchanged, the running engine stages the changed children together and swaps them between frames. The bootstrap never regains control.
+- **Engine itself:** the engine returns `ENGINE_RELOAD` with the opaque root and a borrowed descriptor for the published manifest. The bootstrap opens the matching `libtitan_engine.so` alongside the old engine and checks the entry ABI. The candidate's `engine_resume` checks state and registry compatibility, binds its imports, then stages and commits any changed children from the same publication. This is the last fallible step before the bootstrap switches engines. On rejection the old engine resumes with untouched slots. Neither path reruns startup. The engine never unloads itself from its own call stack.
+
+Manual commands pass no manifest and target one module only. The input buffer and last observed manifest descriptor live in the engine root, so a swap does not discard a partially typed command or retry a rejected build.
 
 ## Cross-module calls in hot mode
 
@@ -59,8 +61,8 @@ The cost is an extra call through dispatch in hot builds, plus one forwarding de
 
 Reload only between frames, initially on one thread:
 
-1. Link to a temporary file and publish a complete artifact by atomic rename on the same filesystem. On Linux, pin the published inode with an open descriptor until `dlclose`, and load through `/proc/self/fd/<fd>` so the live and candidate paths differ. Compare device and inode before `dlopen` to skip unchanged builds. Never truncate a mapped library. A failed link publishes nothing.
-2. Open the candidate alongside the current generation. Query into a temporary table. If loading or validation fails, discard the candidate, log why, and continue with the old code and untouched state.
+1. Link to a temporary file and publish a complete artifact by atomic rename on the same filesystem. On Linux, pin the published inode with an open descriptor until `dlclose`, and load through `/proc/self/fd/<fd>` so the live and candidate paths differ. Compare device and inode before `dlopen` to skip unchanged builds. Never truncate a mapped library. After the whole hot target succeeds, atomically publish `titan.ready` with each library's device, inode and nanosecond modification time. A failed build leaves the previous marker intact even if some libraries already linked.
+2. Check the pinned files against the observed manifest so that a later build cannot silently replace a sibling mid-swap. Stage changed candidates in dependency order, query into temporary tables and bind consumers to the permanent slot addresses. If loading or validation fails, discard all candidates, log why and continue with the old code and untouched state.
 3. Ensure no calls or queued work can run old code. Replace the live table and handle, then close the old handle. Resume with the same state. A struct copy is **not** thread synchronization; introduce a job barrier before adding workers or asynchronous callbacks.
 
 This protects against failed builds, loads and compatibility checks, not crashes or arbitrary bugs in newly executed native code.
@@ -71,11 +73,12 @@ This protects against failed builds, loads and compatibility checks, not crashes
 2. **Static and dynamic baseline.** Run the same headless engine counter through the linked entry point in both builds. Verify equal results and inspect the dynamic dependencies.
 3. **Bootstrap and engine swap.** Implement the opaque root and versioned entry contract. Manually replace the running engine, then reject an incompatible engine and resume the previous one. Verify the counter survives both transitions and startup runs only once.
 4. **Independent module swaps.** Split gameplay and physics out of the headless counter. Add a persistent registry that uses the generated consumer bindings and versioned module queries. Swap physics without reloading gameplay. Verify gameplay has no link-time dependency on physics or a permanent dispatch library. Swap the engine again with both modules live, then reload gameplay and verify its imports are rebound.
-5. **Iteration loop.** Publish generations after successful Ninja links; have the engine poll a completion marker before adding a filesystem watcher. Repeat swaps, test missing exports and broken builds, and clean up old artifacts.
+5. **Iteration loop.** `ninja hot` publishes a manifest and the engine reloads automatically. The optional `./watch.py` runs that target on save. `./watch.py --run` also starts Titan after the first successful build. Source watching stays outside the engine and bootstrap.
 
 ## Acceptance tests
 
 - **Baseline:** without swaps, all three modes produce `1, 2, 3`. Run with TinyCC and the system compiler where available.
+- **Automatic:** a completed build is detected without input. No publication means no automatic swap. Reject an incompatible game in a batch with new engine and physics images, then recover with a valid build. Preserve partial input across engine replacement and reject a marker overtaken by a newer link.
 - **Instances:** run two games independently, destroy one and keep ticking the other. Fail the world allocation and verify that the game allocation is released.
 - **Physics:** start at zero. Tick with `+1`, swap to `+10`, tick, reject a different state schema, tick again. Expect `1, 11, 21` in one process with one game load.
 - **Engine with live children:** replace the engine, then reject an incompatible engine. Expect `31, 41` even when the child libraries on disk differ from those in use.

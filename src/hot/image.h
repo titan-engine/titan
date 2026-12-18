@@ -12,9 +12,14 @@ typedef struct {
 
 enum ImageResult { IMAGE_FAILED, IMAGE_UNCHANGED, IMAGE_READY };
 
+// Observe each published manifest once, even when a build is rejected.
+int build_poll(int *manifest);
+int build_matches(int manifest, const char *name, int fd);
+
 // A ready candidate belongs to the caller until either closed or committed.
+// A negative manifest selects a manual load without a publication check.
 enum ImageResult image_open(Image *next, const Image *live, const char *name,
-                            uint64_t abi, size_t size, void *table);
+                            uint64_t abi, size_t size, void *table, int manifest);
 void image_commit(Image *live, Image next);
 void image_close(Image *image);
 

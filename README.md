@@ -21,15 +21,27 @@ ninja check                 # build, inspect and run all three modes
 
 `ninja all` builds all three without running them. Each executable lives in `build/<mode>/` alongside its libraries. Static linking applies to Titan modules, not libc.
 
-## Try an independent reload
+## Optional rebuild on save
+
+```sh
+./watch.py --run
+```
+
+This builds `hot`, starts Titan once and rebuilds on save until you quit Titan or press Ctrl+C. Run `./watch.py` without `--run` to watch in a separate terminal for an already running engine. Both commands reuse your configured compiler settings and run `configure.py` with defaults only when `build.ninja` is missing.
+
+The watcher uses only Python's standard library. It watches C sources and headers under `src/`, `titan.h`, `configure.py` and Python files under `misc/`. It groups rapid saves and runs one Ninja build at a time. If compilation fails, fix the error and save again. The running engine keeps its last successful build.
+
+## Try automatic hot reload
 
 1. Run `ninja hot && ./build/hot/titan`. Press **Enter** once. The counter prints `1`.
 2. In [physics.c](src/physics/physics.c), change `PHYSICS_SCALE` from `1` to `10`. Run `ninja hot` in another terminal.
-3. Type `r physics` and press **Enter**. Press **Enter** again to tick. The same world now prints `11`.
-4. In [game.c](src/game/game.c), set `GAME_SPEED` to `2`. Rebuild, enter `r game`, then tick. The new game code uses the live physics implementation and prints `31`.
-5. Type `q` to quit. Restore the constants to `1` before running `ninja check`.
+3. Titan reloads automatically, even while waiting for input. Press **Enter** to tick. The same world now prints `11`.
+4. In [game.c](src/game/game.c), set `GAME_SPEED` to `2`. Run `ninja hot` again, then tick. The new game code uses the live physics implementation and prints `31`.
+5. Type `q` to quit. Restore both constants to `1` before running `ninja check`.
 
-All modes accept `tick` or an empty line to advance and `quit`, `q` or EOF to exit. Reload is manual and hot-only. Use `r physics`, `r game` or `r engine` (`r` alone still selects the engine). `reload` also works in place of `r`. `ninja check` exercises swaps and rejection in a private copy.
+With `./watch.py --run`, skip the manual Ninja commands above. The hot engine checks `build/hot/titan.ready` between ticks and every 100 ms while idle. Ninja replaces that manifest only after the whole hot target links. Titan checks the exact libraries listed there and validates all replacements before switching any of them. A failed build, stale manifest or incompatible candidate leaves the running code and state intact. Fix the issue and rebuild to retry. Changes to the permanent bootstrap require a restart.
+
+All modes accept `tick` or an empty line to advance and `quit`, `q` or EOF to exit. For manual testing, `r physics`, `r game` and `r engine` (`r` alone) still load individual files directly, bypassing the publication check. `reload` also works in place of `r`. `ninja check` exercises both paths in private copies.
 
 ## Instance ownership
 

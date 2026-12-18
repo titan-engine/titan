@@ -7,6 +7,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from publish import publish
+
 
 CHAIN = ("titan", "libtitan_engine.so", "libtitan_game.so", "libtitan_physics.so")
 
@@ -88,6 +90,84 @@ def check_reload(hot, dynamic):
     print("independent reload and rollback: OK")
 
 
+def check_automatic(hot):
+    with tempfile.TemporaryDirectory(dir=hot.parent) as tmp:
+        directory = Path(tmp)
+        for file in CHAIN:
+            shutil.copy(hot.parent / file, directory)
+        marker = directory / "titan.ready"
+        libraries = [directory / name for name in CHAIN[1:]]
+        publish(marker, libraries)
+
+        def link(name, variant=None):
+            target = directory / f"libtitan_{name}.so"
+            source = f"test/{variant}.so" if variant else target.name
+            shutil.copy(hot.parent / source, directory / "link.tmp")
+            (directory / "link.tmp").replace(target)
+
+        with subprocess.Popen([directory / "titan"], cwd="/", stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0) as process:
+            def expect(prefix):
+                if not select.select([process.stdout], [], [], 5)[0]:
+                    sys.exit(f"auto: timed out waiting for {prefix!r}")
+                line = process.stdout.readline().decode()
+                if not line.startswith(prefix):
+                    sys.exit(f"auto: expected {prefix!r}, got {line!r}")
+
+            def tick(value, command=b"tick\n"):
+                process.stdin.write(command)
+                expect(f"{value}\n")
+
+            try:
+                tick(1)
+                link("physics", "physics_fast")
+                link("game", "game_fast")
+                tick(2)  # link outputs alone aren't a completed build
+                publish(marker, libraries)
+                expect("Modules reloaded.")  # idle, no tick or reload command
+                tick(22)
+
+                # The engine and physics are compatible, but game isn't. Neither
+                # of the first two changes may escape, and rejection is one-shot.
+                link("engine", "step")
+                link("physics")
+                link("game", "game_schema")
+                publish(marker, libraries)
+                expect("game: incompatible")
+                expect("Reload rejected")
+                tick(42)
+
+                # A partial line must neither block nor disappear across a swap.
+                process.stdin.write(b"ti")
+                link("game")
+                publish(marker, libraries)
+                expect("Engine reloaded.")
+                tick(52, b"ck\n")
+
+                # A subsequent link overtook the marker. Never mix generations.
+                link("physics", "physics_fast")
+                publish(directory / "staged", libraries)
+                link("game", "game_fast")
+                (directory / "staged").replace(marker)
+                expect("game: not from the published build")
+                expect("Reload rejected")
+                tick(62)
+                publish(marker, libraries)
+                expect("Modules reloaded.")
+                tick(262)
+                link("engine")
+                publish(marker, libraries)
+                expect("Engine reloaded.")
+                tick(282)
+                output, _ = process.communicate(b"q\n", timeout=5)
+                if process.returncode or output:
+                    sys.exit(f"auto: unexpected exit {process.returncode}: {output!r}")
+            finally:
+                if process.poll() is None:
+                    process.kill()
+    print("automatic publication, coordinated swaps and rollback: OK")
+
+
 if not shutil.which("readelf"):
     sys.exit("ninja check requires readelf (binutils)")
 
@@ -98,3 +178,4 @@ for exe in by_mode.values():
 subprocess.run([by_mode["static"].parent / "test/instances"], check=True, timeout=5)
 print("independent game instances and allocation cleanup: OK")
 check_reload(by_mode["hot"], by_mode["dynamic"])
+check_automatic(by_mode["hot"])

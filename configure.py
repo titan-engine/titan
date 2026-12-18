@@ -31,7 +31,7 @@ EXECUTABLE = Module(("src/bootstrap/main.c",), deps=("engine",))
 # Test-only generations, built by `ninja check` without touching the live library.
 TEST_IMAGES = {
     "step": ("engine", "ENGINE_STEP=10"),
-    "schema": ("engine", "ENGINE_STATE_VERSION=3"),
+    "schema": ("engine", "ENGINE_STATE_VERSION=4"),
     "game_fast": ("game", "GAME_SPEED=2"),
     "game_schema": ("game", "TITAN_GAME_STATE_VERSION=2"),
     "physics_fast": ("physics", "PHYSICS_SCALE=10"),
@@ -192,7 +192,13 @@ def write_mode(w, mode, compiler, profile, lto):
             link(f"{out}/test/{variant}.so", parts, (), ["-shared", "-ldl"])
     else:
         link(exe, objects, EXECUTABLE.deps)
-    w.build(mode, "phony", exe)
+    if mode == "hot":
+        # Publish only once the entire hot graph (including the bootstrap) linked.
+        marker = f"{out}/titan.ready"
+        w.build(marker, "publish", list(libs.values()), implicit=[exe, "misc/publish.py"])
+        w.build(mode, "phony", marker)
+    else:
+        w.build(mode, "phony", exe)
     settings = "debug" if debug else "release"
     if mode == "static" and lto:
         settings += ", LTO"
@@ -235,16 +241,19 @@ def main():
                depfile="$out.d", deps="gcc")
         # Never truncate a shared object that might still be mapped by a running process.
         w.rule("link", "$cc $in $ldflags -o $out.tmp && mv -f $out.tmp $out", description="LINK $out")
-        w.rule("smoke", shell([sys.executable, "-m", "unittest", "misc.test_bindings"]) + " && " +
+        w.rule("publish", shell([sys.executable, "misc/publish.py"]) + " $out $in",
+               description="PUBLISH $out")
+        w.rule("smoke", shell([sys.executable, "-m", "unittest", "misc.test_bindings", "misc.test_watch"]) + " && " +
                shell([sys.executable, "misc/check_build.py"]) + " $in",
                description="CHECK executables and module dependencies")
         exes = []
         for mode in MODES:
             compiler = system if mode == "static" else dev
             exes.append(write_mode(w, mode, compiler, args.profile, args.lto))
-        w.build("all", "phony", exes)
+        w.build("all", "phony", list(MODES))
         fixtures = ["build/static/test/instances", *(f"build/hot/test/{v}.so" for v in TEST_IMAGES)]
-        w.build("check", "smoke", exes, implicit=["misc/check_build.py", "misc/test_bindings.py", *fixtures])
+        w.build("check", "smoke", exes, implicit=["misc/check_build.py", "misc/test_bindings.py",
+                                                 "watch.py", "misc/test_watch.py", "build/hot/titan.ready", *fixtures])
         w.default("dynamic")
 
 

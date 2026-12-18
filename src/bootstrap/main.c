@@ -4,7 +4,7 @@
 
 int main(void) {
   void *root = 0;
-  return engine_run(&root, 0);
+  return engine_run(&root, -1, 0);
 }
 
 #else
@@ -13,19 +13,19 @@ int main(void) {
 #include "src/hot/image.h"
 #include <stdio.h>
 
-static int load(Image *live, titan_engine_api *slot, const void *root) {
+static int load(Image *live, titan_engine_api *slot, void *root, int manifest) {
   Image next;
   titan_engine_api api = {0};
   enum ImageResult result = image_open(&next, live, "engine", TITAN_ENGINE_ABI,
-                                       sizeof(api), &api);
+                                       sizeof(api), &api, manifest);
   if (result == IMAGE_FAILED)
     return 0;
   if (result == IMAGE_UNCHANGED) {
     fprintf(stderr, "Engine unchanged.\n");
     return 1;
   }
-  if (!titan_engine_valid(&api) || (root && !api.fn_engine_can_resume(root))) {
-    fprintf(stderr, "Incompatible engine state.\n");
+  // Once resume accepts the build, all fallible work is complete.
+  if (!titan_engine_valid(&api) || (root && !api.fn_engine_resume(root, manifest))) {
     image_close(&next);
     return 0;
   }
@@ -40,16 +40,16 @@ int main(void) {
   void *root = NULL;
   Image live = {0};
   titan_engine_api slot;
-  if (!load(&live, &slot, root))
+  if (!load(&live, &slot, root, -1))
     return ENGINE_ERROR;
 
   if (!titan_engine_bind(TITAN_ENGINE_ABI, &slot)) {
     image_close(&live);
     return ENGINE_ERROR;
   }
-  int result;
-  while ((result = engine_run(&root, 1)) == ENGINE_RELOAD) {
-    if (!load(&live, &slot, root))
+  int result, manifest;
+  while ((result = engine_run(&root, live.fd, &manifest)) == ENGINE_RELOAD) {
+    if (!load(&live, &slot, root, manifest))
       fprintf(stderr, "Reload rejected; continuing with the previous engine.\n");
   }
   image_close(&live);
