@@ -85,11 +85,17 @@ def check_recording(path, modules):
             changes.append({k for k in current if current[k] != previous.get(k)})
             previous = current
         else:
+            # Both upgrade keys stay held. Only the last press wins, once.
+            if row["input"]["upgrade"] != (0 if controls else 2):
+                sys.exit(f"Unexpected upgrade input at tick {row['tick']}: {row['input']}")
             controls.append((len(changes), row["input"]["thrust"], row["input"]["fire"]))
     if changes != [modules, modules, {"audio"}]:
         sys.exit(f"Unexpected recorded build changes: {changes}")
     # (live generation, thrust, fire): the rejection must leave generation 2 live.
-    stages = [keys for keys, _ in groupby(controls)]
+    # The first Space tap crosses a zero-step frame, then fires just once.
+    if controls[:2] != [(1, 1, 1), (1, 1, 0)]:
+        sys.exit(f"Lost or repeated a pending tap during catch-up: {controls[:2]}")
+    stages = [keys for keys, _ in groupby(controls[1:])]
     if stages != [(1, 1, 0), (2, 1, 1), (2, 1, 0), (3, 1, 1)]:
         sys.exit(f"Unexpected recorded input stages: {stages}")
     print(f"Window, GL, audio, reload, rollback and recording ({len(controls)} steps): OK")

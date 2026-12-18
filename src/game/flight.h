@@ -108,6 +108,7 @@ static inline int tractor_reaches(const Flight *f, float distance_sq) {
   return distance_sq < range*range;
 }
 
+GameInput flight_controls(const TitanInput *input);
 // Seed zero preserves the original, hand-placed field for v1 recordings.
 void flight_start(Flight *flight, uint32_t seed, int sector);
 FlightEvents flight_update(Flight *flight, const GameInput *input, float dt);

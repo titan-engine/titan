@@ -32,7 +32,7 @@ static int bind_import(const Image *image, const char *symbol, uint64_t abi, con
 
 // Bump for incompatible changes, even when sizeof(EngineState) is unchanged.
 #ifndef ENGINE_STATE_VERSION
-#define ENGINE_STATE_VERSION 9
+#define ENGINE_STATE_VERSION 11 // 10 is reserved for the incompatible test image.
 #endif
 
 // This prefix stays readable across all engine state versions.

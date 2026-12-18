@@ -32,6 +32,34 @@ uint64_t game_tick(Game *game, uint64_t step) {
   return physics_step(game->world, step * GAME_SPEED);
 }
 
+GameInput flight_controls(const TitanInput *input) {
+  const TitanButton *keys = input->keys;
+  GameInput controls = {
+    .turn = (keys[TK_A].held || keys[TK_LEFT].held) - (keys[TK_D].held || keys[TK_RIGHT].held),
+    .thrust = keys[TK_W].held || keys[TK_UP].held,
+    .brake = keys[TK_S].held || keys[TK_DOWN].held,
+    .fire = keys[TK_SPACE].held || keys[TK_SPACE].pressed,
+    .focus_lost = input->focus_lost,
+  };
+  for (int i = 0; i < input->symbol_count; i++) {
+    int key = input->symbols[i];
+    switch (key) {
+    case TK_ESCAPE: case TK_P: controls.pause = 1; break;
+    case TK_R: controls.restart = 1; break;
+    case TK_N: controls.new_run = 1; break;
+    case TK_ENTER: case TK_KP_ENTER: controls.advance = 1; break;
+    case TK_1: case TK_2: case TK_3: case TK_4: controls.upgrade = key - TK_1 + 1; break;
+    case TK_KP_1: case TK_KP_2: case TK_KP_3: case TK_KP_4: controls.upgrade = key - TK_KP_1 + 1; break;
+    }
+  }
+  return controls;
+}
+
+void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer *audio, GameTrace *trace) {
+  GameInput controls = flight_controls(input);
+  game_update(game, &controls, dt, audio, trace);
+}
+
 void game_update(Game *game, const GameInput *input, float dt, AudioMixer *audio, GameTrace *trace) {
   enum Phase before = game->flight.phase;
   FlightEvents events = flight_update(&game->flight, input, dt);

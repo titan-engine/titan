@@ -1,4 +1,5 @@
 #include "src/game/flight.h"
+#include "src/engine/input_state.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -307,6 +308,59 @@ static int check_upgrades(void) {
   return 0;
 }
 
+static int check_input(void) {
+  TitanInput input = {0};
+  input_pointer(&input, 3, 21, 800, 600, 1600, 900, 1);
+  CHECK(input.width == 1600 && input.height == 900 && input.mouse_inside);
+  CHECK(input.mouse_x == 6 && input.mouse_y == 31.5f);
+  input_pointer(&input, -3, 21, 800, 600, 1600, 900, 1);
+  CHECK(input.mouse_x == -6 && !input.mouse_inside);
+  input_pointer(&input, 7, 4, 0, 0, 0, 0, 1);
+  CHECK(!input.width && !input.height && !input.mouse_x && !input.mouse_y && !input.mouse_inside);
+
+  // Physical positions drive movement. Shortcuts follow the keyboard layout.
+  input_key(&input, TK_W, TK_Z, 1);
+  input_key(&input, TK_LEFT, TK_LEFT, 1);
+  input_key(&input, TK_E, TK_P, 1);
+  input_key(&input, TK_SPACE, TK_SPACE, 1);
+  input_key(&input, TK_SPACE, TK_SPACE, 0);
+  TitanButton *left = &input.mouse[MOUSE_LEFT];
+  input_button(left, 1);
+  input_button(left, 0);
+  CHECK(left->pressed && left->released && !left->held);
+  CHECK(input.keys[TK_SPACE].pressed && input.keys[TK_SPACE].released && !input.keys[TK_SPACE].held);
+  GameInput c = flight_controls(&input);
+  CHECK(c.thrust && c.turn == 1 && c.pause && c.fire);
+  input_consumed(&input);
+  input_key(&input, TK_E, TK_P, 1); // No second press without a release.
+  c = flight_controls(&input);
+  CHECK(c.thrust && c.turn == 1 && !c.pause && !c.fire);
+  CHECK(!input.keys[TK_W].pressed && !input.keys[TK_SPACE].released && !left->pressed && !left->released);
+
+  input_key(&input, TK_D, TK_D, 1);
+  input_key(&input, TK_DOWN, TK_DOWN, 1);
+  input_key(&input, TK_R, TK_R, 1);
+  input_key(&input, TK_N, TK_N, 1);
+  input_key(&input, TK_KP_ENTER, TK_KP_ENTER, 1);
+  input_key(&input, TK_KP_2, TK_KP_2, 1);
+  input_key(&input, TK_KP_2, TK_KP_2, 0);
+  input_key(&input, TK_4, TK_4, 1);
+  CHECK(flight_controls(&input).upgrade == 4);
+  input_key(&input, TK_KP_2, TK_KP_2, 1);
+  c = flight_controls(&input);
+  CHECK(!c.turn && c.brake && c.restart && c.new_run && c.advance && c.upgrade == 2);
+
+  input_button(left, 1);
+  input_key(&input, TK_SPACE, TK_SPACE, 1);
+  input_focus_lost(&input);
+  c = flight_controls(&input);
+  CHECK(c.focus_lost && !c.thrust && !c.fire && !c.restart && !c.new_run && !c.advance && !c.upgrade);
+  CHECK(!left->held && !left->pressed && left->released && input.keys[TK_W].released);
+  input_consumed(&input);
+  CHECK(!input.focus_lost && !left->released && !input.keys[TK_W].released);
+  return 0;
+}
+
 static int check_controls(void) {
   Flight f;
   flight_start(&f, 42, 1);
@@ -367,7 +421,7 @@ static int check_controls(void) {
 }
 
 int main(void) {
-  if (check_math() || check_boundaries() || check_controls() || check_sectors() ||
+  if (check_math() || check_boundaries() || check_input() || check_controls() || check_sectors() ||
       check_extraction() || check_fractures() || check_upgrades())
     return 1;
   Flight f;
