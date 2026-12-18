@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import watch
+from configure import FIXTURE
 
 
 class WatchTests(unittest.TestCase):
@@ -28,13 +29,32 @@ class WatchTests(unittest.TestCase):
             source.unlink()
             self.assertEqual(watch.snapshot(root), {})
 
+    def test_play_selection(self):
+        self.assertEqual(watch.parse_args(["--play"]).game, "drift")
+        self.assertEqual(watch.parse_args(["--play", "drift"]).game, "drift")
+        with patch.object(watch.sys, "stderr", io.StringIO()), self.assertRaises(SystemExit):
+            watch.parse_args(["--play", "fixture"])  # test-only, not a playable game
+
+        with patch.dict(watch.GAMES, fixture=FIXTURE), patch.object(watch.time, "sleep"), \
+             patch.object(watch.subprocess, "call", return_value=0) as call, \
+             patch.object(watch.subprocess, "Popen") as launch, patch.object(watch.sys, "stderr", io.StringIO()):
+            args = watch.parse_args(["--play", "fixture", "--seed", "42"])
+            files = watch.snapshot(watch.ROOT, args.game)
+            self.assertIn(watch.ROOT / "tests/fixture/game.c", files)
+            self.assertIn(watch.ROOT / "src/game/game.h", files)
+            self.assertNotIn(watch.ROOT / "src/game/game.c", files)
+            watch.watch(True, args.play, seed=args.seed, game=args.game)
+            self.assertEqual(call.call_args.args[0], ["ninja", "fixture-hot"])
+            launch.assert_called_once_with(["build/fixture/hot/titan", "--play", "--seed", "42"])
+
     def test_coalescing_failure_and_save_during_build(self):
         # Each sample is one poll. The second build fails; an unchanged
         # snapshot must not retry it. A save during the third needs a fourth.
         samples = [0, 0, 1, 2, 2, 2, 2, 3, 3, 4, 4, 4]
         builds = []
 
-        def build():
+        def build(game):
+            self.assertEqual(game, "drift")
             builds.append(scan.call_count)
             return len(builds) != 2
 

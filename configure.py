@@ -22,16 +22,33 @@ class Module:
     libs: tuple[str, ...] = ()
 
 
-# Only the executable stays resident in hot builds.
-MODULES = {
-    "engine": Module(("src/engine/engine.c", "src/engine/window.c", "src/engine/profile.c"),
-                     deps=("game", "audio"), api="src/engine/engine.h", libs=("SDL2", "GL")),
-    "game": Module(("src/game/game.c", "src/game/flight.c", "src/game/render.c",
-                    "src/game/sound.c", "src/game/trace.c"),
-                   deps=("physics", "audio"), api="src/game/game.h", libs=("GL", "m")),
-    "audio": Module(("src/audio/audio.c",), api="src/audio/audio.h", libs=("m",)),
-    "physics": Module(("src/physics/physics.c",), api="src/physics/physics.h", libs=("m",)),
+DEFAULT_GAME = "drift"
+GAME_API = "src/game/game.h"
+GAMES = {
+    "drift": Module(("src/game/game.c", "src/game/flight.c", "src/game/render.c",
+                     "src/game/sound.c", "src/game/trace.c"),
+                    deps=("physics", "audio"), api=GAME_API, libs=("GL", "m")),
 }
+# Exercise a different implementation and import graph without offering it for play.
+FIXTURE = Module(("tests/fixture/game.c",), deps=("audio",), api=GAME_API)
+
+
+def modules_for(game):
+    # The engine always imports "game". Select its provider at build time.
+    return {
+        "engine": Module(("src/engine/engine.c", "src/engine/window.c", "src/engine/profile.c"),
+                         deps=("game", "audio"), api="src/engine/engine.h", libs=("SDL2", "GL")),
+        "game": game,
+        "audio": Module(("src/audio/audio.c",), api="src/audio/audio.h", libs=("m",)),
+        "physics": Module(("src/physics/physics.c",), api="src/physics/physics.h", libs=("m",)),
+    }
+
+
+def output_dir(game, mode):
+    return f"build/{mode}" if game == DEFAULT_GAME else f"build/{game}/{mode}"
+
+
+# Only the executable stays resident in hot builds.
 EXECUTABLE = Module(("src/bootstrap/main.c",), deps=("engine",))
 # Test-only generations, built by `ninja check` without touching the live library.
 TEST_IMAGES = {
@@ -102,9 +119,9 @@ def compilers(parser, override, sanitize):
     return default, candidate
 
 
-def write_mode(w, mode, compiler, profile, lto, sanitize):
+def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize):
     cc = shell([compiler.command])
-    out = f"build/{mode}"
+    out = output_dir(game, mode)
     debug = profile == "debug" or (profile is None and mode != "static")
     cflags = ["-std=c11", "-Wall", "-Wextra", "-I.", f"-DTITAN_{mode.upper()}"]
     cflags.append("-MD" if compiler.tiny else "-MMD")
@@ -130,12 +147,12 @@ def write_mode(w, mode, compiler, profile, lto, sanitize):
 
     generated = f"{out}/generated"
     if mode == "hot":
-        for name, module in MODULES.items():
+        for name, module in modules.items():
             outputs = [f"{generated}/{name}_{suffix}" for suffix in
                        ("names.h", "api.h", "provider.c", "imports.c")]
             w.build(outputs, "bindings", module.api, implicit=["misc/bindings.py", "misc/tokenizer.py"],
                     variables={"module": name, "dir": generated, "imports": shell(module.deps)})
-        graph = [f"{name}:{' '.join(module.deps)}" for name, module in MODULES.items()]
+        graph = [f"{name}:{' '.join(module.deps)}" for name, module in modules.items()]
         w.build(f"{generated}/registry.h", "registry", implicit="misc/registry.py",
                 variables={"graph": shell(graph)})
 
@@ -155,7 +172,7 @@ def write_mode(w, mode, compiler, profile, lto, sanitize):
                 sources.append("src/hot/image.c")
             if name == "engine":
                 headers.append(f"{generated}/registry.h")
-                headers.extend(f"{generated}/{dep}_api.h" for dep in MODULES
+                headers.extend(f"{generated}/{dep}_api.h" for dep in modules
                                if dep not in module.deps and dep != name)
             if shared:
                 sources.append(f"{generated}/{name}_provider.c")
@@ -171,10 +188,10 @@ def write_mode(w, mode, compiler, profile, lto, sanitize):
             objects.append(obj)
         return objects
 
-    libs = {name: f"{out}/libtitan_{name}.so" for name in MODULES}
+    libs = {name: f"{out}/libtitan_{name}.so" for name in modules}
 
     def libraries(names):
-        return list(dict.fromkeys(f"-l{lib}" for name in names for lib in MODULES[name].libs))
+        return list(dict.fromkeys(f"-l{lib}" for name in names for lib in modules[name].libs))
 
     def link(target, objects, deps, extra=(), order_only=None):
         # Hot imports are bound at runtime; never create a DT_NEEDED edge to them.
@@ -185,7 +202,7 @@ def write_mode(w, mode, compiler, profile, lto, sanitize):
 
     objects = compile_objects("main", EXECUTABLE)
     module_objects = {}
-    for name, module in MODULES.items():
+    for name, module in modules.items():
         parts = compile_objects(name, module, shared=mode != "static")
         module_objects[name] = parts
         if mode == "static":
@@ -196,41 +213,43 @@ def write_mode(w, mode, compiler, profile, lto, sanitize):
                 extra.append("-ldl")
             link(libs[name], parts, module.deps, extra)
 
-    memory = compile_objects("test", Module(("tests/memory.c", "src/memory.c")))
-    link(f"{out}/test/memory", memory, ())
-
-    if mode == "static":
-        test_modules = ["game", "physics", "audio"]
-        parts = [obj for name in test_modules for obj in module_objects[name]]
-        for test in ("instances", "flight", "audio"):
-            tests = compile_objects("test", Module((f"tests/{test}.c",)))
-            link(f"{out}/test/{test}", tests + parts, (), libraries(test_modules))
-
     exe = f"{out}/titan"
     if mode == "hot":
         # SDL's compatibility layer uses process-wide state and cannot safely
         # be dlclosed. Keep the system library resident, not Titan window code.
         keep = [] if compiler.tiny else ["-Wl,--no-as-needed"]
         link(exe, objects, (), ["-ldl", *keep, "-lSDL2"], order_only=list(libs.values()))
-        for variant, (name, _) in TEST_IMAGES.items():
-            parts = compile_objects(name, MODULES[name], shared=True, variant=variant)
-            link(f"{out}/test/{variant}.so", parts, (), ["-shared", "-ldl", *libraries([name])])
-    else:
-        link(exe, objects, EXECUTABLE.deps, libraries(MODULES) if mode == "static" else ())
-    if mode == "hot":
         # Publish only once the entire hot graph (including the bootstrap) linked.
         marker = f"{out}/titan.ready"
         w.build(marker, "publish", list(libs.values()), implicit=[exe, "misc/publish.py"])
-        w.build(mode, "phony", marker)
+        w.build(f"{game}-{mode}", "phony", marker)
     else:
-        w.build(mode, "phony", exe)
+        link(exe, objects, EXECUTABLE.deps, libraries(modules) if mode == "static" else ())
+        w.build(f"{game}-{mode}", "phony", exe)
+
+    # Keep the original aliases and test targets on Drift alone.
+    if game != DEFAULT_GAME:
+        return
+    w.build(mode, "phony", f"{game}-{mode}")
+    memory = compile_objects("test", Module(("tests/memory.c", "src/memory.c")))
+    link(f"{out}/test/memory", memory, ())
+    if mode == "static":
+        test_modules = ["game", "physics", "audio"]
+        parts = [obj for name in test_modules for obj in module_objects[name]]
+        for test in ("instances", "flight", "audio"):
+            tests = compile_objects("test", Module((f"tests/{test}.c",)))
+            link(f"{out}/test/{test}", tests + parts, (), libraries(test_modules))
+    if mode == "hot":
+        for variant, (name, _) in TEST_IMAGES.items():
+            parts = compile_objects(name, modules[name], shared=True, variant=variant)
+            link(f"{out}/test/{variant}.so", parts, (), ["-shared", "-ldl", *libraries([name])])
+
     settings = "debug" if debug else "release"
     if mode == "static" and lto:
         settings += ", LTO"
     if sanitize:
         settings += ", ASan + UBSan"
     print(f"{mode:7} {compiler.command} ({settings})")
-    return exe
 
 
 def main():
@@ -277,12 +296,15 @@ def main():
         w.rule("smoke", shell([sys.executable, "-m", "unittest", *tests]) + " && " +
                shell([sys.executable, "misc/check_build.py"]) + " $in",
                description="CHECK executables and module dependencies")
-        exes = []
-        for mode in MODES:
-            compiler = system if mode == "static" else dev
-            exes.append(write_mode(w, mode, compiler, args.profile, args.lto, args.sanitize))
+        for game, module in {**GAMES, "fixture": FIXTURE}.items():
+            modules = modules_for(module)
+            for mode in MODES:
+                compiler = system if mode == "static" else dev
+                write_mode(w, game, modules, mode, compiler, args.profile, args.lto, args.sanitize)
         w.build("all", "phony", list(MODES))
-        fixtures = ["build/static/test/instances", "build/static/test/flight", "build/static/test/audio",
+        exes = [f"build/{mode}/titan" for mode in MODES]
+        fixtures = [*(f"fixture-{mode}" for mode in MODES),
+                    "build/static/test/instances", "build/static/test/flight", "build/static/test/audio",
                     *(f"build/{mode}/test/memory" for mode in MODES),
                     *(f"build/hot/test/{v}.so" for v in TEST_IMAGES)]
         w.build("check", "smoke", exes, implicit=["misc/check_build.py", "misc/test_bindings.py",
