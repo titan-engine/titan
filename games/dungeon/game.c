@@ -71,8 +71,7 @@ void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer 
   }
 }
 
-#ifdef TITAN_GAME_REPLAY_API
-// A room has no flight trace. Opt out of both recording and replay.
+// Dungeon does not yet support recording or replay.
 int game_trace_format(const Game *game, uint32_t *seed) {
   (void)game;
   (void)seed;
@@ -86,16 +85,6 @@ int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
   (void)trace;
   return 0;
 }
-#else
-// Until the engine delegates replay to games, this entry point is Drift-only.
-void game_update(Game *game, const GameInput *input, float dt, AudioMixer *audio, GameTrace *trace) {
-  (void)game;
-  (void)input;
-  (void)dt;
-  (void)audio;
-  (void)trace;
-}
-#endif
 
 void game_draw(const Game *game, int width, int height) {
   dungeon_draw(&game->room, width, height, game->paused);

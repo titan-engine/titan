@@ -30,7 +30,6 @@ TITAN_API uint64_t game_tick(Game *game, uint64_t step);
 TITAN_API void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer *audio, GameTrace *trace);
 TITAN_API void game_draw(const Game *game, int width, int height);
 
-#define TITAN_GAME_REPLAY_API 1
 // Called before the first step. Return a positive output version and set *seed
 // (zero omits it from the header), or return zero to disable both modes.
 TITAN_API int game_trace_format(const Game *game, uint32_t *seed);

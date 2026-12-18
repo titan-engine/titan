@@ -32,11 +32,9 @@ int main(void) {
   AudioMixer *audio = audio_create(&allocator);
   Game *game = game_create(&allocator, 42);
   CHECK(game && audio && !game->paused && !game->room.tick);
-#ifdef TITAN_GAME_REPLAY_API
   uint32_t seed = 42;
   CHECK(!game_trace_format(game, &seed));
   CHECK(!game_replay_step(game, "", 1.f / GAME_HZ, NULL));
-#endif
   Room *r = &game->room;
   Vec2 spawn = r->player;
   TitanInput input = {0};
