@@ -78,6 +78,19 @@ Each part can be bought once per run. **R** restores the bank and equipment you 
 
 The thruster sound follows actual engine and maneuvering jet output. Guns, hits, explosions, hull damage and salvage pickups use synthesized effects. Tweak the cues in [sound.c](src/game/sound.c) or the stereo mixer in [audio.c](src/audio/audio.c) while playing. No sound files or additional packages are needed. If SDL can't open an output device, the game continues silently. `ninja check` mixes samples offline without opening a device.
 
+## Play Dungeon: Ember Vault
+
+```sh
+./watch.py --play dungeon   # build, play and hot-reload on save
+# Or build and run directly:
+ninja dungeon-dynamic
+./build/dungeon/dynamic/titan --play
+```
+
+Clear all six enemies, then walk north through the open door. Use the pillars for cover. Move with **WASD**, aim independently with the **mouse**, and tap or hold the **left button** to fire. **Esc** or **P** pauses and resumes. Losing focus pauses automatically; release the mouse button before firing again. **R** retries the room, even while paused. **M** toggles sound and **Q** quits.
+
+`dungeon-static` and `dungeon-hot` are also available. Dungeon has a fixed layout and does not support flight recording or replay. Use **Drift Salvage** for the seed and recording examples below.
+
 ## Engine profiler
 
 Press **F1** while playing a debug build (the default for `hot` and `dynamic`). Sampling continues while hidden. The graph shows the last 120 frame intervals, newest on the right, with a 16.7 ms line. Amber bars exceed roughly one 60 Hz frame, red bars exceed two, and the graph clips at 40 ms.
@@ -134,7 +147,7 @@ With no arguments, all modes accept `tick` or an empty line to advance and `quit
 
 ## Instance ownership
 
-The engine creates a `Game`; each game creates a private `PhysicsWorld`. The APIs expose opaque pointers and paired create/destroy functions. There is no global game or world, and the loader doesn't allocate a state block per module. The caller supplies a `TitanAllocator` from the same allocation domain at creation and destruction. Neither instance retains the allocator or its callbacks.
+The engine creates a `Game`. Drift creates a private `PhysicsWorld`; Dungeon stores its `Room` directly in the game instance. The APIs expose opaque pointers and paired create/destroy functions. There is no global game or world, and the loader doesn't allocate a state block per module. The caller supplies a `TitanAllocator` from the same allocation domain at creation and destruction. Neither instance retains the allocator or its callbacks.
 
 The [bootstrap](src/bootstrap/main.c) retains only the engine image, its API slot and an opaque root. The system SDL library stays linked for the process lifetime, but window management belongs to the reloadable engine. The engine keeps a generated registry of child images and stable API slots. A reload replaces code, not objects. Shutdown destroys the game and world, closes the audio device and releases the mixer before unloading their modules. The [Linux loader](src/hot/image.c) pins files next to the executable through `/proc/self/fd`. Always publish by rename, as Ninja does here. Never overwrite a mapped library in place.
 
@@ -189,7 +202,7 @@ TITAN_API uint64_t physics_step(PhysicsWorld *world, uint64_t step);
 
 Implement and call `physics_step` normally. `TITAN_API` expands to nothing in C. Only hot builds scan the marked prototypes and generate a function table, provider query and consumer wrappers in `build/hot/generated/`. No Clang tooling or Python packages are needed. Editing a `.c` file doesn't regenerate bindings.
 
-Use unconditional prototypes with named parameters, `(void)` for no arguments, pointers instead of arrays and typedefs for callbacks. Variadic exports aren't supported. The scanner reads the designated header directly; it doesn't expand macros or follow includes. The query checks table size and a fingerprint of the ordered signatures and dependency names, **not** the layout of types behind those names. Bump `TITAN_GAME_STATE_VERSION` or `TITAN_PHYSICS_STATE_VERSION` in the corresponding public header before changing an incompatible private layout, even if its size is unchanged. The loader rejects a version mismatch without touching live objects. Restart after incompatible changes; state migration isn't implemented.
+Use unconditional prototypes with named parameters, `(void)` for no arguments, pointers instead of arrays and typedefs for callbacks. Variadic exports aren't supported. The scanner reads the designated header directly; it doesn't expand macros or follow includes. The query checks table size and a fingerprint of the ordered signatures and dependency names, **not** the layout of types behind those names. Bump `TITAN_GAME_STATE_VERSION` or `TITAN_PHYSICS_STATE_VERSION` in the corresponding public header (or Dungeon's module definition in `configure.py`) before changing an incompatible private layout, even if its size is unchanged. The loader rejects a version mismatch without touching live objects. Restart after incompatible changes; state migration isn't implemented.
 
 ## License
 

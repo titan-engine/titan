@@ -20,6 +20,7 @@ class Module:
     deps: tuple[str, ...] = ()
     api: str = ""
     libs: tuple[str, ...] = ()
+    defines: tuple[str, ...] = ()
 
 
 DEFAULT_GAME = "drift"
@@ -28,9 +29,16 @@ GAMES = {
     "drift": Module(("src/game/game.c", "src/game/flight.c", "src/game/render.c",
                      "src/game/sound.c", "src/game/trace.c"),
                     deps=("physics", "audio"), api=GAME_API, libs=("GL", "m")),
+    "dungeon": Module(("games/dungeon/game.c", "games/dungeon/room.c", "games/dungeon/render.c",
+                       "games/dungeon/sound.c"), deps=("audio",), api=GAME_API, libs=("GL", "m"),
+                      defines=("TITAN_GAME_STATE_VERSION=0xD001",)),
 }
 # Exercise a different implementation and import graph without offering it for play.
 FIXTURE = Module(("tests/fixture/game.c",), deps=("audio",), api=GAME_API)
+STATIC_TESTS = {
+    "drift": ("instances", "flight", "audio"),
+    "dungeon": ("dungeon", "dungeon_presentation", "dungeon_game"),
+}
 
 
 def modules_for(game):
@@ -157,7 +165,9 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize):
                 variables={"graph": shell(graph)})
 
     def compile_objects(name, module, shared=False, variant=""):
-        flags = cflags + (["-fPIC"] if shared else [])
+        flags = cflags + [f"-D{define}" for define in module.defines]
+        if shared:
+            flags.append("-fPIC")
         objdir = f"{out}/obj/{name}"
         if variant:
             flags.append(f"-D{TEST_IMAGES[variant][1]}")
@@ -227,18 +237,19 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize):
         link(exe, objects, EXECUTABLE.deps, libraries(modules) if mode == "static" else ())
         w.build(f"{game}-{mode}", "phony", exe)
 
-    # Keep the original aliases and test targets on Drift alone.
+    if mode == "static" and game in STATIC_TESTS:
+        test_modules = ("game", *modules["game"].deps)
+        parts = [obj for name in test_modules for obj in module_objects[name]]
+        for test in STATIC_TESTS[game]:
+            tests = compile_objects("test", Module((f"tests/{test}.c",)))
+            link(f"{out}/test/{test}", tests + parts, (), libraries(test_modules))
+
+    # Keep the original aliases and shared infrastructure tests on Drift alone.
     if game != DEFAULT_GAME:
         return
     w.build(mode, "phony", f"{game}-{mode}")
     memory = compile_objects("test", Module(("tests/memory.c", "src/memory.c")))
     link(f"{out}/test/memory", memory, ())
-    if mode == "static":
-        test_modules = ["game", "physics", "audio"]
-        parts = [obj for name in test_modules for obj in module_objects[name]]
-        for test in ("instances", "flight", "audio"):
-            tests = compile_objects("test", Module((f"tests/{test}.c",)))
-            link(f"{out}/test/{test}", tests + parts, (), libraries(test_modules))
     if mode == "hot":
         for variant, (name, _) in TEST_IMAGES.items():
             parts = compile_objects(name, modules[name], shared=True, variant=variant)
@@ -303,8 +314,9 @@ def main():
                 write_mode(w, game, modules, mode, compiler, args.profile, args.lto, args.sanitize)
         w.build("all", "phony", list(MODES))
         exes = [f"build/{mode}/titan" for mode in MODES]
-        fixtures = [*(f"fixture-{mode}" for mode in MODES),
-                    "build/static/test/instances", "build/static/test/flight", "build/static/test/audio",
+        fixtures = [*(f"fixture-{mode}" for mode in MODES), *(f"dungeon-{mode}" for mode in MODES),
+                    *(f"{output_dir(game, 'static')}/test/{test}"
+                      for game, tests in STATIC_TESTS.items() for test in tests),
                     *(f"build/{mode}/test/memory" for mode in MODES),
                     *(f"build/hot/test/{v}.so" for v in TEST_IMAGES)]
         w.build("check", "smoke", exes, implicit=["misc/check_build.py", "misc/test_bindings.py",
