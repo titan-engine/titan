@@ -18,15 +18,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def build(work):
     # Even configuring or linking hot in the checkout could affect a live game.
-    for name in ("src", "misc", "titan.h"):
+    for name in ("src", "games", "misc", "titan.h"):
         (work / name).symlink_to(ROOT / name)
     shutil.copy(ROOT / "configure.py", work)
     cc = os.environ.get("CC", "cc")
     subprocess.run([sys.executable, "configure.py", "--cc", cc], cwd=work, check=True, timeout=30)
-    subprocess.run(["ninja", "--quiet", "hot", "build/hot/test/audio_schema.so"],
+    subprocess.run(["ninja", "--quiet", "hot", "dungeon-hot", "build/hot/test/audio_schema.so"],
                    cwd=work, check=True, timeout=120)
     subprocess.run([cc, "-Wall", "-Wextra", "-shared", "-fPIC", ROOT / "tests/window.c",
                     "-o", "probe.so", "-ldl", "-lm"], cwd=work, check=True, timeout=30)
+    subprocess.run([cc, "-Wall", "-Wextra", "-shared", "-fPIC", ROOT / "tests/dungeon_cursor.c",
+                    "-o", "cursor.so", "-ldl", "-lGL"], cwd=work, check=True, timeout=30)
 
 
 def play(work, video):
@@ -103,9 +105,12 @@ def check_recording(path, modules):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--video", choices=("offscreen", "x11"), default="offscreen")
+    parser.add_argument("--video", choices=("offscreen", "x11", "wayland"), default="offscreen")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
         directory = Path(temp)
         build(directory)
         play(directory, args.video)
+        env = dict(os.environ, LD_PRELOAD="./cursor.so", SDL_VIDEODRIVER=args.video, SDL_AUDIODRIVER="dummy")
+        subprocess.run(["build/dungeon/hot/titan", "--play"], cwd=directory, env=env, check=True, timeout=15)
+        print("Dungeon crosshair, pause and pointer focus: OK")

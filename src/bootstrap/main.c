@@ -1,10 +1,16 @@
 #include "src/engine/engine.h"
 
+#ifdef TITAN_WAYLAND
+extern const WindowHint game_hint;
+#else
+static const WindowHint game_hint = {0};
+#endif
+
 #ifndef TITAN_HOT
 
 int main(int argc, char **argv) {
   void *root = 0;
-  return engine_run(&root, -1, 0, argc, argv);
+  return engine_run(&root, -1, 0, argc, argv, &game_hint);
 }
 
 #else
@@ -48,7 +54,7 @@ int main(int argc, char **argv) {
     return ENGINE_ERROR;
   }
   int result, manifest;
-  while ((result = engine_run(&root, live.fd, &manifest, argc, argv)) == ENGINE_RELOAD) {
+  while ((result = engine_run(&root, live.fd, &manifest, argc, argv, &game_hint)) == ENGINE_RELOAD) {
     if (!load(&live, &slot, root, manifest))
       fprintf(stderr, "Reload rejected; continuing with the previous engine.\n");
   }

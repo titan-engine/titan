@@ -310,6 +310,20 @@ static void player(const Room *room, float time) {
   glPopMatrix();
 }
 
+// Draw over the scene so the aim point survives desktop cursor auto-hide.
+void dungeon_crosshair(Vec2 target) {
+  glPushMatrix();
+  glTranslatef(target.x, target.y, 0);
+  ring(0, 0, 0.26f, 0.105f, INK, 1);
+  ring(0, 0, 0.23f, 0.046f, ICE, 1);
+  for (int i = 0; i < 4; i++) {
+    rect(0.13f, -0.053f, 0.24f, 0.106f, INK);
+    rect(0.16f, -0.023f, 0.18f, 0.046f, IVORY);
+    glRotatef(90, 0, 0, 1);
+  }
+  glPopMatrix();
+}
+
 static void shot(const RoomShot *s) {
   face(s->pos, s->velocity);
   if (s->hostile) {

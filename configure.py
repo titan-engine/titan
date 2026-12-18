@@ -127,7 +127,34 @@ def compilers(parser, override, sanitize):
     return default, candidate
 
 
-def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize):
+@dataclass(frozen=True)
+class Wayland:
+    cflags: list[str]
+    libs: list[str]
+
+
+def wayland_protocol(w):
+    def package(option, name):
+        return subprocess.check_output(["pkg-config", option, name], text=True, stderr=subprocess.DEVNULL).strip()
+
+    if not shutil.which("wayland-scanner"):
+        return None
+    try:
+        directory = package("--variable=pkgdatadir", "wayland-protocols")
+        cflags = shlex.split(package("--cflags", "wayland-client"))
+        libs = shlex.split(package("--libs", "wayland-client"))
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        return None
+    xml = Path(directory) / "staging/content-type/content-type-v1.xml"
+    if not xml.is_file():
+        return None
+    w.rule("wayland", "wayland-scanner $kind $in $out", description="WAYLAND $out")
+    for suffix, kind in (("h", "client-header"), ("c", "private-code")):
+        w.build(f"build/wayland/content-type-v1.{suffix}", "wayland", str(xml), variables={"kind": kind})
+    return Wayland(cflags, libs)
+
+
+def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland):
     cc = shell([compiler.command])
     out = output_dir(game, mode)
     debug = profile == "debug" or (profile is None and mode != "static")
@@ -174,6 +201,10 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize):
             objdir += f"/{variant}"
         sources = list(module.sources)
         headers = []
+        if name == "main" and wayland:
+            flags += ["-DTITAN_WAYLAND", "-Ibuild/wayland", *wayland.cflags]
+            sources += ["src/bootstrap/wayland.c", "build/wayland/content-type-v1.c"]
+            headers.append("build/wayland/content-type-v1.h")
         if mode == "hot":
             # Give implementations and wrappers distinct symbols even on TinyCC,
             # which doesn't reliably honor ELF visibility attributes.
@@ -224,17 +255,19 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize):
             link(libs[name], parts, module.deps, extra)
 
     exe = f"{out}/titan"
+    platform = wayland.libs if wayland else []
     if mode == "hot":
         # SDL's compatibility layer uses process-wide state and cannot safely
         # be dlclosed. Keep the system library resident, not Titan window code.
         keep = [] if compiler.tiny else ["-Wl,--no-as-needed"]
-        link(exe, objects, (), ["-ldl", *keep, "-lSDL2"], order_only=list(libs.values()))
+        link(exe, objects, (), ["-ldl", *keep, "-lSDL2", *platform], order_only=list(libs.values()))
         # Publish only once the entire hot graph (including the bootstrap) linked.
         marker = f"{out}/titan.ready"
         w.build(marker, "publish", list(libs.values()), implicit=[exe, "misc/publish.py"])
         w.build(f"{game}-{mode}", "phony", marker)
     else:
-        link(exe, objects, EXECUTABLE.deps, libraries(modules) if mode == "static" else ())
+        extra = libraries(modules) if mode == "static" else (["-lSDL2"] if wayland else [])
+        link(exe, objects, EXECUTABLE.deps, extra + platform)
         w.build(f"{game}-{mode}", "phony", exe)
 
     if mode == "static" and game in STATIC_TESTS:
@@ -270,6 +303,7 @@ def main():
     parser.add_argument("--profile", choices=("debug", "release"), help="override all modes' optimization defaults")
     parser.add_argument("--lto", action="store_true", help="enable LTO for static builds (GCC or Clang)")
     parser.add_argument("--sanitize", action="store_true", help="enable ASan and UBSan in all modes (GCC or Clang)")
+    parser.add_argument("--no-wayland", action="store_true", help="omit optional Wayland game content hints")
     args = parser.parse_args()
     if not sys.platform.startswith("linux"):
         parser.error("only native Linux builds are supported so far")
@@ -286,6 +320,8 @@ def main():
         regen.append("--lto")
     if args.sanitize:
         regen.append("--sanitize")
+    if args.no_wayland:
+        regen.append("--no-wayland")
 
     with open("build.ninja", "w") as f:
         w = ninja.Writer(f, width=120)
@@ -307,11 +343,13 @@ def main():
         w.rule("smoke", shell([sys.executable, "-m", "unittest", *tests]) + " && " +
                shell([sys.executable, "misc/check_build.py"]) + " $in",
                description="CHECK executables and module dependencies")
+        wayland = None if args.no_wayland else wayland_protocol(w)
+        print("Wayland game hint:", "enabled" if wayland else "disabled")
         for game, module in {**GAMES, "fixture": FIXTURE}.items():
             modules = modules_for(module)
             for mode in MODES:
                 compiler = system if mode == "static" else dev
-                write_mode(w, game, modules, mode, compiler, args.profile, args.lto, args.sanitize)
+                write_mode(w, game, modules, mode, compiler, args.profile, args.lto, args.sanitize, wayland)
         w.build("all", "phony", list(MODES))
         exes = [f"build/{mode}/titan" for mode in MODES]
         fixtures = [*(f"fixture-{mode}" for mode in MODES), *(f"dungeon-{mode}" for mode in MODES),

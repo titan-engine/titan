@@ -23,6 +23,8 @@ ninja check                 # build, inspect and run all three modes
 
 Drift Salvage is the default. To name it explicitly, use `ninja drift-static`, `ninja drift-dynamic` or `ninja drift-hot`. These build the same files as the short targets above. Other games use `ninja <game>-<mode>` and get their own `build/<game>/<mode>/` directory, including hot bindings, libraries and `titan.ready`. Selection happens at build time, not inside a running engine.
 
+On Wayland, Titan marks both games as `game` before showing the window. Desktops can use this hint to keep touchpad aiming active while movement keys are held. `./configure.py` enables it when `pkg-config`, `wayland-scanner`, the Wayland client development files and `content-type-v1.xml` are available (Ubuntu: `pkg-config libwayland-dev libwayland-bin wayland-protocols`). Check for `Wayland game hint: enabled` and restart the game after rebuilding. `--no-wayland` omits the hint without disabling SDL's Wayland backend. X11 and compositors without this protocol still work.
+
 ## Play Drift Salvage
 
 ```sh
@@ -87,7 +89,7 @@ ninja dungeon-dynamic
 ./build/dungeon/dynamic/titan --play
 ```
 
-Clear all six enemies, then walk north through the open door. Use the pillars for cover. Move with **WASD**, aim independently with the **mouse**, and tap or hold the **left button** to fire. **Esc** or **P** pauses and resumes. Losing focus pauses automatically; release the mouse button before firing again. **R** retries the room, even while paused. **M** toggles sound and **Q** quits.
+Clear all six enemies, then walk north through the open door. Use the pillars for cover. Move with **WASD**, aim the in-game crosshair with the **mouse**, and tap or hold the **left button** to fire. **Esc** or **P** pauses and resumes. Losing focus pauses automatically; release the mouse button before firing again. **R** retries the room, even while paused. **M** toggles sound and **Q** quits.
 
 `dungeon-static` and `dungeon-hot` are also available. Dungeon has a fixed layout and does not support flight recording or replay. Use **Drift Salvage** for the seed and recording examples below.
 
