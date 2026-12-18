@@ -73,6 +73,39 @@ static int check_cover(void) {
   return 0;
 }
 
+static int check_spacing(void) {
+  Room r;
+  room_start(&r);
+  memset(r.enemies, 0, sizeof(r.enemies));
+  // Already in bite range: only pack separation can move this hound.
+  r.player = v2(0, 0);
+  RoomEnemy *hound = &r.enemies[0], *sentry = &r.enemies[1];
+  *hound = (RoomEnemy){.kind=ROOM_HOUND, .hp=3};
+  *sentry = (RoomEnemy){.kind=ROOM_SENTRY, .hp=6, .cooldown=120};
+  room_step(&r, &(RoomInput){0});
+  CHECK(hound->pos.x == ROOM_ENEMY_RADIUS && hound->pos.y == 0);
+  CHECK(sentry->pos.x == 0 && sentry->pos.y == 0);
+
+  hound->pos = v2(0, 0);
+  sentry->pos = v2(2 * ROOM_ENEMY_RADIUS, 0);
+  room_step(&r, &(RoomInput){0});
+  CHECK(hound->pos.x == 0 && hound->pos.y == 0);
+
+  // Multiplication by the reciprocal rounds differently from division here.
+  sentry->pos = v2(-0.625f, -0.5f);
+  float distance = v2_len(sentry->pos);
+  float shift = (2 * ROOM_ENEMY_RADIUS - distance) * 0.5f;
+  room_step(&r, &(RoomInput){0});
+  CHECK(hound->pos.x == (0.625f * (1 / distance)) * shift);
+
+  // Unlike pack separation, touching the player counts at tangency.
+  hound->hp = 0;
+  sentry->pos = v2(ROOM_PLAYER_RADIUS + ROOM_ENEMY_RADIUS, 0);
+  r.invulnerable = 0;
+  CHECK(room_step(&r, &(RoomInput){0}).hurt);
+  return 0;
+}
+
 static int check_sentry(void) {
   Room r;
   room_start(&r);
@@ -185,7 +218,8 @@ static int check_playback(void) {
 }
 
 int main(void) {
-  if (check_controls() || check_cover() || check_sentry() || check_door() || check_retry() || check_playback())
+  if (check_controls() || check_cover() || check_spacing() || check_sentry() ||
+      check_door() || check_retry() || check_playback())
     return 1;
   puts("dungeon: ok");
   return 0;

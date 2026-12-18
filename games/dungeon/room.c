@@ -4,9 +4,12 @@
 
 const Vec2 room_pillars[ROOM_PILLARS] = {{-4.5f, 0}, {4.5f, 0}};
 
-static Vec2 unit(Vec2 v) {
-  float length = v2_len(v);
+static Vec2 unit_from_length(Vec2 v, float length) {
   return length > 0 ? v2_scale(v, 1 / length) : v2(1, 0);
+}
+
+static Vec2 unit(Vec2 v) {
+  return unit_from_length(v, v2_len(v));
 }
 
 void room_start(Room *r) {
@@ -60,10 +63,9 @@ static void chase(Room *r, RoomEnemy *hound) {
     RoomEnemy *other = &r->enemies[i];
     if (other == hound || !other->hp)
       continue;
-    Vec2 gap = v2_sub(pos, other->pos);
-    float overlap = 2 * ROOM_ENEMY_RADIUS - v2_len(gap);
-    if (overlap > 0)
-      pos = v2_add_scaled(pos, unit(gap), overlap * 0.5f);
+    CircleContact c = v2_circle_contact(other->pos, pos, 2 * ROOM_ENEMY_RADIUS);
+    if (c.overlap > 0)
+      pos = v2_add_scaled(pos, unit_from_length(c.delta, c.distance), c.overlap * 0.5f);
   }
   hound->pos = constrain(pos, ROOM_ENEMY_RADIUS);
 }
