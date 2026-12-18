@@ -1,5 +1,5 @@
 #include "game.h"
-#include "src/physics/physics.h"
+#include "flight.h"
 
 #ifndef GAME_SPEED
 #define GAME_SPEED 1
@@ -7,6 +7,7 @@
 
 struct Game {
   PhysicsWorld *world;
+  Flight flight;
 };
 
 Game *game_create(const TitanAllocator *allocator) {
@@ -18,6 +19,7 @@ Game *game_create(const TitanAllocator *allocator) {
     allocator->release(game);
     return NULL;
   }
+  flight_reset(&game->flight);
   return game;
 }
 
@@ -28,4 +30,12 @@ void game_destroy(Game *game, const TitanAllocator *allocator) {
 
 uint64_t game_tick(Game *game, uint64_t step) {
   return physics_step(game->world, step * GAME_SPEED);
+}
+
+void game_update(Game *game, const GameInput *input, float dt) {
+  flight_update(&game->flight, input, dt);
+}
+
+void game_draw(const Game *game, int width, int height) {
+  flight_draw(&game->flight, width, height);
 }

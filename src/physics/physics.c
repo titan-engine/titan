@@ -1,4 +1,5 @@
 #include "physics.h"
+#include <math.h>
 
 #ifndef PHYSICS_SCALE
 #define PHYSICS_SCALE 1
@@ -22,4 +23,40 @@ void physics_destroy(PhysicsWorld *world, const TitanAllocator *allocator) {
 uint64_t physics_step(PhysicsWorld *world, uint64_t step) {
   world->counter += step * PHYSICS_SCALE;
   return world->counter;
+}
+
+static void advance(float *p, float *v, float dt, float limit) {
+  *p += *v * dt;
+  if (fabsf(*p) > limit) {
+    *p = copysignf(limit, *p);
+    *v = -copysignf(fabsf(*v) * 0.85f, *p);
+  }
+}
+
+void physics_move(Body2D *body, float dt, float half_width, float half_height) {
+  advance(&body->x, &body->vx, dt, half_width - body->radius);
+  advance(&body->y, &body->vy, dt, half_height - body->radius);
+}
+
+// Separate overlapping circles and apply a normal impulse. Mass scales with area.
+int physics_contact(Body2D *a, Body2D *b) {
+  float x = b->x - a->x, y = b->y - a->y;
+  float distance = sqrtf(x*x + y*y), reach = a->radius + b->radius;
+  if (distance >= reach)
+    return 0;
+  x = distance > 0 ? x / distance : 1;
+  y = distance > 0 ? y / distance : 0;
+  float ma = a->radius * a->radius, mb = b->radius * b->radius;
+  float wa = mb / (ma + mb), wb = 1 - wa;
+  float overlap = reach - distance;
+  a->x -= x * overlap * wa;
+  a->y -= y * overlap * wa;
+  b->x += x * overlap * wb;
+  b->y += y * overlap * wb;
+  float impulse = 1.8f * fmaxf(0, (a->vx - b->vx)*x + (a->vy - b->vy)*y);
+  a->vx -= x * impulse * wa;
+  a->vy -= y * impulse * wa;
+  b->vx += x * impulse * wb;
+  b->vy += y * impulse * wb;
+  return 1;
 }

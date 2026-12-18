@@ -13,7 +13,7 @@ enum EngineResult {
 
 // Hot only: engine_fd identifies the running image. On automatic reload,
 // *manifest receives the borrowed descriptor for the whole published build.
-TITAN_API int engine_run(void **root, int engine_fd, int *manifest);
+TITAN_API int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv);
 // The last fallible step before commit. Failure leaves all live slots intact.
 TITAN_API int engine_resume(void *root, int manifest);
 

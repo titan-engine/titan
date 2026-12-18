@@ -2,6 +2,12 @@
 
 **Goal:** A module calls `physics_step(world, step)` regardless of how Titan was built. Changing a physics implementation should not require editing, rebuilding, or reloading gameplay in hot mode. Static builds should expose ordinary C calls to the optimizer, not rely on LTO to eliminate function pointers.
 
+## First playable: Drift Salvage
+
+Use a small salvage game to drive development. The engine owns the SDL window, OpenGL context, input and fixed-step clock. The game owns flight rules, meshes, rendering and persistent run state. Physics provides planar motion and circle contacts. Only the renderer adds a third dimension. Avoid generalizing the prototype renderer or building an asset pipeline until the game needs it.
+
+`./watch.py --play` runs the game; `./watch.py --run` keeps the deterministic headless counter for reload testing. SDL is an external process-lifetime dependency, not a Titan module. No SDL callbacks point into unloadable code.
+
 ## What the call resolves to
 
 | Mode | `physics_step` is defined by | Compiler default |
@@ -77,6 +83,7 @@ This protects against failed builds, loads and compatibility checks, not crashes
 
 ## Acceptance tests
 
+- **Flight:** shoot and collect the first core, brake, turn, pause on focus loss, restart, take hull damage, lose and win. Check planar collision response without opening a window.
 - **Baseline:** without swaps, all three modes produce `1, 2, 3`. Run with TinyCC and the system compiler where available.
 - **Automatic:** a completed build is detected without input. No publication means no automatic swap. Reject an incompatible game in a batch with new engine and physics images, then recover with a valid build. Preserve partial input across engine replacement and reject a marker overtaken by a newer link.
 - **Instances:** run two games independently, destroy one and keep ticking the other. Fail the world allocation and verify that the game allocation is released.

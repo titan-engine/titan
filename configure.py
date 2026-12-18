@@ -19,21 +19,24 @@ class Module:
     sources: tuple[str, ...]
     deps: tuple[str, ...] = ()
     api: str = ""
+    libs: tuple[str, ...] = ()
 
 
 # Only the executable stays resident in hot builds.
 MODULES = {
-    "engine": Module(("src/engine/engine.c",), deps=("game",), api="src/engine/engine.h"),
-    "game": Module(("src/game/game.c",), deps=("physics",), api="src/game/game.h"),
-    "physics": Module(("src/physics/physics.c",), api="src/physics/physics.h"),
+    "engine": Module(("src/engine/engine.c", "src/engine/window.c"), deps=("game",),
+                     api="src/engine/engine.h", libs=("SDL2",)),
+    "game": Module(("src/game/game.c", "src/game/flight.c", "src/game/render.c"), deps=("physics",),
+                   api="src/game/game.h", libs=("GL", "m")),
+    "physics": Module(("src/physics/physics.c",), api="src/physics/physics.h", libs=("m",)),
 }
 EXECUTABLE = Module(("src/bootstrap/main.c",), deps=("engine",))
 # Test-only generations, built by `ninja check` without touching the live library.
 TEST_IMAGES = {
     "step": ("engine", "ENGINE_STEP=10"),
-    "schema": ("engine", "ENGINE_STATE_VERSION=4"),
+    "schema": ("engine", "ENGINE_STATE_VERSION=5"),
     "game_fast": ("game", "GAME_SPEED=2"),
-    "game_schema": ("game", "TITAN_GAME_STATE_VERSION=2"),
+    "game_schema": ("game", "TITAN_GAME_STATE_VERSION=4"),
     "physics_fast": ("physics", "PHYSICS_SCALE=10"),
     "physics_schema": ("physics", "TITAN_PHYSICS_STATE_VERSION=2"),
 }
@@ -167,6 +170,9 @@ def write_mode(w, mode, compiler, profile, lto, sanitize):
 
     libs = {name: f"{out}/libtitan_{name}.so" for name in MODULES}
 
+    def libraries(names):
+        return list(dict.fromkeys(f"-l{lib}" for name in names for lib in MODULES[name].libs))
+
     def link(target, objects, deps, extra=(), order_only=None):
         # Hot imports are bound at runtime; never create a DT_NEEDED edge to them.
         linked = deps if mode == "dynamic" else ()
@@ -182,23 +188,28 @@ def write_mode(w, mode, compiler, profile, lto, sanitize):
         if mode == "static":
             objects.extend(parts)
         else:
-            extra = ["-shared"]
+            extra = ["-shared", *libraries([name])]
             if name == "engine" and mode == "hot":
                 extra.append("-ldl")
             link(libs[name], parts, module.deps, extra)
 
     if mode == "static":
-        tests = compile_objects("test", Module(("tests/instances.c",)))
-        link(f"{out}/test/instances", tests + module_objects["game"] + module_objects["physics"], ())
+        for test in ("instances", "flight"):
+            tests = compile_objects("test", Module((f"tests/{test}.c",)))
+            link(f"{out}/test/{test}", tests + module_objects["game"] + module_objects["physics"], (),
+                 libraries(["game", "physics"]))
 
     exe = f"{out}/titan"
     if mode == "hot":
-        link(exe, objects, (), ["-ldl"], order_only=list(libs.values()))
+        # SDL's compatibility layer uses process-wide state and cannot safely
+        # be dlclosed. Keep the system library resident, not Titan window code.
+        keep = [] if compiler.tiny else ["-Wl,--no-as-needed"]
+        link(exe, objects, (), ["-ldl", *keep, "-lSDL2"], order_only=list(libs.values()))
         for variant, (name, _) in TEST_IMAGES.items():
             parts = compile_objects(name, MODULES[name], shared=True, variant=variant)
-            link(f"{out}/test/{variant}.so", parts, (), ["-shared", "-ldl"])
+            link(f"{out}/test/{variant}.so", parts, (), ["-shared", "-ldl", *libraries([name])])
     else:
-        link(exe, objects, EXECUTABLE.deps)
+        link(exe, objects, EXECUTABLE.deps, libraries(MODULES) if mode == "static" else ())
     if mode == "hot":
         # Publish only once the entire hot graph (including the bootstrap) linked.
         marker = f"{out}/titan.ready"
@@ -263,7 +274,8 @@ def main():
             compiler = system if mode == "static" else dev
             exes.append(write_mode(w, mode, compiler, args.profile, args.lto, args.sanitize))
         w.build("all", "phony", list(MODES))
-        fixtures = ["build/static/test/instances", *(f"build/hot/test/{v}.so" for v in TEST_IMAGES)]
+        fixtures = ["build/static/test/instances", "build/static/test/flight",
+                    *(f"build/hot/test/{v}.so" for v in TEST_IMAGES)]
         w.build("check", "smoke", exes, implicit=["misc/check_build.py", "misc/test_bindings.py",
                                                  "watch.py", "misc/test_watch.py", "build/hot/titan.ready", *fixtures])
         w.default("dynamic")

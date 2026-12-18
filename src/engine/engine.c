@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "window.h"
 #include "src/game/game.h"
 
 #include <inttypes.h>
@@ -28,7 +29,7 @@ static int bind_import(const Image *image, const char *symbol, uint64_t abi, con
 
 // Bump for incompatible changes, even when sizeof(EngineState) is unchanged.
 #ifndef ENGINE_STATE_VERSION
-#define ENGINE_STATE_VERSION 3
+#define ENGINE_STATE_VERSION 4
 #endif
 
 // This prefix stays readable across all engine state versions.
@@ -40,6 +41,7 @@ typedef struct {
 typedef struct {
   StateHeader header;
   Game *game;
+  Window *window;
 #ifdef TITAN_HOT
   uint64_t registry_abi;
   Modules modules;
@@ -74,6 +76,8 @@ static void shutdown_engine(EngineState *state) {
   const TitanAllocator allocator = {malloc, free};
   if (state->game)
     game_destroy(state->game, &allocator);
+  if (state->window)
+    window_close(state->window);
 #ifdef TITAN_HOT
   modules_close(&state->modules);
   if (state->manifest >= 0)
@@ -122,16 +126,27 @@ static int wait_for_input(EngineState *state) {
 }
 #endif
 
-int engine_run(void **root, int engine_fd, int *manifest) {
+int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv) {
   EngineState *state = *root;
   if (!state) {
+    if (argc > 2 || (argc == 2 && strcmp(argv[1], "--play"))) {
+      fprintf(stderr, "Usage: %s [--play]\n", argv[0]);
+      return ENGINE_ERROR;
+    }
     state = start_engine();
     if (!state) {
       fprintf(stderr, "Engine startup failed.\n");
       return ENGINE_ERROR;
     }
+    if (argc == 2) {
+      state->window = window_open();
+      if (!state->window) {
+        shutdown_engine(state);
+        return ENGINE_ERROR;
+      }
+    }
     *root = state;
-    if (isatty(STDIN_FILENO))
+    if (!state->window && isatty(STDIN_FILENO))
       fprintf(stderr, "Titan | Enter: tick%s | q: quit\n",
               engine_fd >= 0 ? " | auto reload on | r [engine|game|physics]: retry" : "");
   }
@@ -151,7 +166,13 @@ int engine_run(void **root, int engine_fd, int *manifest) {
       else if (update == IMAGE_READY)
         fprintf(stderr, "Modules reloaded.\n");
     }
-
+#endif
+    if (state->window) {
+      if (!window_frame(state->window, state->game))
+        break;
+      continue;
+    }
+#ifdef TITAN_HOT
     char *end = memchr(state->input, '\n', state->used);
     if (!end && state->used < sizeof(state->input)) {
       int status = wait_for_input(state);

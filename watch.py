@@ -38,7 +38,7 @@ def build():
     return subprocess.call(["ninja", "hot"], stdin=subprocess.DEVNULL) == 0
 
 
-def watch(run):
+def watch(run, play=False):
     engine = None
     previous = None
     pending = False
@@ -56,7 +56,7 @@ def watch(run):
                 if not build():
                     print("Build failed. Waiting for the next save.", file=sys.stderr, flush=True)
                 elif run and engine is None:
-                    engine = subprocess.Popen(["build/hot/titan"])
+                    engine = subprocess.Popen(["build/hot/titan"] + (["--play"] if play else []))
             time.sleep(POLL_SECONDS)
         return engine.returncode
     finally:
@@ -67,11 +67,14 @@ def watch(run):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--run", action="store_true", help="start Titan once and watch until it exits")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--run", action="store_true", help="start the headless counter and watch until it exits")
+    mode.add_argument("--play", action="store_true", help="start the salvage game and rebuild while playing")
+    args = parser.parse_args()
     os.chdir(ROOT)
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
-        sys.exit(watch(parser.parse_args().run))
+        sys.exit(watch(args.run or args.play, args.play))
     except KeyboardInterrupt:
         sys.exit(130)
     except OSError as exc:

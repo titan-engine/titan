@@ -2,9 +2,9 @@
 
 #ifndef TITAN_HOT
 
-int main(void) {
+int main(int argc, char **argv) {
   void *root = 0;
-  return engine_run(&root, -1, 0);
+  return engine_run(&root, -1, 0, argc, argv);
 }
 
 #else
@@ -36,7 +36,7 @@ static int load(Image *live, titan_engine_api *slot, void *root, int manifest) {
   return 1;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
   void *root = NULL;
   Image live = {0};
   titan_engine_api slot;
@@ -48,7 +48,7 @@ int main(void) {
     return ENGINE_ERROR;
   }
   int result, manifest;
-  while ((result = engine_run(&root, live.fd, &manifest)) == ENGINE_RELOAD) {
+  while ((result = engine_run(&root, live.fd, &manifest, argc, argv)) == ENGINE_RELOAD) {
     if (!load(&live, &slot, root, manifest))
       fprintf(stderr, "Reload rejected; continuing with the previous engine.\n");
   }

@@ -177,5 +177,7 @@ for exe in by_mode.values():
     check_baseline(exe)
 subprocess.run([by_mode["static"].parent / "test/instances"], check=True, timeout=5)
 print("independent game instances and allocation cleanup: OK")
+subprocess.run([by_mode["static"].parent / "test/flight"], check=True, timeout=5)
+print("flight, collisions and salvage: OK")
 check_reload(by_mode["hot"], by_mode["dynamic"])
 check_automatic(by_mode["hot"])

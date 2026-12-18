@@ -1,0 +1,12 @@
+#ifndef TITAN_WINDOW_H
+#define TITAN_WINDOW_H
+
+#include "src/game/game.h"
+
+// Owned by EngineState, including across replacements of the engine image.
+typedef struct Window Window;
+Window *window_open(void);
+int window_frame(Window *window, Game *game);
+void window_close(Window *window);
+
+#endif

@@ -1,0 +1,42 @@
+#ifndef TITAN_FLIGHT_H
+#define TITAN_FLIGHT_H
+
+#include "game.h"
+#include "src/physics/physics.h"
+
+// Gameplay stays in XY. Only the renderer introduces depth.
+#define FIELD_X 15.5f
+#define FIELD_Y 8.4f
+#define TRACTOR_RANGE 3.6f
+
+enum { ROCKS = 9, SHOTS = 24, SPARKS = 192, QUOTA = 6, HULL = 4 };
+enum Phase { READY, FLYING, PAUSED, LOST, RECOVERED };
+
+typedef struct {
+  Body2D body;
+  int hp;
+  float spin, flash;
+} Rock;
+
+typedef struct {
+  float x, y, vx, vy, life;
+} Particle;
+
+typedef struct {
+  enum Phase phase;
+  Body2D ship;
+  float heading, yaw_rate, bank, thrust;
+  // Signed exhaust in ship-local axes, plus the torque from the yaw jets.
+  float brake_right, brake_forward, yaw_jet;
+  float cooldown, shield, time, pickup;
+  int hull, cargo, next_spark;
+  uint32_t seed;
+  Rock rocks[ROCKS]; // hp > 0: rock, 0: exposed core, -1: collected
+  Particle shots[SHOTS], sparks[SPARKS];
+} Flight;
+
+void flight_reset(Flight *flight);
+void flight_update(Flight *flight, const GameInput *input, float dt);
+void flight_draw(const Flight *flight, int width, int height);
+
+#endif

@@ -39,11 +39,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install additional compiler packages
-        if: matrix.build.package != ''
+      - name: Install build dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ${{ matrix.build.package }}
+          sudo apt-get install -y --no-install-recommends libsdl2-dev libgl-dev ${{ matrix.build.package }}
 
       - name: Configure
         run: ./configure.py ${{ matrix.build.args }}

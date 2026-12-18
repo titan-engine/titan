@@ -1,0 +1,112 @@
+#include "src/game/flight.h"
+#include <math.h>
+#include <stdio.h>
+
+// Release builds run this too, so don't use assert under NDEBUG.
+#define CHECK(condition) do { if (!(condition)) { \
+  fprintf(stderr, "flight:%d: %s\n", __LINE__, #condition); return 1; \
+} } while (0)
+
+static void steps(Flight *flight, GameInput input, int count) {
+  for (int i = 0; i < count; i++)
+    flight_update(flight, &input, 1.0f / 120);
+}
+
+static int check_controls(void) {
+  Flight f;
+  flight_reset(&f);
+  for (int i = 0; i < ROCKS; i++)
+    f.rocks[i].hp = -1;
+
+  // Rotation spools up, then counter-thrust arrests it without reversing.
+  steps(&f, (GameInput){.turn=1}, 1);
+  float first_rate = f.yaw_rate;
+  CHECK(first_rate > 0 && f.yaw_jet > 0);
+  steps(&f, (GameInput){.turn=1}, 18);
+  CHECK(f.yaw_rate > first_rate && f.yaw_jet == 0);
+  float heading = f.heading;
+  steps(&f, (GameInput){0}, 1);
+  CHECK(f.yaw_rate > 0 && f.yaw_jet < 0 && f.heading > heading);
+  steps(&f, (GameInput){0}, 15);
+  CHECK(f.yaw_rate == 0 && f.heading - heading < 0.18f);
+  heading = f.heading;
+  steps(&f, (GameInput){0}, 30);
+  CHECK(f.heading == heading);
+
+  // A short burn builds force, tails off and leaves a long, gentle coast.
+  f.heading = 0;
+  steps(&f, (GameInput){.thrust=1}, 1);
+  float first_thrust = f.thrust;
+  CHECK(first_thrust > 0 && first_thrust < 0.5f);
+  steps(&f, (GameInput){.thrust=1}, 24);
+  float thrust = f.thrust, speed = f.ship.vx;
+  CHECK(thrust > 0.9f && speed > 0);
+  steps(&f, (GameInput){0}, 1);
+  CHECK(f.thrust > 0 && f.thrust < thrust && f.ship.vx > speed);
+  steps(&f, (GameInput){0}, 25);
+  speed = f.ship.vx;
+  steps(&f, (GameInput){0}, 120);
+  CHECK(f.ship.vx > 0.8f * speed && f.ship.vx < speed);
+
+  // S overrides W, braking along the drift, not the nose. A final small
+  // impulse should stop the ship completely rather than make it oscillate.
+  f.ship.vx = 3;
+  f.ship.vy = 4;
+  steps(&f, (GameInput){.brake=1, .thrust=1}, 1);
+  CHECK(f.thrust == 0 && f.brake_forward > 0 && f.brake_right < 0);
+  CHECK(fabsf(f.ship.vx * 4 - f.ship.vy * 3) < 0.001f);
+  steps(&f, (GameInput){.brake=1}, 24);
+  CHECK(f.ship.vx == 0 && f.ship.vy == 0);
+  CHECK(f.brake_forward == 0 && f.brake_right == 0);
+  return 0;
+}
+
+int main(void) {
+  if (check_controls())
+    return 1;
+  Flight f;
+  flight_reset(&f);
+  steps(&f, (GameInput){0}, 120);
+  CHECK(f.phase == READY && f.hull == HULL && f.cargo == 0);
+
+  // The starting shot has a clear path to the first rock. Keep flying
+  // straight to pick up the exposed core without taking damage.
+  steps(&f, (GameInput){.thrust=1, .fire=1}, 100);
+  CHECK(f.phase == FLYING && f.hull == HULL && f.cargo == 1);
+  CHECK(f.ship.y > 0 && fabsf(f.ship.x) < 0.001f);
+  float speed = f.ship.vy;
+  steps(&f, (GameInput){.brake=1}, 30);
+  CHECK(f.ship.vy < speed * 0.4f);
+  steps(&f, (GameInput){.turn=1}, 20);
+  CHECK(f.heading > 2 && f.bank > 0);
+  steps(&f, (GameInput){.focus_lost=1}, 1);
+  float y = f.ship.y;
+  steps(&f, (GameInput){.thrust=1}, 100);
+  CHECK(f.phase == PAUSED && f.ship.y == y);
+  steps(&f, (GameInput){.pause=1}, 1);
+  CHECK(f.phase == FLYING);
+
+  steps(&f, (GameInput){.restart=1}, 1);
+  CHECK(f.phase == READY && !f.cargo);
+  steps(&f, (GameInput){.thrust=1}, 100);
+  CHECK(f.hull == HULL - 1 && f.shield > 0);
+  f.shield = 0;
+  f.hull = 1;
+  f.rocks[0].body.x = f.ship.x;
+  f.rocks[0].body.y = f.ship.y;
+  steps(&f, (GameInput){0}, 1);
+  CHECK(f.phase == LOST && f.hull == 0);
+
+  flight_reset(&f);
+  f.cargo = QUOTA - 1;
+  steps(&f, (GameInput){.thrust=1, .fire=1}, 100);
+  CHECK(f.phase == RECOVERED && f.cargo == QUOTA);
+
+  Body2D a = {0,0,1,0,1}, b = {1,0,-1,0,1};
+  CHECK(physics_contact(&a, &b));
+  CHECK(a.vx < 0 && b.vx > 0 && b.x-a.x >= 2);
+  CHECK(!physics_contact(&a, &b));
+  physics_move(&a, 2, 2, 2);
+  CHECK(a.x == -1 && a.vx > 0);
+  return 0;
+}

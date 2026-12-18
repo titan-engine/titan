@@ -1,15 +1,15 @@
 # Titan
 
-A modular game engine in C. The headless demo advances a counter through `engine → game → physics`. Hot builds can replace any one of those modules without restarting the process or losing the counter. See [PLAN.md](PLAN.md) for the architecture.
+A modular game engine in C. Its first playable prototype, **Drift Salvage**, uses lit 3D meshes with movement and collisions on a 2D plane. Hot builds can replace engine, game and physics code mid-flight. See [PLAN.md](PLAN.md) for the architecture.
 
 ## Build on Linux
 
-You'll need Python 3.9+, Ninja and a native C compiler (GCC, Clang or TinyCC). `ninja check` also needs `readelf` from binutils.
+You'll need Python 3.9+, Ninja, a native C compiler (GCC, Clang or TinyCC), and SDL2 and desktop OpenGL development files (`libsdl2-dev` and `libgl-dev` on Ubuntu). `ninja check` also needs `readelf` from binutils. Only playing needs a display and OpenGL 2.1 compatibility support.
 
 ```sh
 ./configure.py
 ninja                       # default: dynamic
-./build/dynamic/titan
+./build/dynamic/titan --play
 ninja check                 # build, inspect and run all three modes
 ```
 
@@ -21,17 +21,39 @@ ninja check                 # build, inspect and run all three modes
 
 `ninja all` builds all three without running them. Each executable lives in `build/<mode>/` alongside its libraries. Static linking applies to Titan modules, not libc.
 
+## Play Drift Salvage
+
+```sh
+./watch.py --play           # build, play and hot-reload on save
+```
+
+Break asteroids with the ship's guns and fly near the glowing cores to pull them aboard. Collect six before four collisions destroy your hull. Try holding **W + Space** to recover the first core straight ahead.
+
+| Controls | Action |
+| --- | --- |
+| A / D or Left / Right | Turn |
+| W / Up | Thrust |
+| S / Down | Brake |
+| Space | Fire (hold to repeat) |
+| Esc or P | Pause / resume |
+| R | Restart |
+| Q | Quit |
+
+Let go of thrust to coast. The ship keeps drifting even as you turn; releasing the turn key fires counter-thrusters to steady the nose. Hold **S** to brake in the direction opposite your drift, regardless of where you're aiming. Braking takes priority over thrust.
+
+Try changing `ENGINE_FORCE`, `TURN_ACCEL`, `COUNTER_TORQUE`, `COAST_DRAG` or `BRAKE_FORCE` in [flight.c](src/game/flight.c) while playing. [window.c](src/engine/window.c) keeps the SDL window, OpenGL context and 120 Hz simulation clock alive across swaps. [render.c](src/game/render.c) draws the prototype directly using OpenGL; it isn't a general-purpose renderer.
+
 ## Optional rebuild on save
 
 ```sh
 ./watch.py --run
 ```
 
-This builds `hot`, starts Titan once and rebuilds on save until you quit Titan or press Ctrl+C. Run `./watch.py` without `--run` to watch in a separate terminal for an already running engine. Both commands reuse your configured compiler settings and run `configure.py` with defaults only when `build.ninja` is missing.
+`--run` launches the headless counter instead of the game. Both `--run` and `--play` build `hot`, start Titan once and rebuild on save until you quit Titan or press Ctrl+C. Run `./watch.py` without `--run` to watch in a separate terminal for an already running engine. Both commands reuse your configured compiler settings and run `configure.py` with defaults only when `build.ninja` is missing.
 
 The watcher uses only Python's standard library. It watches C sources and headers under `src/`, `titan.h`, `configure.py` and Python files under `misc/`. It groups rapid saves and runs one Ninja build at a time. If compilation fails, fix the error and save again. The running engine keeps its last successful build.
 
-## Try automatic hot reload
+## Try automatic hot reload with the headless counter
 
 1. Run `ninja hot && ./build/hot/titan`. Press **Enter** once. The counter prints `1`.
 2. In [physics.c](src/physics/physics.c), change `PHYSICS_SCALE` from `1` to `10`. Run `ninja hot` in another terminal.
@@ -41,13 +63,13 @@ The watcher uses only Python's standard library. It watches C sources and header
 
 With `./watch.py --run`, skip the manual Ninja commands above. The hot engine checks `build/hot/titan.ready` between ticks and every 100 ms while idle. Ninja replaces that manifest only after the whole hot target links. Titan checks the exact libraries listed there and validates all replacements before switching any of them. A failed build, stale manifest or incompatible candidate leaves the running code and state intact. Fix the issue and rebuild to retry. Changes to the permanent bootstrap require a restart.
 
-All modes accept `tick` or an empty line to advance and `quit`, `q` or EOF to exit. For manual testing, `r physics`, `r game` and `r engine` (`r` alone) still load individual files directly, bypassing the publication check. `reload` also works in place of `r`. `ninja check` exercises both paths in private copies.
+Without `--play`, all modes accept `tick` or an empty line to advance and `quit`, `q` or EOF to exit. For manual testing, `r physics`, `r game` and `r engine` (`r` alone) still load individual files directly, bypassing the publication check. `reload` also works in place of `r`. `ninja check` exercises both paths in private copies.
 
 ## Instance ownership
 
 The engine creates a `Game`; each game creates a private `PhysicsWorld`. The APIs expose opaque pointers and paired create/destroy functions. There is no global game or world, and the loader doesn't allocate a state block per module. The caller supplies a `TitanAllocator` from the same allocation domain at creation and destruction. Neither instance retains the allocator or its callbacks.
 
-The [bootstrap](src/bootstrap/main.c) retains only the engine image, its API slot and an opaque root. The engine keeps a generated registry of child images and stable API slots. A reload replaces code, not objects. Shutdown destroys the game and world before unloading game and physics. The [Linux loader](src/hot/image.c) pins files next to the executable through `/proc/self/fd`. Always publish by rename, as Ninja does here. Never overwrite a mapped library in place.
+The [bootstrap](src/bootstrap/main.c) retains only the engine image, its API slot and an opaque root. The system SDL library stays linked for the process lifetime, but window management belongs to the reloadable engine. The engine keeps a generated registry of child images and stable API slots. A reload replaces code, not objects. Shutdown destroys the game and world before unloading game and physics. The [Linux loader](src/hot/image.c) pins files next to the executable through `/proc/self/fd`. Always publish by rename, as Ninja does here. Never overwrite a mapped library in place.
 
 ## Configuration
 
