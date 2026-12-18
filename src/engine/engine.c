@@ -183,7 +183,7 @@ static void shutdown_engine(EngineState *state) {
   free(state);
 }
 
-static EngineState *start_engine(uint32_t seed) {
+static EngineState *start_engine(uint32_t seed, int engine_fd) {
   EngineState *state = calloc(1, sizeof(*state));
   if (!state)
     return NULL;
@@ -191,13 +191,14 @@ static EngineState *start_engine(uint32_t seed) {
   state->header.size = sizeof(*state);
 #ifdef TITAN_HOT
   state->live_engine_fd = -1;
-  state->manifest = -1;
-  build_poll(&state->manifest);
   state->registry_abi = TITAN_REGISTRY_ABI;
-  if (!modules_open(&state->modules) || !modules_bind(&state->modules)) {
+  if (!build_start(&state->manifest, engine_fd) ||
+      !modules_open(&state->modules, state->manifest) || !modules_bind(&state->modules)) {
     shutdown_engine(state);
     return NULL;
   }
+#else
+  (void)engine_fd;
 #endif
   const TitanAllocator allocator = {malloc, free};
   state->game = game_create(&allocator, seed);
@@ -259,7 +260,7 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv)
       if (!seed)
         seed = 1;
     }
-    state = start_engine(seed);
+    state = start_engine(seed, engine_fd);
     if (!state) {
       fprintf(stderr, "Engine startup failed.\n");
       return ENGINE_ERROR;

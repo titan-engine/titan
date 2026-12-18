@@ -2,6 +2,7 @@
 #include "image.h"
 
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
 #include <limits.h>
@@ -93,6 +94,22 @@ int build_matches(int manifest, const char *name, int fd) {
   return matches;
 }
 
+static int check_publication(int manifest, const char *name, int fd) {
+  if (manifest < 0 || build_matches(manifest, name, fd))
+    return 1;
+  fprintf(stderr, "%s: not from the published build.\n", name);
+  return 0;
+}
+
+int build_start(int *manifest, int engine_fd) {
+  *manifest = open_sibling("titan.ready");
+  if (*manifest < 0 && errno != ENOENT) {
+    perror("titan.ready");
+    return 0;
+  }
+  return check_publication(*manifest, "engine", engine_fd);
+}
+
 enum ImageResult image_open(Image *next, const Image *live, const char *name,
                             uint64_t abi, size_t size, void *table, int manifest) {
   // Pin the exact inode before checking it. A later link may already have
@@ -104,8 +121,7 @@ enum ImageResult image_open(Image *next, const Image *live, const char *name,
     perror(filename);
     return IMAGE_FAILED;
   }
-  if (manifest >= 0 && !build_matches(manifest, name, fd)) {
-    fprintf(stderr, "%s: not from the published build.\n", name);
+  if (!check_publication(manifest, name, fd)) {
     close(fd);
     return IMAGE_FAILED;
   }

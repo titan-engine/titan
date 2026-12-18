@@ -54,7 +54,7 @@ def generate(graph):
     modules->{name} = pending.{name};
     image_commit(&modules->{name}_image, pending.{name}_image);
   }}''')
-        startup.append(f'modules_reload(modules, "{name}", -1) == IMAGE_READY')
+        startup.append(f'modules_reload(modules, "{name}", manifest) == IMAGE_READY')
         shutdown.append(f"  image_close(&modules->{name}_image);")
 
     bindings = [f"titan_{dep}_bind(TITAN_{dep.upper()}_ABI, &modules->{dep})"
@@ -69,7 +69,7 @@ def generate(graph):
         "  enum ImageResult result = name ? IMAGE_FAILED : IMAGE_UNCHANGED;",
         *reloads, *commits, "  return result;", "reject:", "  modules_close(&pending);",
         "  return IMAGE_FAILED;", "}", "",
-        "static int modules_open(Modules *modules) {",
+        "static int modules_open(Modules *modules, int manifest) {",
         "  return " + " && ".join(startup) + ";", "}", "",
         "static int modules_bind(const Modules *modules) {",
         "  return " + " && ".join(bindings) + ";", "}", "",
