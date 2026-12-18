@@ -1,13 +1,13 @@
 # Titan: one C API, three ways to link it
 
-**Goal:** A module calls `physics_step(world, dt)` regardless of how Titan was built. Changing a physics implementation should not require editing, rebuilding, or reloading gameplay in hot mode. Static builds should expose ordinary C calls to the optimizer, not rely on LTO to eliminate function pointers.
+**Goal:** A module calls `physics_step(world, step)` regardless of how Titan was built. Changing a physics implementation should not require editing, rebuilding, or reloading gameplay in hot mode. Static builds should expose ordinary C calls to the optimizer, not rely on LTO to eliminate function pointers.
 
 ## What the call resolves to
 
 | Mode | `physics_step` is defined by | Compiler default |
 | --- | --- | --- |
 | `static` | Physics objects or archive linked into the executable | GCC/Clang, optional `-O3 -flto` at compile and link |
-| `dynamic` | `libphysics.so`, linked as a dependency of gameplay | TinyCC where supported, otherwise system C compiler |
+| `dynamic` | `libtitan_physics.so`, linked as a dependency of gameplay | TinyCC where supported, otherwise system C compiler |
 | `hot` | A wrapper compiled into the consumer that calls the current physics implementation through a stable API slot | Same as `dynamic` |
 
 Static here means Titan modules, not necessarily libc or platform libraries. Keep linkage, optimization and compiler independently selectable: a debug static build is useful too. Start with Linux ELF; keep platform-specific loader and artifact naming code separate.
@@ -23,7 +23,7 @@ Static here means Titan modules, not necessarily libc or platform libraries. Kee
 
 The bootstrap knows only the small, versioned engine entry contract and the OS calls needed to load an image. It doesn't know the module graph, registry layout, allocator, platform resources or frame loop. Static and regular dynamic builds call the linked engine entry point directly and omit the replacement machinery.
 
-**The engine is itself a reloadable module.** It runs the main loop. Reload is currently manual; later the engine will detect new builds and manage other modules, including memory, platform, jobs, audio, graphics, physics and gameplay. It creates the state root on first entry, resumes it on subsequent entries and tears it down on exit. Module handles, API slots and state live in persistent storage reachable from the root, never in the engine image. Replacing the engine need not reload its children.
+**The engine is itself a reloadable module.** It runs the main loop. It manages game and physics today. Reload is manual; build detection comes later. It creates the state root on first entry, resumes it on subsequent entries and tears it down on exit. Module handles, API slots and state live in persistent storage reachable from the root, never in the engine image. Replacing the engine need not reload its children.
 
 There are two reload paths:
 
@@ -32,18 +32,19 @@ There are two reload paths:
 
 ## Cross-module calls in hot mode
 
-The engine allocates a stable `titan_physics_api` slot in the persistent registry. Gameplay receives a pointer to that slot when bound. Its forwarding code is part of gameplay itself, **not** a permanent dispatch library. Gameplay doesn't link against any generation of physics. The engine opens `physics.<generation>.so` with `RTLD_NOW | RTLD_LOCAL` and resolves one query symbol with `dlsym`.
+The engine allocates a stable `titan_physics_api` slot in the persistent registry. Gameplay receives a pointer to that slot when bound. Its forwarding code is part of gameplay itself, **not** a permanent dispatch library. Gameplay doesn't link against any generation of physics. The engine opens the published `libtitan_physics.so` through a pinned descriptor with `RTLD_NOW | RTLD_LOCAL`. `misc/registry.py` generates typed slots, dependency-first loading, import binding and reverse-order unloading from `configure.py`. Symbol lookup happens at load time, never per tick.
 
 ```c
 // Public physics.h — unchanged for all consumers.
 #include "titan.h"
+#include <stdint.h>
 typedef struct PhysicsWorld PhysicsWorld;
-TITAN_API void physics_step(PhysicsWorld *world, float dt);
+TITAN_API uint64_t physics_step(PhysicsWorld *world, uint64_t step);
 ```
 
 Implement `physics_step` once as an ordinary C function. In hot builds `misc/bindings.py` scans only `TITAN_API` prototypes and generates a table, a `titan_physics_get_api` query and a wrapper compiled into each consumer. The generated names header gives implementations and wrappers distinct module-specific symbols even on TinyCC. Static and dynamic builds skip generation entirely.
 
-The query checks the ordered signature fingerprint and table size before filling caller-provided storage. This doesn't detect changes behind typedefs or validate persistent state. Keep the query side-effect-free, including library constructors. No global symbol lookup or `-rdynamic` required.
+The query checks the signature and dependency fingerprint and table size before filling caller-provided storage. Each new consumer checks its expected imports against live slot ABIs. The replacement engine checks a registry fingerprint before using retained slots. Keep queries side-effect-free, including library constructors. No global symbol lookup or `-rdynamic` required.
 
 **On reload, replace the contents of the slot, not its address.** Slots must never move when the registry grows. A consumer can keep the slot pointer across provider or engine swaps, but must bind its own imports again when the consumer itself reloads. Don't cache individual function pointers across swaps. Even a forwarding wrapper becomes invalid when its consumer unloads.
 
@@ -51,9 +52,10 @@ The cost is an extra call through dispatch in hot builds, plus one forwarding de
 
 ## Ownership and reload rules
 
-- **Code is transient; state is persistent.** Each module defines its state and owns its resources. Allocator code can change while its arenas and backing allocations survive. Likewise, platform and graphics modules can retain OS and GPU handles. Separate init/shutdown from detach/resume.
+- **Explicit instance ownership.** The engine owns a `Game *`, and each game owns a `PhysicsWorld *`. Each library defines and manages its private object layout. Callers pass a borrowed allocator to create and destroy; no callback is retained. The registry tracks code and interfaces, not instances. No per-module state roots or lifecycle hooks until there's a concrete need.
+- **Instance compatibility.** `TITAN_<MODULE>_STATE_VERSION` in a public header identifies the private instance schema (default `0` for stateless modules). Bump it for incompatible changes. A swap must match the active generation's version, so validation doesn't require enumerating objects. The bootstrap's opaque engine root still has its own version and size check.
 - **No stale references.** Outside the managed API slots, persistent data must not depend on globals, strings, callbacks, destructors or other addresses inside an unloadable image. Use owned copies and stable handles. Before unloading any image, including the engine, drain jobs, stop or park affected threads outside that image, and detach callbacks and thread-local cleanup hooks. Rebind on resume, including after a rejected reload. Refuse a swap if the module can't safely detach.
-- **Compatibility:** start with a fixed, versioned query signature. Check API version and output capacity before writing the candidate table. Check required entries and persistent state schema before commit. Same `sizeof` does not mean compatible. For v1, public contract or state-layout changes require a rebuild and restart; no migration or mixed-version graph. Track shared headers with compiler depfiles and make changes to them invalidate the hot session.
+- **Compatibility:** start with a fixed, versioned query signature. Check API version and output capacity before writing the candidate table. Check required entries and persistent state schema before commit. Same `sizeof` does not mean compatible. For v1, public contract or state-layout changes require a rebuild and restart; no migration or mixed-version graph. Compiler depfiles track included headers for rebuilds. Fingerprints cannot see through typedefs or inspect private layouts; version those changes explicitly.
 
 Reload only between frames, initially on one thread:
 
@@ -74,6 +76,7 @@ This protects against failed builds, loads and compatibility checks, not crashes
 ## Acceptance tests
 
 - **Baseline:** without swaps, all three modes produce `1, 2, 3`. Run with TinyCC and the system compiler where available.
-- **Engine (implemented):** after an unchanged reload, tick once. Swap to `+10`, then try an incompatible state version, a missing query symbol and a missing file. Finally swap back to `+1`. Expect `1, 11, 21, 31, 41, 42` in one process.
-- **Physics (planned):** start at zero. Tick with `+1`, swap to `+10`, tick, reject a `+100` build with a different state schema, tick again. Expect `1, 11, 21` in one process with one gameplay load.
-- **Engine with live children (planned):** continue from `21`. Replace the engine and tick, then reject an incompatible engine and tick. Expect `31, 41` with the same root, physics and gameplay generations, and no repeated initialization. Verify the new engine can still reload physics afterward.
+- **Instances:** run two games independently, destroy one and keep ticking the other. Fail the world allocation and verify that the game allocation is released.
+- **Physics:** start at zero. Tick with `+1`, swap to `+10`, tick, reject a different state schema, tick again. Expect `1, 11, 21` in one process with one game load.
+- **Engine with live children:** replace the engine, then reject an incompatible engine. Expect `31, 41` even when the child libraries on disk differ from those in use.
+- **Game:** swap to double speed, reject an incompatible game, then revert only physics. Expect `61, 81, 83`. Finish with another engine swap and recovery after missing-symbol and missing-file failures.

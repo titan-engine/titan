@@ -1,6 +1,6 @@
 # Titan
 
-A modular game engine in C. The first headless engine runs a counter one frame at a time. In hot builds you can replace the engine itself without restarting the process or losing the counter. See [PLAN.md](PLAN.md) for the architecture.
+A modular game engine in C. The headless demo advances a counter through `engine → game → physics`. Hot builds can replace any one of those modules without restarting the process or losing the counter. See [PLAN.md](PLAN.md) for the architecture.
 
 ## Build on Linux
 
@@ -21,17 +21,21 @@ ninja check                 # build, inspect and run all three modes
 
 `ninja all` builds all three without running them. Each executable lives in `build/<mode>/` alongside its libraries. Static linking applies to Titan modules, not libc.
 
-## Try an engine reload
+## Try an independent reload
 
-1. Run `ninja hot && ./build/hot/titan`. Press **Enter** to tick once. The counter prints `1`.
-2. In [src/engine/engine.c](src/engine/engine.c), change `#define ENGINE_STEP 1` to `#define ENGINE_STEP 10`. Run `ninja hot` in another terminal.
-3. In the running engine, type `r` and press **Enter** to load the new build. Press **Enter** again. The counter prints `11`.
-4. Change `ENGINE_STATE_VERSION` to `2`, rebuild and reload again. The engine rejects the incompatible state layout. The next tick prints `21` because the previous build is still running.
-5. Type `q` and press **Enter** to quit. Restore both constants to `1` before running `ninja check`.
+1. Run `ninja hot && ./build/hot/titan`. Press **Enter** once. The counter prints `1`.
+2. In [physics.c](src/physics/physics.c), change `PHYSICS_SCALE` from `1` to `10`. Run `ninja hot` in another terminal.
+3. Type `r physics` and press **Enter**. Press **Enter** again to tick. The same world now prints `11`.
+4. In [game.c](src/game/game.c), set `GAME_SPEED` to `2`. Rebuild, enter `r game`, then tick. The new game code uses the live physics implementation and prints `31`.
+5. Type `q` to quit. Restore the constants to `1` before running `ninja check`.
 
-All modes accept `tick` or an empty line to advance and `quit`, `q` or EOF to exit. Only hot mode accepts `reload` or `r`. Reload is manual; no filesystem watcher is running. `ninja check` exercises swaps and rejection in a private copy without replacing your engine.
+All modes accept `tick` or an empty line to advance and `quit`, `q` or EOF to exit. Reload is manual and hot-only. Use `r physics`, `r game` or `r engine` (`r` alone still selects the engine). `reload` also works in place of `r`. `ninja check` exercises swaps and rejection in a private copy.
 
-The [bootstrap](src/bootstrap/main.c) holds the library handle, a stable API slot and an opaque state pointer. The engine owns the loop and the state. On Linux the bootstrap opens the library next to the executable and loads the pinned file through `/proc/self/fd`. Always publish builds by rename, as Ninja does here. Never overwrite a mapped library in place.
+## Instance ownership
+
+The engine creates a `Game`; each game creates a private `PhysicsWorld`. The APIs expose opaque pointers and paired create/destroy functions. There is no global game or world, and the loader doesn't allocate a state block per module. The caller supplies a `TitanAllocator` from the same allocation domain at creation and destruction. Neither instance retains the allocator or its callbacks.
+
+The [bootstrap](src/bootstrap/main.c) retains only the engine image, its API slot and an opaque root. The engine keeps a generated registry of child images and stable API slots. A reload replaces code, not objects. Shutdown destroys the game and world before unloading game and physics. The [Linux loader](src/hot/image.c) pins files next to the executable through `/proc/self/fd`. Always publish by rename, as Ninja does here. Never overwrite a mapped library in place.
 
 ## Configuration
 
@@ -55,13 +59,15 @@ Declare each module's sources, public header (`api`) and direct dependencies (`d
 ```c
 #include "titan.h"
 
-typedef struct World World;
-TITAN_API void physics_step(World *world, float dt);
+#include <stdint.h>
+
+typedef struct PhysicsWorld PhysicsWorld;
+TITAN_API uint64_t physics_step(PhysicsWorld *world, uint64_t step);
 ```
 
 Implement and call `physics_step` normally. `TITAN_API` expands to nothing in C. Only hot builds scan the marked prototypes and generate a function table, provider query and consumer wrappers in `build/hot/generated/`. No Clang tooling or Python packages are needed. Editing a `.c` file doesn't regenerate bindings.
 
-Use unconditional prototypes with named parameters, `(void)` for no arguments, pointers instead of arrays and typedefs for callbacks. Variadic exports aren't supported. The scanner reads the designated header directly; it doesn't expand macros or follow includes. The query checks table size and a fingerprint of the ordered signatures, **not** the layout of types behind those names. Restart after changing public types or state layouts.
+Use unconditional prototypes with named parameters, `(void)` for no arguments, pointers instead of arrays and typedefs for callbacks. Variadic exports aren't supported. The scanner reads the designated header directly; it doesn't expand macros or follow includes. The query checks table size and a fingerprint of the ordered signatures and dependency names, **not** the layout of types behind those names. Bump `TITAN_GAME_STATE_VERSION` or `TITAN_PHYSICS_STATE_VERSION` in the corresponding public header before changing an incompatible private layout, even if its size is unchanged. The loader rejects a version mismatch without touching live objects. Restart after incompatible changes; state migration isn't implemented.
 
 ## License
 

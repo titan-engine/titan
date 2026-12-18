@@ -1,4 +1,4 @@
-"""Check the Linux link boundaries, headless loop and in-process engine reload."""
+"""Check link boundaries, instance lifetimes and independent in-process swaps."""
 
 import select
 import shutil
@@ -8,20 +8,20 @@ import tempfile
 from pathlib import Path
 
 
-LIBRARY = "libtitan_engine.so"
+CHAIN = ("titan", "libtitan_engine.so", "libtitan_game.so", "libtitan_physics.so")
 
 
 def check_baseline(exe):
     mode = exe.parent.name
-    dynamic = subprocess.check_output(["readelf", "-d", exe], text=True)
-    modules = [line for line in dynamic.splitlines() if "(NEEDED)" in line and "libtitan_" in line]
-    if mode == "dynamic":
-        if len(modules) != 1 or f"[{LIBRARY}]" not in modules[0]:
-            sys.exit(f"dynamic: expected only {LIBRARY}, got {modules}")
-    elif modules:
-        sys.exit(f"{mode}: unexpected Titan dependencies: {modules}")
+    for i, file in enumerate(CHAIN[:1] if mode == "static" else CHAIN):
+        dynamic = subprocess.check_output(["readelf", "-d", exe.parent / file], text=True)
+        modules = [line for line in dynamic.splitlines() if "(NEEDED)" in line and "libtitan_" in line]
+        if mode == "dynamic" and i + 1 < len(CHAIN):
+            if len(modules) != 1 or f"[{CHAIN[i + 1]}]" not in modules[0]:
+                sys.exit(f"{mode}/{file}: expected only {CHAIN[i + 1]}, got {modules}")
+        elif modules:
+            sys.exit(f"{mode}/{file}: unexpected Titan dependencies: {modules}")
 
-    # Find the engine relative to the binary, not the working directory.
     output = subprocess.check_output([exe], cwd="/", input="\ntick\n\n", text=True, timeout=5)
     if output != "1\n2\n3\n":
         sys.exit(f"{mode}: unexpected ticks: {output!r}")
@@ -29,53 +29,72 @@ def check_baseline(exe):
 
 
 def check_reload(hot, dynamic):
-    # Never replace the developer's running build. Publish into a private copy
-    # by rename, just like Ninja, and synchronize on each completed tick.
+    # Publish by rename into a private copy and synchronize on each completed tick.
     with tempfile.TemporaryDirectory(dir=hot.parent) as tmp:
-        exe = Path(tmp) / "titan"
-        library = Path(tmp) / LIBRARY
-        shutil.copy(hot, exe)
-        shutil.copy(hot.parent / LIBRARY, library)
-        with subprocess.Popen([exe], cwd="/", stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, text=True) as process:
-            def tick(expected, commands=""):
-                process.stdin.write(commands + "tick\n")
+        directory = Path(tmp)
+        for file in CHAIN:
+            shutil.copy(hot.parent / file, directory)
+        with subprocess.Popen([directory / "titan"], cwd="/", stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+            def tick(expected, command):
+                process.stdin.write(command + "\ntick\n")
                 process.stdin.flush()
                 if not select.select([process.stdout], [], [], 5)[0]:
-                    sys.exit(f"hot: timed out waiting for {expected}")
+                    sys.exit(f"{command}: timed out waiting for {expected}")
                 line = process.stdout.readline()
                 if line != f"{expected}\n":
-                    sys.exit(f"hot: expected {expected}, got {line!r}")
+                    sys.exit(f"{command}: expected {expected}, got {line!r}")
 
-            def replace(source, expected):
-                candidate = library.with_suffix(".tmp")
-                shutil.copy(source, candidate)
-                candidate.replace(library)
-                tick(expected, "reload\n")
+            def publish(name, source):
+                candidate = directory / "candidate.tmp"
+                shutil.copy(hot.parent / source, candidate)
+                candidate.replace(directory / f"libtitan_{name}.so")
 
             try:
-                tick(1, "r\n")  # an unchanged reload must not mask the next build
-                replace(hot.parent / "test/step.so", 11)
-                replace(hot.parent / "test/schema.so", 21)  # incompatible state
-                replace(dynamic.parent / LIBRARY, 31)       # no hot query symbol
-                library.unlink()
-                tick(41, "r\n")                           # missing candidate
-                replace(hot.parent / LIBRARY, 42)           # recover after failures
+                tick(1, "r")  # an unchanged reload must not mask the next build
+                publish("physics", "test/physics_fast.so")
+                tick(11, "r physics")
+                publish("physics", "test/physics_schema.so")
+                tick(21, "reload physics")
+
+                # The files on disk now differ from BOTH running children. A new
+                # engine must reuse their handles and slots, not reopen them.
+                publish("game", "test/game_fast.so")
+                publish("engine", "libtitan_engine.so")
+                tick(31, "reload engine")
+                publish("engine", "test/schema.so")
+                tick(41, "r")
+                tick(61, "r game")  # new game imports the live +10 physics
+                publish("game", "test/game_schema.so")
+                tick(81, "reload game")
+                publish("physics", "libtitan_physics.so")
+                tick(83, "r physics")  # same new game, original physics
+
+                publish("engine", "test/step.so")
+                tick(103, "reload")
+                publish("engine", dynamic.parent / "libtitan_physics.so")  # no query symbol
+                tick(123, "r")
+                (directory / "libtitan_engine.so").unlink()
+                tick(143, "r")
+                publish("engine", "libtitan_engine.so")
+                tick(145, "r")
                 _, log = process.communicate("q\n", timeout=5)
-                if (process.returncode or log.count("Engine reloaded.") != 2 or
-                        log.count("Reload rejected") != 3 or "Incompatible engine state" not in log):
+                if (process.returncode or log.count("Engine reloaded.") != 3 or
+                        log.count("Reload rejected") != 5 or "Incompatible engine state" not in log):
                     sys.exit(f"hot: unexpected reload log:\n{log}")
             finally:
                 if process.poll() is None:
                     process.kill()
-    print("engine reload and rollback: OK")
+    print("independent reload and rollback: OK")
 
 
 if not shutil.which("readelf"):
     sys.exit("ninja check requires readelf (binutils)")
 
 executables = [Path(arg).resolve() for arg in sys.argv[1:]]
-for exe in executables:
-    check_baseline(exe)
 by_mode = {exe.parent.name: exe for exe in executables}
+for exe in by_mode.values():
+    check_baseline(exe)
+subprocess.run([by_mode["static"].parent / "test/instances"], check=True, timeout=5)
+print("independent game instances and allocation cleanup: OK")
 check_reload(by_mode["hot"], by_mode["dynamic"])

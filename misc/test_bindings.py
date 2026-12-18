@@ -49,8 +49,8 @@ class BindingTests(unittest.TestCase):
         self.assertIn("out->fn_add = add;", files["provider.c"])
 
     def test_fingerprint_tracks_signatures_and_order(self):
-        def abi(header):
-            api = dict(generate("math", "math.h", parse(header)))["api.h"]
+        def abi(header, deps=()):
+            api = dict(generate("math", "math.h", parse(header), deps))["api.h"]
             return next(line for line in api.splitlines() if "_ABI " in line)
 
         a = "TITAN_API int count(int n);"
@@ -58,3 +58,4 @@ class BindingTests(unittest.TestCase):
         self.assertEqual(abi(a), abi("TITAN_API int count( int /* value */ x );"))
         self.assertNotEqual(abi(a), abi("TITAN_API int count(float n);"))
         self.assertNotEqual(abi(a + b), abi(b + a))
+        self.assertNotEqual(abi(a, ("physics",)), abi(a, ("other",)))
