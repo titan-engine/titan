@@ -65,7 +65,7 @@ def probe_tcc(cc):
         run("./probe")
 
 
-def compilers(parser, override):
+def compilers(parser, override, sanitize):
     system = override or next((c for c in ("cc", "gcc", "clang", "tcc") if shutil.which(c)), None)
     if not system or not shutil.which(system):
         parser.error(f"compiler not found: {system or 'cc, gcc, clang or tcc'}")
@@ -78,8 +78,10 @@ def compilers(parser, override):
     if not is_tcc and "__GNUC__" not in macros and "__clang__" not in macros:
         parser.error("expected GCC, Clang or TinyCC")
 
+    if sanitize and is_tcc:
+        parser.error("TinyCC does not support --sanitize; use --cc gcc or --cc clang")
     default = Compiler(system, is_tcc)
-    if not is_tcc and (override or not shutil.which("tcc")):
+    if not is_tcc and (sanitize or override or not shutil.which("tcc")):
         return default, default
 
     candidate = default if is_tcc else Compiler("tcc", True)
@@ -94,7 +96,7 @@ def compilers(parser, override):
     return default, candidate
 
 
-def write_mode(w, mode, compiler, profile, lto):
+def write_mode(w, mode, compiler, profile, lto, sanitize):
     cc = shell([compiler.command])
     out = f"build/{mode}"
     debug = profile == "debug" or (profile is None and mode != "static")
@@ -112,6 +114,11 @@ def write_mode(w, mode, compiler, profile, lto):
     if lto and mode == "static":
         cflags.append("-flto")
         ldflags.append("-flto")
+    if sanitize:
+        # Instrument the bootstrap, every DSO and the replacement generations.
+        sanitizers = "-fsanitize=address,undefined"
+        cflags += [sanitizers, "-fno-omit-frame-pointer", "-fno-sanitize-recover=all"]
+        ldflags.append(sanitizers)
     if mode != "static":
         ldflags += [f"-L{out}", "-Wl,-rpath=$ORIGIN"]
 
@@ -202,6 +209,8 @@ def write_mode(w, mode, compiler, profile, lto):
     settings = "debug" if debug else "release"
     if mode == "static" and lto:
         settings += ", LTO"
+    if sanitize:
+        settings += ", ASan + UBSan"
     print(f"{mode:7} {compiler.command} ({settings})")
     return exe
 
@@ -212,10 +221,11 @@ def main():
     parser.add_argument("--cc", default=os.environ.get("CC"), help="compiler for all modes (overrides CC)")
     parser.add_argument("--profile", choices=("debug", "release"), help="override all modes' optimization defaults")
     parser.add_argument("--lto", action="store_true", help="enable LTO for static builds (GCC or Clang)")
+    parser.add_argument("--sanitize", action="store_true", help="enable ASan and UBSan in all modes (GCC or Clang)")
     args = parser.parse_args()
     if not sys.platform.startswith("linux"):
         parser.error("only native Linux builds are supported so far")
-    system, dev = compilers(parser, args.cc)
+    system, dev = compilers(parser, args.cc, args.sanitize)
     if args.lto and system.tiny:
         parser.error("TinyCC does not support LTO; use --cc gcc or --cc clang")
 
@@ -226,6 +236,8 @@ def main():
         regen += ["--profile", args.profile]
     if args.lto:
         regen.append("--lto")
+    if args.sanitize:
+        regen.append("--sanitize")
 
     with open("build.ninja", "w") as f:
         w = ninja.Writer(f, width=120)
@@ -249,7 +261,7 @@ def main():
         exes = []
         for mode in MODES:
             compiler = system if mode == "static" else dev
-            exes.append(write_mode(w, mode, compiler, args.profile, args.lto))
+            exes.append(write_mode(w, mode, compiler, args.profile, args.lto, args.sanitize))
         w.build("all", "phony", list(MODES))
         fixtures = ["build/static/test/instances", *(f"build/hot/test/{v}.so" for v in TEST_IMAGES)]
         w.build("check", "smoke", exes, implicit=["misc/check_build.py", "misc/test_bindings.py",

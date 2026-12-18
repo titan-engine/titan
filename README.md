@@ -64,6 +64,19 @@ Run Ninja after configuring. No clean step is needed when changing compilers or 
 
 Ninja regenerates its graph when the generator changes and tracks C headers through compiler depfiles.
 
+## Continuous integration
+
+[GitHub Actions](.github/workflows/ci.yml) runs `ninja check` on Linux x86-64 and ARM64 for pull requests and pushes to `main`. Every job checks static, dynamic and hot builds, including reload and rollback. GCC and Clang use LTO for static builds. TinyCC runs without LTO. A separate Clang debug job runs AddressSanitizer and UndefinedBehaviorSanitizer.
+
+To reproduce the sanitizer checks locally with Clang or GCC:
+
+```sh
+./configure.py --cc clang --profile debug --sanitize
+ninja check
+```
+
+`--sanitize` instruments the executable, libraries and replacement modules. Restart any running hot process when switching instrumentation. Run `./configure.py` again to restore the normal compiler defaults.
+
 ## Module APIs
 
 Declare each module's sources, public header (`api`) and direct dependencies (`deps`) in `configure.py`. In the public header, include `titan.h` and mark only the functions that cross the module boundary:
