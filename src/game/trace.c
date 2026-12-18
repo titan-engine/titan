@@ -8,7 +8,9 @@ _Static_assert(ROCKS <= sizeof(unsigned) * CHAR_BIT, "FlightEvents masks too sma
 // One JSON line per consumed input, including idle, paused and restart steps.
 // Nine significant digits round-trip a float; no raw C layouts go on disk.
 void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, FlightEvents events) {
-  static const char *const phases[] = {"ready", "flying", "paused", "lost", "recovered"};
+  // TinyCC 0.9.27 on ARM64 misrelocates static string pointers in shared
+  // libraries. Store both phase and wall labels inline instead.
+  static const char phases[][sizeof("recovered")] = {"ready", "flying", "paused", "lost", "recovered"};
   FILE *out = trace->file;
   fprintf(out, "{\"tick\":%" PRIu64 ",\"input\":{\"turn\":%d,\"thrust\":%d,\"brake\":%d,\"fire\":%d,"
                "\"pause\":%d,\"restart\":%d,\"focus_lost\":%d},",
@@ -34,7 +36,7 @@ void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, Fl
     fprintf(out, "%s{\"kind\":\"fire\"}", sep);
     sep = ",";
   }
-  static const struct { int bit; const char *name; } walls[] = {
+  static const struct { int bit; char name[sizeof("bottom")]; } walls[] = {
     {WALL_LEFT, "left"}, {WALL_RIGHT, "right"}, {WALL_BOTTOM, "bottom"}, {WALL_TOP, "top"}
   };
   for (int i = 0; i < 4; i++) {
