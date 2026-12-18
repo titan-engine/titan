@@ -1,0 +1,76 @@
+// Offline: link with games/dungeon/{room,sound}.c, src/audio/audio.c and -lm.
+#include "games/dungeon/presentation.h"
+#include "src/viewport.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+
+#define CHECK(condition) do { if (!(condition)) { \
+  fprintf(stderr, "dungeon presentation:%d: %s\n", __LINE__, #condition); return 1; \
+} } while (0)
+
+static int viewport(void) {
+  float w = DUNGEON_VIEW_WIDTH, h = DUNGEON_VIEW_HEIGHT;
+  CHECK(viewport_scale(1920, 900, w, h) == 50);
+  CHECK(viewport_scale(700, 900, w, h) == 25);
+  CHECK(viewport_scale(1280, 800, 32, 20) == 40);
+  Vec2 p = viewport_world(1920, 900, w, h, v2(360, 100));
+  CHECK(p.x == -ROOM_X && p.y == ROOM_Y);
+  p = viewport_world(700, 900, w, h, v2(350, 575));
+  CHECK(p.x == 0 && p.y == -5);
+  p = viewport_world(701, 501, w, h, v2(350.5f, 250.5f));
+  CHECK(p.x == 0 && p.y == 0);
+  CHECK(!viewport_scale(-1, 900, w, h) && !viewport_scale(700, 900, w, 0));
+  p = viewport_world(700, 0, w, h, v2(1, 2));
+  CHECK(p.x == 0 && p.y == 0);
+  return 0;
+}
+
+enum { FRAMES = AUDIO_RATE / ROOM_HZ };
+
+static Vec2 energy(AudioMixer *audio) {
+  float samples[FRAMES * AUDIO_CHANNELS];
+  audio_mix(audio, samples, FRAMES);
+  Vec2 sum = {0};
+  for (int i = 0; i < FRAMES; i++) {
+    sum.x += samples[2*i] * samples[2*i];
+    sum.y += samples[2*i+1] * samples[2*i+1];
+  }
+  return sum;
+}
+
+int main(void) {
+  CHECK(!viewport());
+  const TitanAllocator allocator = {malloc, free};
+  AudioMixer *audio = audio_create(&allocator);
+  CHECK(audio);
+  Room room;
+  room_start(&room);
+  dungeon_sound(audio, &room, (RoomEvents){0});
+  CHECK(v2_len_sq(energy(audio)) == 0);
+  const RoomEvents cues[] = {
+    {.fired=1}, {.hurt=1}, {.opened=1}, {.won=1}, {.lost=1},
+    {.hits=1u}, {.kills=1u}, {.volleys=1u << 5},
+  };
+  for (size_t i = 0; i < sizeof(cues)/sizeof(*cues); i++) {
+    audio_reset(audio);
+    dungeon_sound(audio, &room, cues[i]);
+    Vec2 e = energy(audio);
+    CHECK(e.x > 0 && e.y > 0 && isfinite(e.x+e.y));
+    if (cues[i].hits) CHECK(e.x > e.y);
+    if (cues[i].volleys) CHECK(e.y > e.x);
+  }
+
+  // A killed sentry's charge should fade without waiting for a volley.
+  audio_reset(audio);
+  room.enemies[4].cooldown = 1;
+  dungeon_sound(audio, &room, (RoomEvents){0});
+  CHECK(energy(audio).x > 0);
+  room.enemies[4].hp = 0;
+  dungeon_sound(audio, &room, (RoomEvents){0});
+  for (int i = 0; i < 20; i++)
+    energy(audio);
+  CHECK(energy(audio).x < 1e-10f);
+  audio_destroy(audio, &allocator);
+  return 0;
+}
