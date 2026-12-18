@@ -107,6 +107,8 @@ int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
   return 1;
 }
 
-void game_draw(const Game *game, int width, int height) {
+GameCursor game_draw(const Game *game, int width, int height, const Vec2 *pointer) {
+  (void)pointer;
   flight_draw(&game->flight, width, height);
+  return CURSOR_SYSTEM;
 }

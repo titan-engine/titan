@@ -16,6 +16,8 @@
 
 struct Window {
   SDL_Window *handle;
+  const WindowHint *hint;
+  void *content;
   SDL_GLContext context;
   Uint64 last;
   double accumulator;
@@ -73,13 +75,15 @@ void window_close(Window *window) {
   }
   if (window->context)
     SDL_GL_DeleteContext(window->context);
+  if (window->content)
+    window->hint->detach(window->content);
   if (window->handle)
     SDL_DestroyWindow(window->handle);
   SDL_Quit();
   free(window);
 }
 
-Window *window_open(void) {
+Window *window_open(const WindowHint *hint) {
   Window *window = calloc(1, sizeof(*window));
   if (!window)
     return NULL;
@@ -89,11 +93,18 @@ Window *window_open(void) {
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
   SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
   SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+  Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+  if (hint->attach && !SDL_strcmp(SDL_GetCurrentVideoDriver(), "wayland"))
+    flags |= SDL_WINDOW_HIDDEN;
   window->handle = SDL_CreateWindow("Titan", SDL_WINDOWPOS_CENTERED,
-                                    SDL_WINDOWPOS_CENTERED, 1280, 800,
-                                    SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+                                    SDL_WINDOWPOS_CENTERED, 1280, 800, flags);
   if (!window->handle)
     goto fail;
+  if (flags & SDL_WINDOW_HIDDEN) {
+    window->hint = hint;
+    window->content = hint->attach(window->handle);
+    SDL_ShowWindow(window->handle);
+  }
   window->context = SDL_GL_CreateContext(window->handle);
   if (!window->context)
     goto fail;
@@ -245,9 +256,13 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
     queue_audio(window, queued);
     PROFILE_STOP(profile, mix);
   }
+  int cursor = SDL_ENABLE;
   if (w > 0 && h > 0) {
     PROFILE_START(profile);
-    game_draw(game, w, h);
+    Vec2 pixel = v2(input->mouse_x, input->mouse_y);
+    const Vec2 *pointer = input->mouse_inside && !window->unfocused ? &pixel : NULL;
+    if (game_draw(game, w, h, pointer) == CURSOR_DRAWN && pointer)
+      cursor = SDL_DISABLE;
     PROFILE_STOP(profile, draw);
 #ifndef NDEBUG
     if (profile->visible)
@@ -257,6 +272,8 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
     SDL_GL_SwapWindow(window->handle);
     PROFILE_STOP(profile, swap);
   }
+  if (SDL_ShowCursor(SDL_QUERY) != cursor)
+    SDL_ShowCursor(cursor);
   if (SDL_GetWindowFlags(window->handle) & SDL_WINDOW_MINIMIZED)
     SDL_Delay(50);
   else if (SDL_GL_GetSwapInterval() == 0)

@@ -11,9 +11,17 @@ enum EngineResult {
   ENGINE_RELOAD = 2,
 };
 
+// Optional process-lifetime hooks for a native game surface hint. Attach before
+// first show; detach a non-null result before destroying the SDL window.
+struct SDL_Window;
+typedef struct {
+  void *(*attach)(struct SDL_Window *window);
+  void (*detach)(void *handle);
+} WindowHint;
+
 // Hot only: engine_fd identifies the running image. On automatic reload,
 // *manifest receives the borrowed descriptor for the whole published build.
-TITAN_API int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv);
+TITAN_API int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv, const WindowHint *hint);
 // The last fallible step before commit. Failure leaves all live slots intact.
 TITAN_API int engine_resume(void *root, int manifest);
 
