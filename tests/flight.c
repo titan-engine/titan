@@ -471,6 +471,24 @@ int main(void) {
   Body2D corner = {0,0,2,2,1};
   CHECK(physics_move(&corner, 1, 2, 2) == (WALL_TOP | WALL_RIGHT));
 
+  // Correct penetration on either side without bouncing an inward or resting body.
+  for (int side = -1; side <= 1; side += 2) {
+    Body2D inward = {.x=side*1.6f, .vx=-side, .radius=0.5f};
+    CHECK(physics_move(&inward, 1.0f / GAME_HZ, 2, 2) == 0);
+    CHECK(inward.x == side*1.5f && inward.vx == -side);
+    Body2D resting = {.y=side*1.6f, .radius=0.5f};
+    CHECK(physics_move(&resting, 1.0f / GAME_HZ, 2, 2) == 0);
+    CHECK(resting.y == side*1.5f && resting.vy == 0);
+  }
+
+  // At a corner only the outward component reflects and reports a wall.
+  Body2D mixed = {-1.6f,1.6f,-1,-1,0.5f};
+  CHECK(physics_move(&mixed, 1.0f / GAME_HZ, 2, 2) == WALL_LEFT);
+  CHECK(mixed.x == -1.5f && mixed.y == 1.5f && mixed.vx == 0.85f && mixed.vy == -1);
+  mixed = (Body2D){1.6f,1.6f,-1,1,0.5f};
+  CHECK(physics_move(&mixed, 1.0f / GAME_HZ, 2, 2) == WALL_TOP);
+  CHECK(mixed.x == 1.5f && mixed.y == 1.5f && mixed.vx == -1 && mixed.vy == -0.85f);
+
   // A contact under shield is still a collision, but not a hull loss.
   flight_start(&f, 0, 1);
   f.shield = 1;
