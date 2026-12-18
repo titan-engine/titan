@@ -2,13 +2,36 @@
 #define TITAN_DRAW_H
 
 // Immediate-mode OpenGL helpers compiled into the caller. The caller owns
-// projection, transforms, lighting and blending. Colors are 0xRRGGBB.
-#include "titan_math.h"
+// lighting, depth testing and blending. Colors are 0xRRGGBB.
+#include "viewport.h"
 #include <GL/gl.h>
 #include <limits.h>
 #include <string.h>
 
 typedef Vec3 DrawPoint;
+
+// Fit a centered, Y-up world to the drawable and reset the modelview.
+// Return zero without touching GL when there is no drawable projection.
+static inline int draw_ortho(int width, int height, float world_width, float world_height,
+                             float near_z, float far_z) {
+  Vec2 half = viewport_half_extents(width, height, world_width, world_height);
+  if (!half.x || !half.y)
+    return 0;
+  glViewport(0, 0, width, height);
+  glMatrixMode(GL_PROJECTION);
+  glLoadIdentity();
+  glOrtho(-half.x, half.x, -half.y, half.y, near_z, far_z);
+  glMatrixMode(GL_MODELVIEW);
+  glLoadIdentity();
+  return 1;
+}
+
+// Put the local origin at p and point +X along dir. Pair with glPopMatrix().
+static inline void draw_push_facing(Vec2 p, Vec2 dir) {
+  glPushMatrix();
+  glTranslatef(p.x, p.y, 0);
+  glRotatef(atan2f(dir.y, dir.x) * (360 / TITAN_TAU), 0, 0, 1);
+}
 
 static inline void draw_tint(unsigned rgb, float alpha) {
   glColor4f((rgb >> 16) / 255.0f, ((rgb >> 8) & 255) / 255.0f, (rgb & 255) / 255.0f, alpha);
@@ -18,6 +41,12 @@ static inline void draw_tint(unsigned rgb, float alpha) {
 static inline void draw_quad(float x, float y, float w, float h) {
   glVertex2f(x, y); glVertex2f(x+w, y);
   glVertex2f(x+w, y+h); glVertex2f(x, y+h);
+}
+
+// Center and half-extents, also emitted into an open GL_QUADS batch.
+static inline void draw_diamond_quad(float x, float y, float rx, float ry) {
+  glVertex2f(x-rx, y); glVertex2f(x, y+ry);
+  glVertex2f(x+rx, y); glVertex2f(x, y-ry);
 }
 
 static inline void draw_rect(float x, float y, float w, float h) {
