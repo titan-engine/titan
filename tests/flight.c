@@ -13,6 +13,59 @@ static void steps(Flight *flight, GameInput input, int count) {
     flight_update(flight, &input, 1.0f / 120);
 }
 
+static int check_math(void) {
+  CHECK(clampf(-3, -2, 1) == -2 && clampf(2, -2, 1) == 1);
+  CHECK(lerpf(2, 6, 0.25f) == 3 && lerpf(2, 6, 1.5f) == 8);
+  CHECK(smooth01(-1) == 0 && smooth01(0.25f) == 0.15625f && smooth01(2) == 1);
+
+  Vec2 a = v2(2, 1), b = v2(-1, 5), delta = v2_sub(b, a);
+  CHECK(v2_len_sq(delta) == 25 && v2_len(delta) == 5);
+  CHECK(v2_in_circle(b, a, 5) && !v2_in_circle(b, a, 4));
+  CHECK(v2_dot(a, b) == 3 && v2_cross(a, b) == 11);
+  Vec2 p = v2_add_scaled(a, v2_scale(v2_dir(0), 2), -3);
+  CHECK(p.x == -4 && p.y == 1);
+
+  // Triangle normals retain winding and area; GL handles normalization.
+  Vec3 origin = {1,2,3};
+  Vec3 u = v3_sub((Vec3){2,0,4}, origin), v = v3_sub((Vec3){3,3,3}, origin);
+  Vec3 n = v3_cross(u, v);
+  CHECK(n.x == -1 && n.y == 2 && n.z == 5);
+  CHECK(v3_dot(u, n) == 0 && v3_dot(v, n) == 0);
+  return 0;
+}
+
+static int check_boundaries(void) {
+  // Coincident centers separate along +X. Tangency isn't a contact.
+  Body2D a = {2,3,0,0,1}, b = a;
+  CHECK(physics_contact(&a, &b));
+  CHECK(a.x == 1 && b.x == 3 && a.y == 3 && b.y == 3);
+  CHECK(!physics_contact(&a, &b));
+
+  Flight f;
+  flight_start(&f, 42, 1);
+  f.phase = FLYING;
+  f.rock_count = 1;
+  f.rocks[0] = (Rock){.body={TRACTOR_RANGE,-1,0,0,0.26f}};
+  steps(&f, (GameInput){0}, 1);
+  CHECK(f.rocks[0].body.vx == 0); // Tractor range is open.
+  f.rocks[0].body.x = 0.8f;
+  steps(&f, (GameInput){0}, 1);
+  CHECK(!f.cargo && f.rocks[0].body.vx < 0); // Pulled but not yet collected.
+
+  // Shots and docking both include the rim.
+  f.rocks[0] = (Rock){.body={0,4,0,0,1}, .hp=1};
+  f.shots[0] = (Particle){.x=1, .y=4, .life=1};
+  steps(&f, (GameInput){0}, 1);
+  CHECK(f.rocks[0].hp == 0 && !f.shots[0].life);
+  f.rock_count = 0;
+  f.cargo = QUOTA;
+  f.ship.x = DOCK_X;
+  f.ship.y = DOCK_RADIUS;
+  steps(&f, (GameInput){0}, 1);
+  CHECK(f.phase == RECOVERED);
+  return 0;
+}
+
 static int check_sectors(void) {
   Flight f;
   for (uint32_t seed = 1; seed <= 1000; seed++) {
@@ -314,7 +367,8 @@ static int check_controls(void) {
 }
 
 int main(void) {
-  if (check_controls() || check_sectors() || check_extraction() || check_fractures() || check_upgrades())
+  if (check_math() || check_boundaries() || check_controls() || check_sectors() ||
+      check_extraction() || check_fractures() || check_upgrades())
     return 1;
   Flight f;
   flight_start(&f, 0, 1);

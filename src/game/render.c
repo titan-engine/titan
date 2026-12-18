@@ -8,7 +8,6 @@
 #include <math.h>
 #include <stdio.h>
 
-#define TAU 6.283185307f
 #define ICE 0x7afff4
 #define GOLD 0xffbd56
 #define VIOLET 0xe58aff
@@ -26,15 +25,16 @@ static void planet(void) {
   glPushMatrix();
   glTranslatef(14, 11, 0);
   glRotatef(28, 0, 0, 1);
+  const Vec3 sun = {-0.84f, -0.53f, -0.58f};
   draw_glow(0, 0, 12, 0x3972bc, 0.6f);
   for (int i = 0; i < 180; i++) {
     glBegin(GL_TRIANGLE_STRIP);
     for (int j = 0; j <= 56; j++) {
-      float a = j * (TAU / 112);
+      float a = j * (TITAN_TAU / 112);
       for (int k = 0; k < 2; k++) {
-        float b = (i+k-90) * (TAU / 360);
+        float b = (i+k-90) * (TITAN_TAU / 360);
         float x = cosf(b)*cosf(a), y = sinf(b), z = cosf(b)*sinf(a);
-        float light = fmaxf(0, -0.84f*x - 0.53f*y - 0.58f*z);
+        float light = fmaxf(0, v3_dot(sun, (Vec3){x,y,z}));
         float bands = 0.62f + 0.11f*sinf(y*38 + x*3) + 0.05f*sinf(b*106) + 0.12f*sinf(b*13);
         float rim = powf(1-z, 7) * light;
         glColor3f(0.026f + 0.13f*light*bands + 0.24f*rim,
@@ -106,20 +106,15 @@ static void jet(float x, float y, float dx, float dy, float power) {
   glEnd();
 }
 
-static float ease(float t) {
-  t = fminf(1, fmaxf(0, t));
-  return t*t*(3 - 2*t);
-}
-
 static void ship(const Flight *f) {
   // Draw from the actual capture pose, leaving the recorded contact intact.
-  float align = ease(f->dock_time / DOCK_ALIGN);
-  float x = f->ship.x + (DOCK_X - f->ship.x)*align, y = f->ship.y*(1-align);
-  float turn = align > 0 ? remainderf(TAU/2 - f->heading, TAU) : 0;
+  float align = smooth01(f->dock_time / DOCK_ALIGN);
+  float x = lerpf(f->ship.x, DOCK_X, align), y = f->ship.y*(1-align);
+  float turn = align > 0 ? remainderf(TITAN_TAU/2 - f->heading, TITAN_TAU) : 0;
   unsigned paint = f->phase != RECOVERED && f->shield > 0 && sinf(26*f->shield) > 0 ? 0xff6655 : WHITE;
   glPushMatrix();
   glTranslatef(x, y, -1.4f*align);
-  glRotatef((f->heading + turn*align) * (360 / TAU) - 90, 0, 0, 1);
+  glRotatef((f->heading + turn*align) * (360 / TITAN_TAU) - 90, 0, 0, 1);
   glScalef(1 - 0.1f*align, 1 - 0.1f*align, 1);
   glRotatef(-f->bank * 28, 0, 1, 0);
   glDisable(GL_LIGHTING);
@@ -168,8 +163,8 @@ static DrawPoint vertex(int row, int col, unsigned seed) {
   if (row == 0 || row == 5)
     return (DrawPoint){0, 0, row ? 1 : -1};
   unsigned noise = hash(seed + row*10 + col%10);
-  float angle = (col + 0.5f*(row%2)) * (TAU/10);
-  float lat = (row - 2.5f) * (TAU/10);
+  float angle = (col + 0.5f*(row%2)) * (TITAN_TAU/10);
+  float lat = (row - 2.5f) * (TITAN_TAU/10);
   float r = 0.85f + 0.32f*(noise%256)/255;
   return (DrawPoint){r*cosf(lat)*cosf(angle), r*cosf(lat)*sinf(angle), r*sinf(lat)};
 }
@@ -185,8 +180,8 @@ static void seams(unsigned seed, int rich) {
       for (int j = 0; j <= 5; j++) {
         int row = i%4 ? 5-j : j;
         DrawPoint p = vertex(row, i, seed);
-        float a = (i + 0.5f*(row%2)) * (TAU/10);
-        float width = (pass ? 0.018f : 0.060f) * sinf(row*TAU/10);
+        float a = (i + 0.5f*(row%2)) * (TITAN_TAU/10);
+        float width = (pass ? 0.018f : 0.060f) * sinf(row*TITAN_TAU/10);
         float scale = pass ? 1.035f : 1.025f;
         for (int side = -1; side <= 1; side += 2)
           glVertex3f(p.x*scale - side*width*sinf(a), p.y*scale + side*width*cosf(a), p.z*scale);
@@ -203,7 +198,7 @@ static void fragment(const Rock *rock) {
   glDepthMask(GL_FALSE);
   draw_glow(0,0,0.78f,0xff3d17,0.65f);
   glPushMatrix();
-  glRotatef(atan2f(b->vy,b->vx)*(360/TAU), 0,0,1);
+  glRotatef(atan2f(b->vy,b->vx)*(360/TITAN_TAU), 0,0,1);
   glBegin(GL_TRIANGLES);
   draw_tint(0xff5b26,0.8f);
   glVertex2f(0,0.20f); glVertex2f(0,-0.20f);
@@ -262,8 +257,8 @@ static void core(const Flight *f, const Rock *rock) {
   const Body2D *b = &rock->body;
   int rich = rock->kind == RICH;
   unsigned color = rich ? VIOLET : GOLD;
-  float x = f->ship.x - b->x, y = f->ship.y - b->y;
-  if (x*x + y*y < tractor_range(f)*tractor_range(f)) {
+  Vec2 pull = v2_sub(body_pos(&f->ship), body_pos(b));
+  if (tractor_reaches(f, v2_len_sq(pull))) {
     draw_tint(ICE, 0.9f);
     glBegin(GL_LINES);
     glVertex2f(b->x,b->y); glVertex2f(f->ship.x,f->ship.y);
@@ -275,7 +270,7 @@ static void core(const Flight *f, const Rock *rock) {
   glRotatef(f->time * 120, 0, 1, 0);
   glBegin(GL_TRIANGLES);
   for (int i = 0; i < 4; i++) {
-    float a = i * TAU/4;
+    float a = i * TITAN_TAU/4;
     DrawPoint l = {0.32f*cosf(a),0,0.32f*sinf(a)}, r = {-l.z,0,l.x};
     draw_triangle(l, (DrawPoint){0,0.45f,0}, r, i%2 ? WHITE : color);
     draw_triangle(l, r, (DrawPoint){0,-0.45f,0}, i%2 ? (rich ? 0xad35ef : 0xf68b32) : color);
@@ -293,7 +288,7 @@ static void effects(const Flight *f) {
     draw_glow(p->x, p->y, 0.36f, ICE, 0.9f);
     glPushMatrix();
     glTranslatef(p->x, p->y, 0);
-    glRotatef(atan2f(p->vy,p->vx) * (360/TAU), 0, 0, 1);
+    glRotatef(atan2f(p->vy,p->vx) * (360/TITAN_TAU), 0, 0, 1);
     draw_tint(ICE, 1);
     draw_rect(-0.49f,-0.045f,0.55f,0.09f);
     glPopMatrix();
@@ -495,7 +490,7 @@ void flight_draw(const Flight *f, int width, int height) {
   glLightfv(GL_LIGHT0, GL_POSITION, sun);
   glLightModelfv(GL_LIGHT_MODEL_AMBIENT, fill);
   if (f->seed) {
-    float closure = ease((f->dock_time - DOCK_ALIGN)/(DOCK_LOCK - DOCK_ALIGN));
+    float closure = smooth01((f->dock_time - DOCK_ALIGN)/(DOCK_LOCK - DOCK_ALIGN));
     mothership_draw(DOCK_X, 0, f->time, f->cargo >= QUOTA, closure);
   }
   // Loose cores and tractor lines pass above the deck, below the ship.

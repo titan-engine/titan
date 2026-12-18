@@ -51,10 +51,11 @@ static void generate_belt(Flight *f) {
     int clear = radius + 400;
     if (x*x + (y+100)*(y+100) < clear*clear)
       continue;
-    float angle = random_unit(&rng) * 6.2831853f;
+    float angle = random_unit(&rng) * TITAN_TAU;
     float speed = 0.4f + 0.19f*(f->sector-1) + 0.95f*random_unit(&rng);
+    Vec2 drift = v2_scale(v2_dir(angle), speed);
     Rock *rock = &f->rocks[f->rock_count++];
-    rock->body = (Body2D){x/100.0f, y/100.0f, speed*cosf(angle), speed*sinf(angle), radius/100.0f};
+    rock->body = (Body2D){x/100.0f, y/100.0f, drift.x, drift.y, radius/100.0f};
     rock->spin = random_unit(&rng) * 360;
     rock->kind = radius >= 130 ? LARGE : STONE;
   }
@@ -104,11 +105,11 @@ void flight_start(Flight *f, uint32_t seed, int sector) {
 
 static void burst(Flight *f, float x, float y, int count) {
   for (int i = 0; i < count; i++) {
-    float a = random_unit(&f->effects_rng) * 6.2831853f;
-    float v = 1 + 6 * random_unit(&f->effects_rng);
+    float a = random_unit(&f->effects_rng) * TITAN_TAU;
+    Vec2 v = v2_scale(v2_dir(a), 1 + 6 * random_unit(&f->effects_rng));
     Particle *p = &f->sparks[f->next_spark];
     f->next_spark = (f->next_spark + 1) % SPARKS;
-    *p = (Particle){x, y, v*cosf(a), v*sinf(a), 0.1f + 0.42f * random_unit(&f->effects_rng)};
+    *p = (Particle){x, y, v.x, v.y, 0.1f + 0.42f * random_unit(&f->effects_rng)};
   }
 }
 
@@ -123,27 +124,28 @@ static void steer(Flight *f, int turn, float dt) {
   // or reversal, without snapping the nose to a new heading.
   float target = turn * TURN_RATE;
   float torque = !turn || turn * f->yaw_rate < 0 ? COUNTER_TORQUE : TURN_ACCEL;
-  float change = fminf(torque * dt, fmaxf(-torque * dt, target - f->yaw_rate));
+  float change = clampf(target - f->yaw_rate, -torque * dt, torque * dt);
   f->yaw_jet = dt > 0 ? change / (COUNTER_TORQUE * dt) : 0;
   f->heading += (f->yaw_rate + 0.5f * change) * dt;
   f->yaw_rate += change;
-  f->bank += (f->yaw_rate / TURN_RATE - f->bank) * (1 - expf(-15 * dt));
+  f->bank = lerpf(f->bank, f->yaw_rate / TURN_RATE, 1 - expf(-15 * dt));
 }
 
-static void propel(Flight *f, const GameInput *input, float x, float y, float dt) {
+static void propel(Flight *f, const GameInput *input, Vec2 nose, float dt) {
   Body2D *s = &f->ship;
-  float forward = x*s->vx + y*s->vy;
+  Vec2 velocity = v2(s->vx, s->vy);
+  float forward = v2_dot(nose, velocity);
   f->brake_forward = f->brake_right = 0;
   if (input->brake) {
     // Cut the main engine. Fire the maneuvering jets against actual travel,
     // even when sliding sideways or backwards. Never brake past zero.
     f->thrust = 0;
-    float speed = sqrtf(s->vx*s->vx + s->vy*s->vy);
+    float speed = v2_len(velocity);
     if (speed > 0) {
       float impulse = BRAKE_FORCE * (installed(f, JETS) ? 1.2f : 1) * dt;
       float scale = 1 / fmaxf(speed, impulse);
       f->brake_forward = forward * scale;
-      f->brake_right = (y*s->vx - x*s->vy) * scale;
+      f->brake_right = v2_cross(velocity, nose) * scale;
       float remaining = fmaxf(0, 1 - impulse / speed);
       s->vx *= remaining;
       s->vy *= remaining;
@@ -153,21 +155,21 @@ static void propel(Flight *f, const GameInput *input, float x, float y, float dt
 
   // Ease off the engine near cruise instead of clipping the velocity vector.
   // A turn still gives full thrust across or against the current drift.
-  float headroom = fminf(1, fmaxf(0, (CRUISE_SPEED - forward) / 4));
+  float headroom = clampf((CRUISE_SPEED - forward) / 4, 0, 1);
   float target = input->thrust * headroom;
   float spool = target > f->thrust ? 0.045f : 0.032f;
-  f->thrust += (target - f->thrust) * (1 - expf(-dt / spool));
+  f->thrust = lerpf(f->thrust, target, 1 - expf(-dt / spool));
   float coast = expf(-COAST_DRAG * dt);
-  s->vx = s->vx * coast + x * ENGINE_FORCE * f->thrust * dt;
-  s->vy = s->vy * coast + y * ENGINE_FORCE * f->thrust * dt;
+  s->vx = s->vx * coast + nose.x * ENGINE_FORCE * f->thrust * dt;
+  s->vy = s->vy * coast + nose.y * ENGINE_FORCE * f->thrust * dt;
 }
 
 static void pilot(Flight *f, const GameInput *input, float dt, FlightEvents *events) {
   Body2D *s = &f->ship;
   steer(f, input->turn, dt);
-  float x = cosf(f->heading), y = sinf(f->heading);
+  Vec2 nose = v2_dir(f->heading);
   float previous = f->thrust;
-  propel(f, input, x, y, dt);
+  propel(f, input, nose, dt);
   events->ignited = previous < 0.03f && f->thrust >= 0.03f;
   events->walls = physics_move(s, dt, FIELD_X, FIELD_Y);
   f->shield = fmaxf(0, f->shield - dt);
@@ -178,8 +180,9 @@ static void pilot(Flight *f, const GameInput *input, float dt, FlightEvents *eve
     for (int i = 0; i < SHOTS; i++) {
       if (f->shots[i].life > 0)
         continue;
-      f->shots[i] = (Particle){s->x + x*0.85f, s->y + y*0.85f,
-                               s->vx + x*26, s->vy + y*26, 1.1f};
+      Vec2 muzzle = v2_add_scaled(body_pos(s), nose, 0.85f);
+      Vec2 velocity = v2_add_scaled(v2(s->vx, s->vy), nose, 26);
+      f->shots[i] = (Particle){muzzle.x, muzzle.y, velocity.x, velocity.y, 1.1f};
       f->cooldown = FIRE_INTERVAL * (installed(f, CANNON) ? 0.8f : 1);
       events->fired = 1;
       break;
@@ -189,8 +192,8 @@ static void pilot(Flight *f, const GameInput *input, float dt, FlightEvents *eve
 
 static void collect(Flight *f, Rock *rock, float dt) {
   Body2D *core = &rock->body;
-  float x = f->ship.x - core->x, y = f->ship.y - core->y;
-  float d2 = x*x + y*y;
+  Vec2 pull = v2_sub(body_pos(&f->ship), body_pos(core));
+  float d2 = v2_len_sq(pull);
   if (d2 < 0.8f * 0.8f) {
     rock->hp = -1;
     f->cargo++;
@@ -200,9 +203,9 @@ static void collect(Flight *f, Rock *rock, float dt) {
     }
     f->pickup = 0.5f;
     burst(f, core->x, core->y, 20);
-  } else if (d2 < tractor_range(f) * tractor_range(f)) {
-    core->vx += (x * 42 - core->vx * 7) * dt;
-    core->vy += (y * 42 - core->vy * 7) * dt;
+  } else if (tractor_reaches(f, d2)) {
+    core->vx += (pull.x * 42 - core->vx * 7) * dt;
+    core->vy += (pull.y * 42 - core->vy * 7) * dt;
   }
 }
 
@@ -214,11 +217,12 @@ static void fracture(Flight *f, const Rock *rock) {
   int count = fragment_count(rock->kind);
   for (int i = 0; i < count; i++) {
     float a = angle + (i == 0 ? -1.32f : i == 1 ? 1.32f : 0);
-    float x = cosf(a), y = sinf(a), speed = 3.2f + 0.4f*i;
-    float offset = b->radius * 0.6f;
+    Vec2 dir = v2_dir(a);
+    Vec2 pos = v2_add_scaled(body_pos(b), dir, b->radius * 0.6f);
+    Vec2 velocity = v2_scale(dir, 3.2f + 0.4f*i);
     Rock *piece = &f->rocks[f->rock_count++];
     *piece = (Rock){.kind=FRAGMENT, .hp=1, .grace=FRAGMENT_GRACE, .spin=rock->spin + 120*i,
-                    .body={b->x + offset*x, b->y + offset*y, speed*x, speed*y, 0.36f}};
+                    .body={pos.x, pos.y, velocity.x, velocity.y, 0.36f}};
   }
 }
 
@@ -228,8 +232,7 @@ static void hit_rock(Flight *f, Rock *rock) {
     Particle *p = &f->shots[i];
     if (p->life <= 0)
       continue;
-    float dx = b->x - p->x, dy = b->y - p->y;
-    if (dx*dx + dy*dy > b->radius * b->radius)
+    if (!v2_in_circle(v2(p->x, p->y), body_pos(b), b->radius))
       continue;
     p->life = 0;
     rock->flash = 0.1f;
@@ -268,8 +271,7 @@ static void protect_bay(Body2D *b) {
 }
 
 static int on_pad(const Body2D *ship) {
-  float dx = ship->x - DOCK_X;
-  return dx*dx + ship->y*ship->y <= DOCK_RADIUS*DOCK_RADIUS;
+  return v2_in_circle(body_pos(ship), v2(DOCK_X, 0), DOCK_RADIUS);
 }
 
 FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
