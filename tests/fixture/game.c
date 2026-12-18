@@ -5,6 +5,10 @@ struct Game {
   uint64_t ticks;
 };
 
+const char *game_title(void) {
+  return "Counter";
+}
+
 Game *game_create(const TitanAllocator *allocator, uint32_t seed) {
   (void)seed;
   Game *game = allocator->allocate(sizeof(*game));

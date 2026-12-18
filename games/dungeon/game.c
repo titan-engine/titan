@@ -4,6 +4,10 @@
 
 _Static_assert(GAME_HZ == ROOM_HZ, "one room step per engine tick");
 
+const char *game_title(void) {
+  return "Ember Vault";
+}
+
 Game *game_create(const TitanAllocator *allocator, uint32_t seed) {
   (void)seed;
   Game *game = allocator->allocate(sizeof(*game));
