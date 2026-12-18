@@ -96,7 +96,7 @@ Window *window_open(const WindowHint *hint) {
   Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
   if (hint->attach && !SDL_strcmp(SDL_GetCurrentVideoDriver(), "wayland"))
     flags |= SDL_WINDOW_HIDDEN;
-  window->handle = SDL_CreateWindow("Titan", SDL_WINDOWPOS_CENTERED,
+  window->handle = SDL_CreateWindow(game_title(), SDL_WINDOWPOS_CENTERED,
                                     SDL_WINDOWPOS_CENTERED, 1280, 800, flags);
   if (!window->handle)
     goto fail;
@@ -116,6 +116,12 @@ fail:
   fprintf(stderr, "Window startup failed: %s\n", SDL_GetError());
   window_close(window);
   return NULL;
+}
+
+void window_refresh_title(Window *window) {
+  const char *title = game_title();
+  if (SDL_strcmp(SDL_GetWindowTitle(window->handle), title))
+    SDL_SetWindowTitle(window->handle, title);
 }
 
 static enum TitanKey key_position(SDL_Scancode code) {
