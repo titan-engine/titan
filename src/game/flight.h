@@ -30,6 +30,12 @@ enum Phase { READY, FLYING, PAUSED, LOST, RECOVERED };
 enum Upgrade { NONE, ARMOR, TRACTOR, CANNON, JETS, UPGRADE_COUNT };
 
 typedef struct {
+  int turn, thrust, brake, fire;
+  int pause, restart, focus_lost, new_run, advance;
+  int upgrade; // Number key pressed this step (1-4), zero otherwise.
+} GameInput;
+
+typedef struct {
   Body2D body;
   int hp;
   enum RockKind kind;

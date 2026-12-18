@@ -20,6 +20,39 @@ def simulate(inputs, mode="hot", seed=None):
 
 
 class ReplayTests(unittest.TestCase):
+    def test_unsupported_game(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"fixture.jsonl"
+            for mode in ("hot", "dynamic", "static"):
+                exe = f"build/fixture/{mode}/titan"
+                for args in (["--replay"], ["--play", "--record", path]):
+                    with self.subTest(mode=mode, args=args):
+                        result = subprocess.run([exe, *args], input="", text=True, capture_output=True, timeout=5)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("does not support recording or replay", result.stderr)
+                        self.assertEqual(result.stdout, "")
+                        self.assertFalse(path.exists())
+
+    def test_invalid_native_input(self):
+        classic = "0 0 0 0 0 0 0"
+        seeded = classic + " 0 0"
+        for seed, first, bad in [
+            (None, classic, seeded + "\n"),
+            (None, classic, "-2 0 0 0 0 0 0\n"),
+            (None, classic, "0 2 0 0 0 0 0\n"),
+            (None, classic, classic + " " * 64 + "\n"),
+            (42, seeded, classic + "\n"),
+            (42, seeded, classic + " 0 2\n"),
+            (42, seeded, seeded + " 10\n"),
+            (42, seeded, seeded + " 0 junk\n"),
+            (42, seeded, seeded),
+        ]:
+            with self.subTest(seed=seed, bad=bad):
+                with self.assertRaises(subprocess.CalledProcessError) as invalid:
+                    simulate(first + "\n" + bad, mode="static", seed=seed)
+                self.assertIn("Invalid replay input at tick 1", invalid.exception.stderr)
+                self.assertEqual(len(invalid.exception.stdout.splitlines()), 2)  # header + first step
+
     def test_coast_into_wall(self):
         # Scripted approximation, not a player recording. On b9c2a11 the ship
         # bounced at 168 and lost hull at 210. Tuning can move those events.

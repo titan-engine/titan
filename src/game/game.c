@@ -1,6 +1,9 @@
 #include "game.h"
 #include "flight.h"
 
+#include <stdlib.h>
+#include <string.h>
+
 #ifndef GAME_SPEED
 #define GAME_SPEED 1
 #endif
@@ -55,12 +58,7 @@ GameInput flight_controls(const TitanInput *input) {
   return controls;
 }
 
-void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer *audio, GameTrace *trace) {
-  GameInput controls = flight_controls(input);
-  game_update(game, &controls, dt, audio, trace);
-}
-
-void game_update(Game *game, const GameInput *input, float dt, AudioMixer *audio, GameTrace *trace) {
+static void game_update(Game *game, const GameInput *input, float dt, AudioMixer *audio, GameTrace *trace) {
   enum Phase before = game->flight.phase;
   FlightEvents events = flight_update(&game->flight, input, dt);
   if (audio) {
@@ -71,6 +69,42 @@ void game_update(Game *game, const GameInput *input, float dt, AudioMixer *audio
   }
   if (trace && trace->file)
     flight_record(trace, input, &game->flight, events);
+}
+
+void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer *audio, GameTrace *trace) {
+  GameInput controls = flight_controls(input);
+  game_update(game, &controls, dt, audio, trace);
+}
+
+int game_trace_format(const Game *game, uint32_t *seed) {
+  *seed = game->flight.seed;
+  return *seed ? 3 : 1;
+}
+
+int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
+  GameInput input = {0};
+  int *fields[] = {&input.turn, &input.thrust, &input.brake, &input.fire, &input.pause,
+                   &input.restart, &input.focus_lost, &input.new_run, &input.advance, &input.upgrade};
+  // V1 uses the original field. Seeded V2 rows omit V3's final upgrade key.
+  int count = game->flight.seed ? 10 : 7;
+  const char *space = " \t\r\v\f";
+  line += strspn(line, space);
+  for (int i = 0; i < count; i++) {
+    int *field = fields[i];
+    if (!*line && field == &input.upgrade)
+      break;
+    char *end;
+    long value = strtol(line, &end, 10);
+    if (end == line || (*end && !strchr(space, *end)) ||
+        value < (field == &input.turn ? -1 : 0) || value > (field == &input.upgrade ? JETS : 1))
+      return 0;
+    *field = (int)value;
+    line = end + strspn(end, space);
+  }
+  if (*line)
+    return 0;
+  game_update(game, &input, dt, NULL, trace);
+  return 1;
 }
 
 void game_draw(const Game *game, int width, int height) {

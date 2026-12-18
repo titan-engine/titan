@@ -15,7 +15,7 @@ void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, Fl
   FILE *out = trace->file;
   fprintf(out, "{\"tick\":%" PRIu64 ",\"input\":{\"turn\":%d,\"thrust\":%d,\"brake\":%d,\"fire\":%d,"
                "\"pause\":%d,\"restart\":%d,\"focus_lost\":%d",
-          ++trace->tick, input->turn, input->thrust, input->brake, input->fire,
+          trace->tick, input->turn, input->thrust, input->brake, input->fire,
           input->pause, input->restart, input->focus_lost);
   if (f->seed) {
     fprintf(out, ",\"new_run\":%d,\"advance\":%d,\"upgrade\":%d},\"seed\":%" PRIu32 ",\"sector\":%d,"

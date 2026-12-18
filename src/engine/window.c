@@ -223,6 +223,8 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
 #endif
   PROFILE_START(profile);
   while (window->accumulator >= step) {
+    if (trace && trace->file)
+      trace->tick++;
     game_update_live(game, input, (float)step, window->muted ? NULL : window->mixer, trace);
     input_consumed(input);
     window->accumulator -= step;
