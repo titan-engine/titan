@@ -12,6 +12,8 @@ Use a small salvage game to drive development. The engine owns the SDL window, O
 
 Live runs pick a nonzero 32-bit seed once, or take it from `--seed`. `Flight` retains the seed, sector and generated rocks through compatible reloads. Generation shuffles bounded cells with a local random stream independent of particles. A retry regenerates the current sector; new-run and advance controls are deterministic simulation inputs. Trace v2 carries the initial seed and those controls. V1 replays reserve seed zero for the original field.
 
+Large rocks split into two fragments and rich ones into three. Each original slot becomes a core. Append fragments in stable slots; a fragment never splits or yields salvage. A 64-bit event mask covers the worst case (14 originals plus 42 fragments). Debris starts moving on the next step and has a short grace period for ship contacts only. Rich cores add a bonus to the current haul, not to the quota count.
+
 ## Extraction
 
 The game reserves the carrier footprint on the left, deflects solid rocks there, and lets the ship fly above the deck. Six cores open the landing pad. Speed and position, not heading or a special button, determine docking. Points from earlier sectors survive a retry; the current haul only counts after docking. The HUD, audio cues and replay consume the same simulation result. V1 traces retain their original win-at-quota behavior.
@@ -98,7 +100,7 @@ This protects against failed builds, loads and compatibility checks, not crashes
 ## Acceptance tests
 
 - **Audio:** verify silence, copied cue parameters, delay, panning, bounded output, continuous phase across buffer boundaries, pause and restart. Reject an incompatible mixer and recover on the next compatible publication.
-- **Sectors:** verify spawn clearance, bounds, non-overlap, identical retries, locked and high-speed approaches, extraction, bonus scoring, progression and seeded replay across linking modes. Preserve old traces.
+- **Sectors:** verify spawn clearance, bounds, non-overlap, identical retries, simultaneous fractures, fragment damage and removal, locked and high-speed approaches, extraction, bonus scoring, progression and seeded replay across linking modes. Preserve old traces.
 - **Flight:** shoot and collect the first core, brake, turn, pause on focus loss, restart, take hull damage, lose and win. Check planar collision response without opening a window.
 - **Baseline:** without swaps, all three modes produce `1, 2, 3`. Run with TinyCC and the system compiler where available.
 - **Automatic:** a completed build is detected without input. No publication means no automatic swap. Reject an incompatible game in a batch with new engine and physics images, then recover with a valid build. Preserve partial input across engine replacement and reject a marker overtaken by a newer link.

@@ -21,13 +21,23 @@ void flight_sound(AudioMixer *m, const Flight *f, FlightEvents events) {
     audio_play(m, &(AudioTone){2100, 110, 0.13f, .gain=0.15f, .noise=0.96f});
   }
   for (int i = 0; i < f->rock_count; i++) {
-    unsigned bit = 1u << i;
-    if (!((events.hits | events.destroyed) & bit))
+    uint64_t bit = UINT64_C(1) << i;
+    if (!((events.hits | events.destroyed | events.pickups) & bit))
       continue;
     float pan = 0.65f * f->rocks[i].body.x / FIELD_X;
+    enum RockKind kind = f->rocks[i].kind;
+    if ((events.pickups & bit) && kind == RICH)
+      audio_play(m, &(AudioTone){1650, 1980, 0.4f, .gain=0.11f, .delay=0.23f});
     if (events.hits & bit)
       audio_play(m, &(AudioTone){540, 95, 0.09f, .gain=0.18f, .noise=0.76f, .pan=pan});
     if (events.destroyed & bit) {
+      if (kind == FRAGMENT) {
+        audio_play(m, &(AudioTone){880, 230, 0.12f, .gain=0.15f, .noise=0.62f, .pan=pan});
+        continue;
+      }
+      for (int j = 0; j < fragment_count(kind); j++)
+        audio_play(m, &(AudioTone){720 + 180*j, 120, 0.17f, .gain=0.11f, .noise=0.46f,
+                                   .pan=pan, .delay=0.07f*(j+1)});
       audio_play(m, &(AudioTone){115, 32, 0.58f, .gain=0.32f, .noise=0.55f, .pan=pan});
       audio_play(m, &(AudioTone){830, 65, 0.38f, .gain=0.24f, .noise=1, .pan=pan});
     }

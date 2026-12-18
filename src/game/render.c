@@ -11,6 +11,7 @@
 #define TAU 6.283185307f
 #define ICE 0x7afff4
 #define GOLD 0xffbd56
+#define VIOLET 0xe58aff
 #define WHITE 0xe9f7ff
 
 static unsigned hash(unsigned v) {
@@ -173,10 +174,68 @@ static DrawPoint vertex(int row, int col, unsigned seed) {
   return (DrawPoint){r*cosf(lat)*cosf(angle), r*cosf(lat)*sinf(angle), r*sinf(lat)};
 }
 
+// Follow mesh edges from pole to pole. Depth testing hides the far side;
+// a thin hot center inside the colored seam keeps it readable in shadow.
+static void seams(unsigned seed, int rich) {
+  glDisable(GL_LIGHTING);
+  for (int pass = 0; pass < 2; pass++) {
+    draw_tint(pass ? 0xfff0d9 : rich ? 0xcb48ff : 0xff641b, 1);
+    glBegin(GL_TRIANGLE_STRIP);
+    for (int i = 0; i < 10; i += 2) {
+      for (int j = 0; j <= 5; j++) {
+        int row = i%4 ? 5-j : j;
+        DrawPoint p = vertex(row, i, seed);
+        float a = (i + 0.5f*(row%2)) * (TAU/10);
+        float width = (pass ? 0.018f : 0.060f) * sinf(row*TAU/10);
+        float scale = pass ? 1.035f : 1.025f;
+        for (int side = -1; side <= 1; side += 2)
+          glVertex3f(p.x*scale - side*width*sinf(a), p.y*scale + side*width*cosf(a), p.z*scale);
+      }
+    }
+    glEnd();
+  }
+  glEnable(GL_LIGHTING);
+}
+
+static void fragment(const Rock *rock) {
+  const Body2D *b = &rock->body;
+  glDisable(GL_LIGHTING);
+  glDepthMask(GL_FALSE);
+  draw_glow(0,0,0.78f,0xff3d17,0.65f);
+  glPushMatrix();
+  glRotatef(atan2f(b->vy,b->vx)*(360/TAU), 0,0,1);
+  glBegin(GL_TRIANGLES);
+  draw_tint(0xff5b26,0.8f);
+  glVertex2f(0,0.20f); glVertex2f(0,-0.20f);
+  draw_tint(0xff391e,0);
+  glVertex2f(-1.05f,0);
+  glEnd();
+  glPopMatrix();
+  glDepthMask(GL_TRUE);
+
+  // A fresh fracture cools from yellow to red as it becomes dangerous.
+  const DrawPoint rim[] = {{-0.39f,-0.22f,0}, {0.15f,-0.31f,0}, {0.40f,-0.05f,0},
+                           {0.05f,0.40f,0}, {-0.21f,0.21f,0}};
+  const unsigned colors[] = {0xff4928, 0xa12722, 0xff7443, 0xffc073, 0xd3381b};
+  glRotatef(rock->spin,0,0,1);
+  glBegin(GL_TRIANGLES);
+  for (int i = 0; i < 5; i++) {
+    unsigned color = rock->grace > 0 && i%2 == 0 ? 0xffdb94 : colors[i];
+    draw_triangle(rim[i], rim[(i+1)%5], (DrawPoint){-0.10f,-0.06f,0.23f}, color);
+  }
+  glEnd();
+  glEnable(GL_LIGHTING);
+}
+
 static void asteroid(const Rock *rock, unsigned seed) {
   const Body2D *b = &rock->body;
   glPushMatrix();
   glTranslatef(b->x, b->y, 0);
+  if (rock->kind == FRAGMENT) {
+    fragment(rock);
+    glPopMatrix();
+    return;
+  }
   glScalef(b->radius, b->radius, b->radius);
   glRotatef(rock->spin, 1, 0.4f, 0.7f);
   static const unsigned stone[] = {0x92899a,0x64667a,0x918796,0xa99ca2,0x736c7c,0x776b77};
@@ -186,7 +245,7 @@ static void asteroid(const Rock *rock, unsigned seed) {
       DrawPoint a = vertex(row, i, seed), b0 = vertex(row, i+1, seed);
       DrawPoint c = vertex(row+1, i, seed), d = vertex(row+1, i+1, seed);
       unsigned h = hash(seed + row*10+i);
-      unsigned color = h%8 ? stone[h%6] : 0xff9f3c;
+      unsigned color = h%8 ? stone[h%6] : rock->kind == RICH ? VIOLET : 0xff9f3c;
       if (row)
         draw_triangle(a, b0, c, rock->flash > 0 ? WHITE : color);
       if (row < 4)
@@ -194,10 +253,15 @@ static void asteroid(const Rock *rock, unsigned seed) {
     }
   }
   glEnd();
+  if (fragment_count(rock->kind))
+    seams(seed, rock->kind == RICH);
   glPopMatrix();
 }
 
-static void core(const Flight *f, const Body2D *b) {
+static void core(const Flight *f, const Rock *rock) {
+  const Body2D *b = &rock->body;
+  int rich = rock->kind == RICH;
+  unsigned color = rich ? VIOLET : GOLD;
   float x = f->ship.x - b->x, y = f->ship.y - b->y;
   if (x*x + y*y < TRACTOR_RANGE*TRACTOR_RANGE) {
     draw_tint(ICE, 0.9f);
@@ -205,7 +269,7 @@ static void core(const Flight *f, const Body2D *b) {
     glVertex2f(b->x,b->y); glVertex2f(f->ship.x,f->ship.y);
     glEnd();
   }
-  draw_glow(b->x, b->y, 0.92f+0.12f*sinf(f->time*6), GOLD, 0.55f);
+  draw_glow(b->x, b->y, 0.92f+0.12f*sinf(f->time*6), color, 0.55f);
   glPushMatrix();
   glTranslatef(b->x, b->y, 0);
   glRotatef(f->time * 120, 0, 1, 0);
@@ -213,8 +277,8 @@ static void core(const Flight *f, const Body2D *b) {
   for (int i = 0; i < 4; i++) {
     float a = i * TAU/4;
     DrawPoint l = {0.32f*cosf(a),0,0.32f*sinf(a)}, r = {-l.z,0,l.x};
-    draw_triangle(l, (DrawPoint){0,0.45f,0}, r, i%2 ? 0xfff5aa : GOLD);
-    draw_triangle(l, r, (DrawPoint){0,-0.45f,0}, i%2 ? 0xf68b32 : GOLD);
+    draw_triangle(l, (DrawPoint){0,0.45f,0}, r, i%2 ? WHITE : color);
+    draw_triangle(l, r, (DrawPoint){0,-0.45f,0}, i%2 ? (rich ? 0xad35ef : 0xf68b32) : color);
   }
   glEnd();
   glPopMatrix();
@@ -245,7 +309,7 @@ static void effects(const Flight *f) {
   }
   glEnd();
   if (f->phase != RECOVERED && (f->shield > 0 || f->pickup > 0))
-    draw_glow(f->ship.x, f->ship.y, 1.7f, f->shield > 0 ? 0xff3434 : GOLD,
+    draw_glow(f->ship.x, f->ship.y, 1.7f, f->shield > 0 ? 0xff3434 : f->mineral_flash > 0.5f ? VIOLET : GOLD,
               f->pickup + 0.3f*f->shield);
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
@@ -284,6 +348,10 @@ static void hud(const Flight *f) {
   draw_text(4.05f,9.50f,0.049f,ICE,goal);
   snprintf(goal,sizeof(goal),"HAUL  %d",flight_haul(f));
   draw_text(4.05f,9.0f,0.049f,GOLD,goal);
+  if (f->mineral_flash > 0 && f->phase == FLYING) {
+    snprintf(goal,sizeof(goal),"+%d",RICH_BONUS);
+    draw_text(7.7f,9.0f,0.049f,VIOLET,goal);
+  }
   snprintf(goal,sizeof(goal),"CORES %d / %d", f->cargo, QUOTA);
   draw_text(9.3f,9.52f,0.073f,f->cargo >= QUOTA ? 0x47ffc5 : GOLD,goal);
   if (f->phase == RECOVERED && f->seed && f->dock_time < DOCK_RESULTS) {
@@ -303,10 +371,12 @@ static void hud(const Flight *f) {
                        "A D TURN   W THRUST   S BRAKE   SPACE FIRE   R RETRY   N NEW RUN   ESC PAUSE   Q QUIT");
   if (f->phase == READY) {
     draw_tint(0x07111f,0.88f);
-    draw_rect(-5.3f,-4.18f,10.6f,1.5f);
+    draw_rect(-5.3f,-4.85f,10.6f,2.17f);
     draw_text_centered(0,-2.97f,0.05f,GOLD,"BREAK ROCKS / FLY NEAR CORES");
     snprintf(goal,sizeof(goal),"COLLECT %d THEN DOCK ON LEFT",QUOTA);
     draw_text_centered(0,-3.59f,0.05f,ICE,goal);
+    snprintf(goal,sizeof(goal),"VIOLET CORE  %d BONUS PTS",RICH_BONUS);
+    draw_text_centered(0,-4.21f,0.05f,VIOLET,goal);
   } else if (f->phase != FLYING) {
     draw_tint(0x040918, 0.6f);
     draw_rect(-16,-8.4f,32,16.8f);
@@ -331,7 +401,7 @@ static void hud(const Flight *f) {
     draw_text_centered(0,1.65f,0.16f, f->phase == LOST ? 0xff7954 : ICE, title);
     if (f->phase == RECOVERED) {
       snprintf(goal,sizeof(goal),"%d BASE   /   %d BONUS   /   BANK %d",
-               QUOTA*CORE_POINTS, (f->cargo-QUOTA)*EXTRA_POINTS, flight_score(f));
+               QUOTA*CORE_POINTS, flight_haul(f)-QUOTA*CORE_POINTS, flight_score(f));
     } else {
       snprintf(goal,sizeof(goal),"%d PTS %s   /   BANK %d",flight_haul(f),
                f->phase == LOST ? "LOST" : "ON BOARD",flight_score(f));
@@ -375,7 +445,7 @@ void flight_draw(const Flight *f, int width, int height) {
   glDepthMask(GL_FALSE);
   for (int i = 0; i < f->rock_count; i++)
     if (f->rocks[i].hp == 0)
-      core(f, &f->rocks[i].body);
+      core(f, &f->rocks[i]);
   glDepthMask(GL_TRUE);
   glEnable(GL_LIGHTING);
   for (int i = 0; i < f->rock_count; i++)

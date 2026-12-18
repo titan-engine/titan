@@ -63,6 +63,22 @@ class ReplayTests(unittest.TestCase):
             subprocess.run([sys.executable, "replay.py", "run", src, dst], check=True, timeout=5)
             self.assertEqual(list(replay.records(dst)), [header, build, *steps])
 
+    def test_mineral_run(self):
+        # Seed 86 puts a rich asteroid directly in the firing lane.
+        inputs = "0 1 0 1 0 0 0 0 0\n" * 120
+        for mode in ("hot", "dynamic", "static"):
+            with self.subTest(mode=mode):
+                rows = [r for r in simulate(inputs, mode, 86) if "input" in r]
+                split = next(r for r in rows if any(e["kind"] == "fracture" for e in r["events"]))
+                pieces = split["rocks"][-3:]
+                self.assertTrue(all(r[3:5] == [1, "fragment"] and r[5] > 0 for r in pieces))
+                events = list(replay.events(rows))
+                mineral = next(e for e in events if e["kind"] == "mineral_bonus")
+                self.assertEqual(mineral["points"], 200)
+                self.assertEqual(split["rocks"][mineral["rock"]][4], "rich")
+                self.assertEqual((rows[-1]["cargo"], rows[-1]["haul"], rows[-1]["bank"]), (1, 300, 0))
+                self.assertEqual(rows[-1]["hull"], 4)
+
     def test_round_trip(self):
         header, build, *steps = simulate("0 1 0 1 0 0 0\n" * 120 + "0 0 0 0 0 0 1\n"
                                          "1 0 1 0 1 0 0\n0 0 0 0 0 1 0\n")

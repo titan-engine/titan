@@ -9,7 +9,7 @@
 #define GAME_HZ 120
 
 #ifndef TITAN_GAME_STATE_VERSION
-#define TITAN_GAME_STATE_VERSION 6
+#define TITAN_GAME_STATE_VERSION 7
 #endif
 
 typedef struct Game Game;

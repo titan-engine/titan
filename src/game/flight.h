@@ -19,13 +19,18 @@
 #define CARRIER_FRONT (CARRIER_FRONT_CM / 100.0f)
 #define CARRIER_HALF_HEIGHT 3.0f
 
-enum { SECTORS = 5, ROCKS = 14, SHOTS = 24, SPARKS = 192, QUOTA = 6, HULL = 4 };
+// Stable slots for every original rock and up to three one-shot fragments
+// per rock. Fragments never split, so no recycling or allocation is needed.
+enum { SECTORS = 5, ROCKS = 14, ROCK_SLOTS = ROCKS * 4, SHOTS = 24, SPARKS = 192, QUOTA = 6, HULL = 4 };
+enum RockKind { STONE, LARGE, RICH, FRAGMENT };
+#define FRAGMENT_GRACE 0.35f
 enum Phase { READY, FLYING, PAUSED, LOST, RECOVERED };
 
 typedef struct {
   Body2D body;
   int hp;
-  float spin, flash;
+  enum RockKind kind;
+  float spin, flash, grace;
 } Rock;
 
 typedef struct {
@@ -38,12 +43,12 @@ typedef struct {
   float heading, yaw_rate, bank, thrust;
   // Signed exhaust in ship-local axes, plus the torque from the yaw jets.
   float brake_right, brake_forward, yaw_jet;
-  float cooldown, shield, time, pickup, dock_time;
-  int hull, cargo, next_spark;
+  float cooldown, shield, time, pickup, mineral_flash, dock_time;
+  int hull, cargo, rich_cargo, next_spark;
   uint32_t seed, effects_rng;
   int sector, rock_count;
   int previous_score; // Completed sectors only. Retrying never duplicates points.
-  Rock rocks[ROCKS]; // hp > 0: rock, 0: exposed core, -1: collected
+  Rock rocks[ROCK_SLOTS]; // hp > 0: solid, 0: exposed core, -1: gone
   Particle shots[SHOTS], sparks[SPARKS];
 } Flight;
 
@@ -52,14 +57,19 @@ typedef struct {
   int fired, ignited, walls;
   int bay_opened, too_fast, docked;
   float approach_speed;
-  unsigned hits, destroyed, collisions, damage, pickups;
+  uint64_t hits, destroyed, collisions, damage, pickups;
 } FlightEvents;
 
-enum { CORE_POINTS = 100, EXTRA_POINTS = 250 };
+enum { CORE_POINTS = 100, EXTRA_POINTS = 250, RICH_BONUS = 200 };
+
+static inline int fragment_count(enum RockKind kind) {
+  return kind == RICH ? 3 : kind == LARGE ? 2 : 0;
+}
 
 static inline int flight_haul(const Flight *f) {
-  return f->cargo <= QUOTA ? f->cargo * CORE_POINTS
-                           : QUOTA * CORE_POINTS + (f->cargo - QUOTA) * EXTRA_POINTS;
+  int base = f->cargo <= QUOTA ? f->cargo * CORE_POINTS
+                               : QUOTA * CORE_POINTS + (f->cargo - QUOTA) * EXTRA_POINTS;
+  return base + f->rich_cargo * RICH_BONUS;
 }
 
 static inline int flight_score(const Flight *f) {

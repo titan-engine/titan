@@ -3,7 +3,7 @@
 #include <inttypes.h>
 #include <limits.h>
 
-_Static_assert(ROCKS <= sizeof(unsigned) * CHAR_BIT, "FlightEvents masks too small");
+_Static_assert(ROCK_SLOTS <= sizeof(uint64_t) * CHAR_BIT, "FlightEvents masks too small");
 
 // One JSON line per consumed input, including idle, paused and restart steps.
 // Nine significant digits round-trip a float; no raw C layouts go on disk.
@@ -11,6 +11,7 @@ void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, Fl
   // TinyCC 0.9.27 on ARM64 misrelocates static string pointers in shared
   // libraries. Store both phase and wall labels inline instead.
   static const char phases[][sizeof("recovered")] = {"ready", "flying", "paused", "lost", "recovered"};
+  static const char kinds[][sizeof("fragment")] = {"stone", "large", "rich", "fragment"};
   FILE *out = trace->file;
   fprintf(out, "{\"tick\":%" PRIu64 ",\"input\":{\"turn\":%d,\"thrust\":%d,\"brake\":%d,\"fire\":%d,"
                "\"pause\":%d,\"restart\":%d,\"focus_lost\":%d",
@@ -31,8 +32,13 @@ void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, Fl
           f->yaw_rate, f->thrust, f->shield, f->hull, f->cargo, FIELD_X, FIELD_Y, f->ship.radius);
   for (int i = 0; i < f->rock_count; i++) {
     const Rock *rock = &f->rocks[i];
-    fprintf(out, "%s[%.9g,%.9g,%.9g,%d]", i ? "," : "", rock->body.x, rock->body.y,
+    fprintf(out, "%s[%.9g,%.9g,%.9g,%d", i ? "," : "", rock->body.x, rock->body.y,
             rock->body.radius, rock->hp);
+    if (rock->kind != STONE)
+      fprintf(out, ",\"%s\"", kinds[rock->kind]);
+    if (rock->kind == FRAGMENT && rock->grace > 0)
+      fprintf(out, ",%.9g", rock->grace);
+    fputc(']', out);
   }
   fputs("],\"events\":[", out);
   const char *sep = "";
@@ -54,15 +60,20 @@ void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, Fl
     }
   }
   for (int i = 0; i < f->rock_count; i++) {
-    unsigned bit = 1u << i;
+    uint64_t bit = UINT64_C(1) << i;
+    enum RockKind kind = f->rocks[i].kind;
     if ((events.hits | events.destroyed) & bit) {
       fprintf(out, "%s{\"kind\":\"%s\",\"rock\":%d}", sep,
               events.destroyed & bit ? "destroyed" : "hit", i);
+      if ((events.destroyed & bit) && fragment_count(kind))
+        fprintf(out, ",{\"kind\":\"fracture\",\"rock\":%d,\"pieces\":%d}", i, fragment_count(kind));
       sep = ",";
     }
     if ((events.collisions | events.pickups) & bit) {
       fprintf(out, "%s{\"kind\":\"%s\",\"rock\":%d}", sep,
               events.pickups & bit ? "pickup" : "collision", i);
+      if ((events.pickups & bit) && kind == RICH)
+        fprintf(out, ",{\"kind\":\"mineral_bonus\",\"rock\":%d,\"points\":%d}", i, RICH_BONUS);
       sep = ",";
     }
     if (events.damage & bit)

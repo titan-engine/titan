@@ -19,7 +19,7 @@
 <canvas width="1550" height="840"></canvas>
 <nav><button id="back">−1</button><button id="next">+1</button><input type="range" min="1" value="1" aria-label="Tick"><output id="time"></output></nav>
 <div id="info"></div>
-<small>Solid: last second · dashed: next second · arrow: velocity · numbered circles: rocks / cores · use ← → on the slider</small>
+<small>Solid: last second · dashed: next second · arrow: velocity · orange: large · violet: rich · red: fragments · use ← → on the slider</small>
 <script>
 const runs = /*TRACES*/;
 const colors = ['#76dfd4', '#ffb17a'];
@@ -32,6 +32,8 @@ function label(e) {
   if (e.kind === 'build') return 'build: ' + e.changed.join(', ');
   if (e.kind === 'bounce') return `bounce / ${e.wall}`;
   if (e.kind === 'hull_loss') return `hull ${e.from} → ${e.to}`;
+  if (e.kind === 'fracture') return `rock ${e.rock} / ${e.pieces} fragments`;
+  if (e.kind === 'mineral_bonus') return `rich core ${e.rock} / +${e.points} pts`;
   if (e.kind === 'too_fast') return `too fast / speed ${e.speed.toFixed(2)}`;
   if (e.kind === 'docked') return `docked / speed ${e.speed.toFixed(2)} · ${e.points} pts · bank ${e.bank}`;
   return e.rock === undefined ? e.kind : `${e.kind} / rock ${e.rock}`;
@@ -54,13 +56,14 @@ function draw(run, i, tick) {
     ctx.strokeStyle = s.dock.open ? '#47ffc5' : '#ff6042';
     ctx.beginPath(); ctx.arc(s.dock.x,0,s.dock.radius,0,Math.PI*2); ctx.stroke();
   }
-  s.rocks.forEach(([x,y,r,hp],id) => {
+  s.rocks.forEach(([x,y,r,hp,kind,grace],id) => {
     if (hp < 0) return;
+    const tint = kind === 'rich' ? '#dc96ff' : kind === 'fragment' ? '#ff6248' : kind === 'large' ? '#ffa356' : color;
     ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2);
-    ctx.fillStyle = hp ? color+'15' : '#ffe791'; ctx.fill();
-    ctx.strokeStyle = color+'80'; ctx.stroke();
+    ctx.fillStyle = hp ? tint+'22' : kind === 'rich' ? tint : '#ffe791'; ctx.fill();
+    ctx.strokeStyle = tint+(grace ? '55' : 'bd'); ctx.stroke();
     ctx.save(); ctx.scale(1,-1); ctx.font = '.42px monospace'; ctx.textAlign = 'center';
-    ctx.fillStyle = hp ? color : '#101927'; ctx.fillText(id,x,-y+.14); ctx.restore();
+    ctx.fillStyle = hp ? tint : '#101927'; ctx.fillText(id,x,-y+.14); ctx.restore();
   });
   ctx.strokeStyle = color;
   ctx.lineWidth = .075;

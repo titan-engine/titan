@@ -22,9 +22,14 @@ static int check_sectors(void) {
       CHECK(f.hull == HULL && f.cargo == 0);
       CHECK(flight_score(&f) == (sector-1)*QUOTA*CORE_POINTS);
       CHECK(f.rock_count >= QUOTA && f.rock_count <= ROCKS);
+      int rich = 0;
       for (int i = 0; i < f.rock_count; i++) {
         Body2D a = f.rocks[i].body;
         CHECK(f.rocks[i].hp > 0 && a.radius > 0);
+        if (f.rocks[i].kind == RICH)
+          rich++;
+        else
+          CHECK(f.rocks[i].kind == (a.radius >= 1.30f ? LARGE : STONE));
         CHECK(fabsf(a.x) + a.radius < FIELD_X && fabsf(a.y) + a.radius < FIELD_Y);
         CHECK(hypotf(a.x-f.ship.x, a.y-f.ship.y) >= a.radius + 3.99f);
         CHECK(a.x-a.radius > CARRIER_FRONT || fabsf(a.y)-a.radius > CARRIER_HALF_HEIGHT);
@@ -33,6 +38,7 @@ static int check_sectors(void) {
           CHECK(hypotf(a.x-b.x, a.y-b.y) > a.radius + b.radius);
         }
       }
+      CHECK(rich == (sector >= 3 ? 2 : 1));
       Flight initial = f;
       steps(&f, (GameInput){.advance=1}, 1);
       CHECK(f.phase == READY && f.sector == sector);
@@ -55,6 +61,61 @@ static int check_sectors(void) {
     steps(&f, (GameInput){.new_run=1}, 1);
     CHECK(f.seed && f.seed != seed && f.sector == 1 && f.phase == READY && !flight_score(&f));
   }
+  return 0;
+}
+
+static int check_fractures(void) {
+  const float dt = 1.0f / GAME_HZ;
+  Flight f;
+  flight_start(&f, 42, 1);
+  f.phase = FLYING;
+  f.rock_count = 1;
+  f.rocks[0] = (Rock){.body={0,4,0,0,1.4f}, .hp=1, .kind=LARGE};
+  f.shots[0] = (Particle){.y=4, .life=1};
+  FlightEvents e = flight_update(&f, &(GameInput){0}, dt);
+  CHECK(e.destroyed == 1 && f.rock_count == 3 && !f.rocks[0].hp);
+  for (int i = 1; i < 3; i++) {
+    Rock *piece = &f.rocks[i];
+    CHECK(piece->kind == FRAGMENT && piece->hp == 1 && piece->grace == FRAGMENT_GRACE);
+    CHECK(piece->body.radius < f.ship.radius && hypotf(piece->body.vx, piece->body.vy) > 3);
+  }
+  CHECK(f.rocks[1].body.vx * f.rocks[2].body.vx < 0);
+  f.rocks[1].body = (Body2D){0,-1,0,0,0.36f};
+  steps(&f, (GameInput){0}, GAME_HZ/4);
+  CHECK(f.hull == HULL && f.ship.x == 0);
+  steps(&f, (GameInput){0}, GAME_HZ/4);
+  CHECK(f.hull == HULL-1 && f.shield > 0);
+
+  // Stress the upper mask bits: even simultaneous rich fractures fit, and
+  // shooting a fragment removes it without a second split or a free core.
+  flight_start(&f, 17, SECTORS);
+  f.phase = FLYING;
+  CHECK(f.rock_count == ROCKS);
+  for (int i = 0; i < ROCKS; i++) {
+    Rock *r = &f.rocks[i];
+    r->kind = RICH;
+    r->hp = 1;
+    f.shots[i] = (Particle){.x=r->body.x, .y=r->body.y, .life=1};
+  }
+  e = flight_update(&f, &(GameInput){0}, dt);
+  CHECK(f.rock_count == ROCK_SLOTS && e.destroyed == (UINT64_C(1)<<ROCKS)-1);
+  Rock *last = &f.rocks[ROCK_SLOTS-1];
+  last->body = (Body2D){0,-1,0,0,0.36f};
+  f.shots[0] = (Particle){.y=-1, .life=1};
+  e = flight_update(&f, &(GameInput){0}, dt);
+  CHECK(e.destroyed == (UINT64_C(1) << (ROCK_SLOTS-1)) && last->hp < 0);
+  CHECK(!f.cargo && f.rock_count == ROCK_SLOTS);
+  f.rocks[0].body = f.ship;
+  f.cargo = QUOTA;
+  e = flight_update(&f, &(GameInput){0}, dt);
+  CHECK(e.pickups == 1 && f.cargo == 7 && f.rich_cargo == 1);
+  CHECK(flight_haul(&f) == 1050 && !flight_score(&f));
+  f.ship.x = DOCK_X;
+  f.ship.y = 0;
+  steps(&f, (GameInput){0}, 1);
+  CHECK(f.phase == RECOVERED && flight_score(&f) == 1050);
+  steps(&f, (GameInput){.restart=1}, 1);
+  CHECK(!f.rich_cargo && !flight_haul(&f) && f.rock_count == ROCKS);
   return 0;
 }
 
@@ -181,7 +242,7 @@ static int check_controls(void) {
 }
 
 int main(void) {
-  if (check_controls() || check_sectors() || check_extraction())
+  if (check_controls() || check_sectors() || check_extraction() || check_fractures())
     return 1;
   Flight f;
   flight_start(&f, 0, 1);

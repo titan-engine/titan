@@ -56,6 +56,17 @@ static void generate_belt(Flight *f) {
     Rock *rock = &f->rocks[f->rock_count++];
     rock->body = (Body2D){x/100.0f, y/100.0f, speed*cosf(angle), speed*sinf(angle), radius/100.0f};
     rock->spin = random_unit(&rng) * 360;
+    rock->kind = radius >= 130 ? LARGE : STONE;
+  }
+  // Promote the largest deposits without consuming more layout randomness.
+  for (int n = 0; n < (f->sector >= 3 ? 2 : 1); n++) {
+    Rock *largest = NULL;
+    for (int i = 0; i < count; i++) {
+      Rock *r = &f->rocks[i];
+      if (r->kind != RICH && (!largest || r->body.radius > largest->body.radius))
+        largest = r;
+    }
+    largest->kind = RICH;
   }
 }
 
@@ -161,6 +172,7 @@ static void pilot(Flight *f, const GameInput *input, float dt, FlightEvents *eve
   events->walls = physics_move(s, dt, FIELD_X, FIELD_Y);
   f->shield = fmaxf(0, f->shield - dt);
   f->pickup = fmaxf(0, f->pickup - dt);
+  f->mineral_flash = fmaxf(0, f->mineral_flash - dt);
   f->cooldown -= dt;
   if (input->fire && f->cooldown <= 0) {
     for (int i = 0; i < SHOTS; i++) {
@@ -182,11 +194,31 @@ static void collect(Flight *f, Rock *rock, float dt) {
   if (d2 < 0.8f * 0.8f) {
     rock->hp = -1;
     f->cargo++;
+    if (rock->kind == RICH) {
+      f->rich_cargo++;
+      f->mineral_flash = 1;
+    }
     f->pickup = 0.5f;
     burst(f, core->x, core->y, 20);
   } else if (d2 < TRACTOR_RANGE * TRACTOR_RANGE) {
     core->vx += (x * 42 - core->vx * 7) * dt;
     core->vy += (y * 42 - core->vy * 7) * dt;
+  }
+}
+
+static void fracture(Flight *f, const Rock *rock) {
+  const Body2D *b = &rock->body;
+  // Eject sideways and away from the pilot, not straight back down the
+  // firing lane. Even a wall reflection gives the pilot time to react.
+  float angle = atan2f(b->y - f->ship.y, b->x - f->ship.x);
+  int count = fragment_count(rock->kind);
+  for (int i = 0; i < count; i++) {
+    float a = angle + (i == 0 ? -1.32f : i == 1 ? 1.32f : 0);
+    float x = cosf(a), y = sinf(a), speed = 3.2f + 0.4f*i;
+    float offset = b->radius * 0.6f;
+    Rock *piece = &f->rocks[f->rock_count++];
+    *piece = (Rock){.kind=FRAGMENT, .hp=1, .grace=FRAGMENT_GRACE, .spin=rock->spin + 120*i,
+                    .body={b->x + offset*x, b->y + offset*y, speed*x, speed*y, 0.36f}};
   }
 }
 
@@ -202,6 +234,13 @@ static void hit_rock(Flight *f, Rock *rock) {
     p->life = 0;
     rock->flash = 0.1f;
     if (--rock->hp == 0) {
+      if (rock->kind == FRAGMENT) {
+        rock->hp = -1;
+        burst(f, b->x, b->y, 8);
+        break;
+      }
+      if (fragment_count(rock->kind))
+        fracture(f, rock);
       burst(f, b->x, b->y, 40);
       b->radius = 0.26f;
       b->vx *= 0.2f;
@@ -280,37 +319,41 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
     if (fabsf(p->x) > FIELD_X || fabsf(p->y) > FIELD_Y)
       p->life = 0;
   }
-  for (int i = 0; i < f->rock_count; i++) {
+  // Appended fragments start moving on the next step, regardless of slot.
+  int count = f->rock_count;
+  for (int i = 0; i < count; i++) {
     Rock *rock = &f->rocks[i];
     if (rock->hp < 0)
       continue;
+    uint64_t bit = UINT64_C(1) << i;
     rock->spin += (13 + i * 3) * dt;
+    rock->grace = fmaxf(0, rock->grace - dt);
     rock->flash = fmaxf(0, rock->flash - dt);
     physics_move(&rock->body, dt, FIELD_X, FIELD_Y);
     if (rock->hp == 0) {
       collect(f, rock, dt);
       if (rock->hp < 0)
-        events.pickups |= 1u << i;
+        events.pickups |= bit;
       continue;
     }
     int hp = rock->hp;
     if (f->seed)
       protect_bay(&rock->body);
     hit_rock(f, rock);
-    if (rock->hp == 0) {
-      events.destroyed |= 1u << i;
+    if (rock->hp <= 0) {
+      events.destroyed |= bit;
       continue;
     }
     if (rock->hp < hp)
-      events.hits |= 1u << i;
+      events.hits |= bit;
     for (int j = 0; j < i; j++)
       if (f->rocks[j].hp > 0)
         physics_contact(&rock->body, &f->rocks[j].body);
-    if (!physics_contact(&f->ship, &rock->body))
+    if (rock->grace > 0 || !physics_contact(&f->ship, &rock->body))
       continue;
-    events.collisions |= 1u << i;
+    events.collisions |= bit;
     if (f->shield <= 0) {
-      events.damage |= 1u << i;
+      events.damage |= bit;
       f->hull--;
       f->shield = 1.6f;
       burst(f, f->ship.x, f->ship.y, 26);
