@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from configure import DEFAULT_GAME, GAME_API, GAMES, output_dir
+from configure import DEFAULT_GAME, GAMES, output_dir
 
 
 ROOT = Path(__file__).resolve().parent
@@ -19,14 +19,11 @@ POLL_SECONDS = 0.05
 def snapshot(root, game=DEFAULT_GAME):
     # Watch inputs only. In particular, never feed build.ninja, generated C or
     # the publication marker back into the build loop.
-    paths = [root / "configure.py", root / "titan.h", root / GAME_API]
+    paths = [root / "configure.py", root / "titan.h"]
     paths.extend((root / "misc").glob("*.py"))
-    # src/game contains Drift's private sources as well as the shared API.
     game_dirs = {(root / src).parent for src in GAMES[game].sources}
     for directory in {root / "src", *game_dirs}:
         for path in directory.rglob("*"):
-            if directory == root / "src" and root / "src/game" in path.parents:
-                continue
             if path.suffix in {".c", ".h", ".inc", ".inl"}:
                 paths.append(path)
     files = {}

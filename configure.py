@@ -26,9 +26,10 @@ class Module:
 DEFAULT_GAME = "drift"
 GAME_API = "src/game/game.h"
 GAMES = {
-    "drift": Module(("src/game/game.c", "src/game/flight.c", "src/game/render.c",
-                     "src/game/sound.c", "src/game/trace.c"),
-                    deps=("physics", "audio"), api=GAME_API, libs=("GL", "m")),
+    "drift": Module(("games/drift/game.c", "games/drift/flight.c", "games/drift/render.c",
+                     "games/drift/sound.c", "games/drift/trace.c"),
+                    deps=("physics", "audio"), api=GAME_API, libs=("GL", "m"),
+                    defines=("TITAN_GAME_STATE_VERSION=8",)),
     "dungeon": Module(("games/dungeon/game.c", "games/dungeon/room.c", "games/dungeon/render.c",
                        "games/dungeon/sound.c"), deps=("audio",), api=GAME_API, libs=("GL", "m"),
                       defines=("TITAN_GAME_STATE_VERSION=0xD001",)),
@@ -192,13 +193,16 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland
                 variables={"graph": shell(graph)})
 
     def compile_objects(name, module, shared=False, variant=""):
-        flags = cflags + [f"-D{define}" for define in module.defines]
-        if shared:
-            flags.append("-fPIC")
+        # A test image can override the game's state version without defining it twice.
+        defines = {d.partition("=")[0]: d for d in module.defines}
         objdir = f"{out}/obj/{name}"
         if variant:
-            flags.append(f"-D{TEST_IMAGES[variant][1]}")
+            override = TEST_IMAGES[variant][1]
+            defines[override.partition("=")[0]] = override
             objdir += f"/{variant}"
+        flags = cflags + [f"-D{define}" for define in defines.values()]
+        if shared:
+            flags.append("-fPIC")
         sources = list(module.sources)
         headers = []
         if name == "main" and wayland:

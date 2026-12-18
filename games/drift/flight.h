@@ -1,7 +1,7 @@
 #ifndef TITAN_FLIGHT_H
 #define TITAN_FLIGHT_H
 
-#include "game.h"
+#include "src/game/game.h"
 #include "src/physics/physics.h"
 #include "src/titan_math.h"
 

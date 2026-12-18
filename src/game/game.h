@@ -10,10 +10,6 @@
 
 #define GAME_HZ 120
 
-#ifndef TITAN_GAME_STATE_VERSION
-#define TITAN_GAME_STATE_VERSION 8
-#endif
-
 typedef struct Game Game;
 
 // Borrowed for one update. The engine owns the stream and supplies the

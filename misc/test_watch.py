@@ -11,7 +11,7 @@ class WatchTests(unittest.TestCase):
     def test_inputs_and_atomic_saves(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            source = root / "src/game/game.c"
+            source = root / "games/drift/game.c"
             source.parent.mkdir(parents=True)
             source.touch()
             before = watch.snapshot(root)
@@ -28,6 +28,19 @@ class WatchTests(unittest.TestCase):
             source.unlink()
             self.assertEqual(watch.snapshot(root), {})
 
+    def test_shared_and_private_inputs(self):
+        drift = watch.snapshot(watch.ROOT)
+        dungeon = watch.snapshot(watch.ROOT, "dungeon")
+        for path in ("src/game/game.h", "src/input.h", "src/engine/window.c"):
+            self.assertIn(watch.ROOT / path, drift)
+            self.assertIn(watch.ROOT / path, dungeon)
+        for path in ("games/drift/game.c", "games/drift/flight.h", "games/drift/mothership.h"):
+            self.assertIn(watch.ROOT / path, drift)
+            self.assertNotIn(watch.ROOT / path, dungeon)
+        for path in ("games/dungeon/game.c", "games/dungeon/room.h"):
+            self.assertIn(watch.ROOT / path, dungeon)
+            self.assertNotIn(watch.ROOT / path, drift)
+
     def test_play_selection(self):
         self.assertEqual(watch.parse_args(["--play"]).game, "drift")
         self.assertEqual(watch.parse_args(["--play", "drift"]).game, "drift")
@@ -38,15 +51,9 @@ class WatchTests(unittest.TestCase):
              patch.object(watch.subprocess, "call", return_value=0) as call, \
              patch.object(watch.subprocess, "Popen") as launch, patch.object(watch.sys, "stderr", io.StringIO()):
             args = watch.parse_args(["--play", "dungeon", "--seed", "42"])
-            files = watch.snapshot(watch.ROOT, args.game)
-            self.assertIn(watch.ROOT / "games/dungeon/game.c", files)
-            self.assertIn(watch.ROOT / "games/dungeon/room.h", files)
-            self.assertIn(watch.ROOT / "src/game/game.h", files)
-            self.assertNotIn(watch.ROOT / "src/game/game.c", files)
             watch.watch(True, args.play, seed=args.seed, game=args.game)
             self.assertEqual(call.call_args.args[0], ["ninja", "dungeon-hot"])
             launch.assert_called_once_with(["build/dungeon/hot/titan", "--play", "--seed", "42"])
-            self.assertNotIn(watch.ROOT / "games/dungeon/game.c", watch.snapshot(watch.ROOT))
 
     def test_coalescing_failure_and_save_during_build(self):
         # Each sample is one poll. The second build fails; an unchanged
