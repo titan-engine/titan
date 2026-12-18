@@ -3,12 +3,12 @@
 
 // Immediate-mode OpenGL helpers compiled into the caller. The caller owns
 // projection, transforms, lighting and blending. Colors are 0xRRGGBB.
+#include "titan_math.h"
 #include <GL/gl.h>
 #include <limits.h>
-#include <math.h>
 #include <string.h>
 
-typedef struct { float x, y, z; } DrawPoint;
+typedef Vec3 DrawPoint;
 
 static inline void draw_tint(unsigned rgb, float alpha) {
   glColor4f((rgb >> 16) / 255.0f, ((rgb >> 8) & 255) / 255.0f, (rgb & 255) / 255.0f, alpha);
@@ -31,18 +31,18 @@ static inline void draw_glow(float x, float y, float r, unsigned color, float in
   draw_tint(color, intensity);
   glVertex2f(x, y);
   draw_tint(color, 0);
+  Vec2 center = v2(x, y);
   for (int i = 0; i <= 48; i++) {
-    float a = i * (6.283185307f / 48);
-    glVertex2f(x + r*cosf(a), y + r*sinf(a));
+    Vec2 p = v2_add_scaled(center, v2_dir(i * (TITAN_TAU / 48)), r);
+    glVertex2f(p.x, p.y);
   }
   glEnd();
 }
 
 // Emit into an open GL_TRIANGLES batch. Enable GL_NORMALIZE for lighting.
 static inline void draw_triangle(DrawPoint a, DrawPoint b, DrawPoint c, unsigned color) {
-  float ux = b.x-a.x, uy = b.y-a.y, uz = b.z-a.z;
-  float vx = c.x-a.x, vy = c.y-a.y, vz = c.z-a.z;
-  glNormal3f(uy*vz-uz*vy, uz*vx-ux*vz, ux*vy-uy*vx);
+  Vec3 n = v3_cross(v3_sub(b, a), v3_sub(c, a));
+  glNormal3f(n.x, n.y, n.z);
   draw_tint(color, 1);
   glVertex3f(a.x, a.y, a.z);
   glVertex3f(b.x, b.y, b.z);

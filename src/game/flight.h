@@ -3,6 +3,7 @@
 
 #include "game.h"
 #include "src/physics/physics.h"
+#include "src/titan_math.h"
 
 // Gameplay stays in XY. Only the renderer introduces depth.
 #define FIELD_X 15.5f
@@ -98,8 +99,13 @@ static inline int hull_capacity(const Flight *f) {
   return HULL + installed(f, ARMOR);
 }
 
-static inline float tractor_range(const Flight *f) {
-  return installed(f, TRACTOR) ? 4.3f : TRACTOR_RANGE;
+static inline Vec2 body_pos(const Body2D *body) {
+  return v2(body->x, body->y);
+}
+
+static inline int tractor_reaches(const Flight *f, float distance_sq) {
+  float range = installed(f, TRACTOR) ? 4.3f : TRACTOR_RANGE;
+  return distance_sq < range*range;
 }
 
 // Seed zero preserves the original, hand-placed field for v1 recordings.

@@ -146,7 +146,7 @@ static inline void carrier_markings(float time, int docking_ready, float closure
   for (int i = 0; i < 32; i++) {
     if (i%8 == 0 || i%8 == 7)
       continue;
-    float a = i*(6.283185307f/32), b = (i+1)*(6.283185307f/32);
+    float a = i*(TITAN_TAU/32), b = (i+1)*(TITAN_TAU/32);
     glVertex2f(0.80f*cosf(a),0.80f*sinf(a)); glVertex2f(0.90f*cosf(a),0.90f*sinf(a));
     glVertex2f(0.90f*cosf(b),0.90f*sinf(b)); glVertex2f(0.80f*cosf(b),0.80f*sinf(b));
   }

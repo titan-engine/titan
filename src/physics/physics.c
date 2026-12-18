@@ -1,4 +1,5 @@
 #include "physics.h"
+#include "src/titan_math.h"
 #include <math.h>
 
 #ifndef PHYSICS_SCALE
@@ -43,23 +44,23 @@ int physics_move(Body2D *body, float dt, float half_width, float half_height) {
 
 // Separate overlapping circles and apply a normal impulse. Mass scales with area.
 int physics_contact(Body2D *a, Body2D *b) {
-  float x = b->x - a->x, y = b->y - a->y;
-  float distance = sqrtf(x*x + y*y), reach = a->radius + b->radius;
+  Vec2 delta = v2(b->x - a->x, b->y - a->y);
+  float distance = v2_len(delta), reach = a->radius + b->radius;
   if (distance >= reach)
     return 0;
-  x = distance > 0 ? x / distance : 1;
-  y = distance > 0 ? y / distance : 0;
+  Vec2 n = distance > 0 ? v2(delta.x / distance, delta.y / distance) : v2(1, 0);
   float ma = a->radius * a->radius, mb = b->radius * b->radius;
   float wa = mb / (ma + mb), wb = 1 - wa;
   float overlap = reach - distance;
-  a->x -= x * overlap * wa;
-  a->y -= y * overlap * wa;
-  b->x += x * overlap * wb;
-  b->y += y * overlap * wb;
-  float impulse = 1.8f * fmaxf(0, (a->vx - b->vx)*x + (a->vy - b->vy)*y);
-  a->vx -= x * impulse * wa;
-  a->vy -= y * impulse * wa;
-  b->vx += x * impulse * wb;
-  b->vy += y * impulse * wb;
+  a->x -= n.x * overlap * wa;
+  a->y -= n.y * overlap * wa;
+  b->x += n.x * overlap * wb;
+  b->y += n.y * overlap * wb;
+  Vec2 relative = v2(a->vx - b->vx, a->vy - b->vy);
+  float impulse = 1.8f * fmaxf(0, v2_dot(relative, n));
+  a->vx -= n.x * impulse * wa;
+  a->vy -= n.y * impulse * wa;
+  b->vx += n.x * impulse * wb;
+  b->vy += n.y * impulse * wb;
   return 1;
 }
