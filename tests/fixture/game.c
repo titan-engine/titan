@@ -31,6 +31,14 @@ void game_update(Game *game, const GameInput *input, float dt, AudioMixer *audio
     audio_reset(audio);
 }
 
+// The headless fixture ignores controls with or without the live input API.
+#ifdef TITAN_INPUT_H
+void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer *audio, GameTrace *trace) {
+  (void)input;
+  game_update(game, NULL, dt, audio, trace);
+}
+#endif
+
 void game_draw(const Game *game, int width, int height) {
   (void)game;
   (void)width;
