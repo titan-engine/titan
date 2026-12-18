@@ -29,9 +29,12 @@ uint64_t physics_step(PhysicsWorld *world, uint64_t step) {
 static int advance(float *p, float *v, float dt, float limit, int low, int high) {
   *p += *v * dt;
   if (fabsf(*p) > limit) {
-    *p = copysignf(limit, *p);
-    *v = -copysignf(fabsf(*v) * 0.85f, *p);
-    return *p < 0 ? low : high;
+    float normal = copysignf(1.0f, *p);
+    *p = normal * limit;
+    if (*v * normal > 0) {
+      *v *= -0.85f;
+      return normal < 0 ? low : high;
+    }
   }
   return 0;
 }
