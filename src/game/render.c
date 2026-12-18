@@ -3,6 +3,7 @@
 #include "flight.h"
 #include "mothership.h"
 #include "src/draw.h"
+#include "src/viewport.h"
 
 #include <GL/gl.h>
 #include <math.h>
@@ -468,7 +469,9 @@ static void hud(const Flight *f) {
 void flight_draw(const Flight *f, int width, int height) {
   // Fit the entire sector on any display. Tilt only the models, never the
   // simulation or aiming plane. Positive Z is closer to the camera.
-  float unit = fminf(width/32.0f, height/20.0f);
+  float unit = viewport_scale(width, height, 32, 20);
+  if (!unit)
+    return;
   glViewport(0, 0, width, height);
   glClearColor(0.018f,0.034f,0.078f,1);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
