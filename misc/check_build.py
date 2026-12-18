@@ -29,10 +29,10 @@ def check_manifest(directory):
         sys.exit(f"{directory}: manifest does not match local hot libraries")
 
 
-def check_baseline(exe, fixture=False):
+def check_baseline(exe, game="drift"):
     mode = exe.parent.name
     dependencies = DEPENDENCIES.copy()
-    if fixture and mode == "dynamic":
+    if game in ("fixture", "dungeon") and mode == "dynamic":
         dependencies["libtitan_game.so"] = {"libtitan_audio.so"}
         del dependencies["libtitan_physics.so"]  # no consumer in this graph
     if mode == "hot":
@@ -46,9 +46,9 @@ def check_baseline(exe, fixture=False):
             sys.exit(f"{exe.parent / file}: expected {expected}, got {modules}")
 
     output = subprocess.check_output([exe], cwd="/", input="\ntick\n\n", text=True, timeout=5)
-    if output != ("7\n14\n21\n" if fixture else "1\n2\n3\n"):
+    if output != ("7\n14\n21\n" if game == "fixture" else "1\n2\n3\n"):
         sys.exit(f"{exe}: unexpected ticks: {output!r}")
-    print(f"{'fixture' if fixture else 'drift'}-{mode}: OK")
+    print(f"{game}-{mode}: OK")
 
 
 def check_reload(hot, dynamic):
@@ -223,7 +223,8 @@ executables = [Path(arg).resolve() for arg in sys.argv[1:]]
 by_mode = {exe.parent.name: exe for exe in executables}
 for mode, exe in by_mode.items():
     check_baseline(exe)
-    check_baseline(Path("build/fixture").resolve() / mode / "titan", fixture=True)
+    for game in ("fixture", "dungeon"):
+        check_baseline(Path("build", game).resolve() / mode / "titan", game)
     subprocess.run([exe.parent / "test/memory"], check=True, timeout=5)
 print("virtual memory and arenas: OK")
 subprocess.run([by_mode["static"].parent / "test/instances"], check=True, timeout=5)
@@ -233,5 +234,7 @@ subprocess.run([by_mode["static"].parent / "test/flight"], check=True, timeout=3
 print("flight, collisions, salvage and docking: OK")
 subprocess.run([by_mode["static"].parent / "test/audio"], check=True, timeout=5)
 print("audio mixing and gameplay cues: OK")
+for test in ("dungeon", "dungeon_presentation", "dungeon_game"):
+    subprocess.run([Path("build/dungeon/static/test") / test], check=True, timeout=5)
 check_reload(by_mode["hot"], by_mode["dynamic"])
 check_automatic(by_mode["hot"])

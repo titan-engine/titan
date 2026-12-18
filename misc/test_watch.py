@@ -5,7 +5,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import watch
-from configure import FIXTURE
 
 
 class WatchTests(unittest.TestCase):
@@ -35,17 +34,19 @@ class WatchTests(unittest.TestCase):
         with patch.object(watch.sys, "stderr", io.StringIO()), self.assertRaises(SystemExit):
             watch.parse_args(["--play", "fixture"])  # test-only, not a playable game
 
-        with patch.dict(watch.GAMES, fixture=FIXTURE), patch.object(watch.time, "sleep"), \
+        with patch.object(watch.time, "sleep"), \
              patch.object(watch.subprocess, "call", return_value=0) as call, \
              patch.object(watch.subprocess, "Popen") as launch, patch.object(watch.sys, "stderr", io.StringIO()):
-            args = watch.parse_args(["--play", "fixture", "--seed", "42"])
+            args = watch.parse_args(["--play", "dungeon", "--seed", "42"])
             files = watch.snapshot(watch.ROOT, args.game)
-            self.assertIn(watch.ROOT / "tests/fixture/game.c", files)
+            self.assertIn(watch.ROOT / "games/dungeon/game.c", files)
+            self.assertIn(watch.ROOT / "games/dungeon/room.h", files)
             self.assertIn(watch.ROOT / "src/game/game.h", files)
             self.assertNotIn(watch.ROOT / "src/game/game.c", files)
             watch.watch(True, args.play, seed=args.seed, game=args.game)
-            self.assertEqual(call.call_args.args[0], ["ninja", "fixture-hot"])
-            launch.assert_called_once_with(["build/fixture/hot/titan", "--play", "--seed", "42"])
+            self.assertEqual(call.call_args.args[0], ["ninja", "dungeon-hot"])
+            launch.assert_called_once_with(["build/dungeon/hot/titan", "--play", "--seed", "42"])
+            self.assertNotIn(watch.ROOT / "games/dungeon/game.c", watch.snapshot(watch.ROOT))
 
     def test_coalescing_failure_and_save_during_build(self):
         # Each sample is one poll. The second build fails; an unchanged
