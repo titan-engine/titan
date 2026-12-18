@@ -83,21 +83,24 @@ int main(void) {
   Game *game = game_create(&allocator, 42);
   CHECK(game);
   const float dt = 1.0f/GAME_HZ;
-  game_update(game, &(GameInput){.restart=1}, dt, m, NULL);
+  TitanInput restart = {.symbols = {TK_R}, .symbol_count = 1};
+  game_update_live(game, &restart, dt, m, NULL);
   CHECK(energy(m) == 0);
 
   // Recording and audio consume the same shot. Replay without a mixer must
   // produce the same events and telemetry, not a second simulation step.
-  GameTrace trace = {.file = tmpfile()};
+  GameTrace trace = {.file = tmpfile(), .tick = 1};
   CHECK(trace.file);
-  GameInput fire = {.fire=1};
-  game_update(game, &fire, dt, m, &trace);
+  TitanInput fire = {0};
+  fire.keys[TK_SPACE].pressed = 1;
+  game_update_live(game, &fire, dt, m, &trace);
   CHECK(energy(m) > 0 && trace.tick == 1);
-  game_update(game, &(GameInput){.pause=1}, dt, m, NULL);
+  TitanInput pause = {.symbols = {TK_P}, .symbol_count = 1};
+  game_update_live(game, &pause, dt, m, NULL);
   CHECK(energy(m) == 0);
-  game_update(game, &(GameInput){.restart=1}, dt, NULL, NULL);
-  trace.tick = 0;
-  game_update(game, &fire, dt, NULL, &trace);
+  game_update_live(game, &restart, dt, NULL, NULL);
+  CHECK(!game_replay_step(game, "0 1 0 1 0 0 0 0 0 5", dt, &trace));
+  CHECK(game_replay_step(game, "0 0 0 1 0 0 0 0 0 0", dt, &trace));
   rewind(trace.file);
   char live[4096], replay[4096];
   CHECK(fgets(live, sizeof(live), trace.file) && fgets(replay, sizeof(replay), trace.file));

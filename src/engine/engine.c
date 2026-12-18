@@ -80,7 +80,7 @@ int engine_resume(void *root, int manifest) {
 #endif
 }
 
-static void trace_begin(GameTrace *trace, FILE *file, const char *source, uint32_t seed) {
+static void trace_begin(GameTrace *trace, FILE *file, const char *source, int version, uint32_t seed) {
 #ifdef TITAN_HOT
   const char *mode = "hot";
 #elif defined(TITAN_DYNAMIC)
@@ -89,10 +89,9 @@ static void trace_begin(GameTrace *trace, FILE *file, const char *source, uint32
   const char *mode = "static";
 #endif
   trace->file = file;
+  fprintf(file, "{\"trace\":%d,", version);
   if (seed)
-    fprintf(file, "{\"trace\":3,\"seed\":%" PRIu32 ",", seed);
-  else
-    fputs("{\"trace\":1,", file);
+    fprintf(file, "\"seed\":%" PRIu32 ",", seed);
   fprintf(file, "\"hz\":%d,\"source\":\"%s\",\"mode\":\"%s\"}\n", GAME_HZ, source, mode);
 }
 
@@ -140,31 +139,18 @@ static void observe_build(EngineState *state, int engine_fd, int accepted) {
 
 // replay.py decodes the trace. Run only its inputs, without SDL, wall time or
 // polling for new publications halfway through the comparison.
-static int replay(EngineState *state, uint32_t seed) {
+static int replay(EngineState *state) {
   char line[64];
   while (fgets(line, sizeof(line), stdin)) {
-    GameInput i = {0};
-    int used = 0;
-    int fields = sscanf(line, "%2d %1d %1d %1d %1d %1d %1d %n", &i.turn, &i.thrust, &i.brake,
-                        &i.fire, &i.pause, &i.restart, &i.focus_lost, &used);
-    if (seed) {
-      int tail = 0;
-      fields += sscanf(line + used, "%1d %1d %n", &i.new_run, &i.advance, &tail);
-      used += tail;
-      // Seeded v2 inputs have no upgrade key. Leave it at zero.
-      if (line[used]) {
-        tail = 0;
-        sscanf(line + used, "%1d %n", &i.upgrade, &tail);
-        used += tail;
-      }
-    }
-    if (fields != (seed ? 9 : 7) || line[used] || !strchr(line, '\n') ||
-        i.upgrade < 0 || i.upgrade > 4 || i.turn < -1 || i.turn > 1 ||
-        (i.thrust | i.brake | i.fire | i.pause | i.restart | i.focus_lost | i.new_run | i.advance) > 1) {
+    char *end = strchr(line, '\n');
+    if (end)
+      *end = '\0';
+    GameTrace step = {state->trace.file, state->trace.tick + 1};
+    if (!end || !game_replay_step(state->game, line, (float)(1.0 / GAME_HZ), &step)) {
       fprintf(stderr, "Invalid replay input at tick %" PRIu64 "\n", state->trace.tick);
       return ENGINE_ERROR;
     }
-    game_update(state->game, &i, (float)(1.0 / GAME_HZ), NULL, &state->trace);
+    state->trace.tick++;
   }
   return ferror(stdin) || ferror(stdout) || fflush(stdout) ? ENGINE_ERROR : ENGINE_EXIT;
 }
@@ -250,8 +236,7 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv)
       fprintf(stderr, "Usage: %s [--play [--record FILE] [--seed 1..4294967295] | --replay [--seed N]]\n", argv[0]);
       return ENGINE_ERROR;
     }
-    // Only the initial live seed depends on wall time. Unseeded replay uses
-    // the original field; subsequent sector changes come entirely from input.
+    // Supply a fresh seed only for live play. Games interpret zero on replay.
     if (play && !seed) {
       struct timespec now = {0};
       clock_gettime(CLOCK_REALTIME, &now);
@@ -264,12 +249,22 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv)
       fprintf(stderr, "Engine startup failed.\n");
       return ENGINE_ERROR;
     }
+    int version = 0;
+    uint32_t trace_seed = 0;
+    if (simulate || record) {
+      version = game_trace_format(state->game, &trace_seed);
+      if (version <= 0) {
+        fprintf(stderr, "This game does not support recording or replay.\n");
+        shutdown_engine(state);
+        return ENGINE_ERROR;
+      }
+    }
     if (simulate) {
-      trace_begin(&state->trace, stdout, "replay", seed);
+      trace_begin(&state->trace, stdout, "replay", version, trace_seed);
 #ifdef TITAN_HOT
       observe_build(state, engine_fd, 1);
 #endif
-      int result = replay(state, seed);
+      int result = replay(state);
       shutdown_engine(state);
       return result;
     }
@@ -287,7 +282,7 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv)
         shutdown_engine(state);
         return ENGINE_ERROR;
       }
-      trace_begin(&state->trace, file, "observed", seed);
+      trace_begin(&state->trace, file, "observed", version, trace_seed);
     }
     *root = state;
     if (!state->window && isatty(STDIN_FILENO))

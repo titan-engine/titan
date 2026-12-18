@@ -22,7 +22,7 @@ uint64_t game_tick(Game *game, uint64_t step) {
   return game->ticks;
 }
 
-void game_update(Game *game, const GameInput *input, float dt, AudioMixer *audio, GameTrace *trace) {
+void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer *audio, GameTrace *trace) {
   (void)game;
   (void)input;
   (void)dt;
@@ -31,13 +31,19 @@ void game_update(Game *game, const GameInput *input, float dt, AudioMixer *audio
     audio_reset(audio);
 }
 
-// The headless fixture ignores controls with or without the live input API.
-#ifdef TITAN_INPUT_H
-void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer *audio, GameTrace *trace) {
-  (void)input;
-  game_update(game, NULL, dt, audio, trace);
+int game_trace_format(const Game *game, uint32_t *seed) {
+  (void)game;
+  (void)seed;
+  return 0;
 }
-#endif
+
+int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
+  (void)game;
+  (void)line;
+  (void)dt;
+  (void)trace;
+  return 0;
+}
 
 void game_draw(const Game *game, int width, int height) {
   (void)game;

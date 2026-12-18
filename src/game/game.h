@@ -15,13 +15,8 @@
 
 typedef struct Game Game;
 
-typedef struct {
-  int turn, thrust, brake, fire;
-  int pause, restart, focus_lost, new_run, advance;
-  int upgrade; // Number key pressed this step (1-4), zero otherwise.
-} GameInput;
-
-// Borrowed for one update. The engine owns both the stream and the clock.
+// Borrowed for one update. The engine owns the stream and supplies the
+// one-based tick of the row to write. A null file means no recording.
 typedef struct {
   FILE *file;
   uint64_t tick;
@@ -33,7 +28,14 @@ TITAN_API uint64_t game_tick(Game *game, uint64_t step);
 // Live play maps the borrowed snapshot to the same controls replay consumes.
 // Both outputs are optional and borrowed for this step only.
 TITAN_API void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer *audio, GameTrace *trace);
-TITAN_API void game_update(Game *game, const GameInput *input, float dt, AudioMixer *audio, GameTrace *trace);
 TITAN_API void game_draw(const Game *game, int width, int height);
+
+#define TITAN_GAME_REPLAY_API 1
+// Called before the first step. Return a positive output version and set *seed
+// (zero omits it from the header), or return zero to disable both modes.
+TITAN_API int game_trace_format(const Game *game, uint32_t *seed);
+// One borrowed, NUL-terminated input line without LF. Return one after
+// simulating and writing one row, or zero without stepping on invalid input.
+TITAN_API int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace);
 
 #endif
