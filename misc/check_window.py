@@ -27,36 +27,53 @@ def build(work):
                    cwd=work, check=True, timeout=120)
     subprocess.run([cc, "-Wall", "-Wextra", "-shared", "-fPIC", ROOT / "tests/window.c",
                     "-o", "probe.so", "-ldl", "-lm"], cwd=work, check=True, timeout=30)
-    subprocess.run([cc, "-Wall", "-Wextra", "-shared", "-fPIC", ROOT / "tests/dungeon_cursor.c",
-                    "-o", "cursor.so", "-ldl", "-lGL"], cwd=work, check=True, timeout=30)
+    subprocess.run([cc, "-Wall", "-Wextra", "-shared", "-fPIC", "-I.", ROOT / "tests/dungeon_cursor.c",
+                    "-o", "cursor.so", "-ldl", "-lGL", "-lm"], cwd=work, check=True, timeout=30)
 
 
-def play(work, video):
-    hot = work / "build/hot"
+def play(work, video, *, dungeon=False):
+    hot = work / ("build/dungeon/hot" if dungeon else "build/hot")
     libraries = {p.stem.removeprefix("libtitan_"): p for p in hot.glob("libtitan_*.so")}
-    env = dict(os.environ, LD_PRELOAD="./probe.so", SDL_VIDEODRIVER=video, SDL_AUDIODRIVER="dummy")
-    command = [hot / "titan", "--play", "--record", "run.jsonl", "--seed", "42"]
+    probe = "./cursor.so" if dungeon else "./probe.so"
+    env = dict(os.environ, LD_PRELOAD=probe, SDL_VIDEODRIVER=video, SDL_AUDIODRIVER="dummy")
+    command = [hot / "titan", "--play"]
+    bad = {"audio": work / "build/hot/test/audio_schema.so"}
+    if dungeon:
+        swaps = [{"game": libraries["game"]}, {"engine": libraries["engine"]}]
+        # The second engine must not go live until we repair the audio image.
+        bad["engine"] = libraries["engine"]
+    else:
+        command.extend(["--record", "run.jsonl", "--seed", "42"])
+        swaps = [libraries]
+    shutil.copy(libraries["audio"], work / "good.so")
     with (work / "game.log").open("w+") as log, subprocess.Popen(
             command, cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=log, bufsize=0) as game:
-        def checkpoint():
+        def checkpoint(expected):
             if not select.select([game.stdout], [], [], 15)[0]:
                 sys.exit("Timed out waiting for rendered frames and non-silent audio")
             if game.stdout.read(1) != b">":
                 sys.exit("Game exited before the next window checkpoint")
+            # All images live in one directory. Even after rename, maps tells
+            # us which inodes are actually loaded, including any leaked images.
+            maps = Path(f"/proc/{game.pid}/maps").read_bytes().splitlines()
+            live = {int(line.split()[4]) for line in maps
+                    if line.rsplit(b"/", 1)[-1].startswith(b"libtitan_")}
+            if live != expected:
+                sys.exit(f"{hot}: expected live image inodes {expected}, got {live}")
 
         try:
-            # Replace every image, reject incompatible audio, then recover with good audio.
-            shutil.copy(libraries["audio"], work / "good.so")
-            for replacements in (libraries, {"audio": hot / "test/audio_schema.so"},
-                                 {"audio": work / "good.so"}):
-                checkpoint()
+            expected = {p.stat().st_ino for p in libraries.values()}
+            checkpoint(expected)
+            for replacements in (*swaps, bad, {"audio": work / "good.so"}):
                 for name, source in replacements.items():
                     shutil.copy(source, work / "candidate")
                     (work / "candidate").replace(libraries[name])
                 publish(hot / "titan.ready", libraries.values())
+                if replacements is not bad:
+                    expected = {p.stat().st_ino for p in libraries.values()}
                 game.stdin.write(b"r")
-            checkpoint()
+                checkpoint(expected)
             closed, _ = game.communicate(b"q", timeout=10)
         finally:
             if game.poll() is None:
@@ -72,7 +89,10 @@ def play(work, video):
         if messages.count("Reload rejected") != 1 or "audio: incompatible" not in messages:
             sys.exit("Expected exactly one incompatible audio rejection")
 
-    check_recording(work / "run.jsonl", set(libraries))
+    if dungeon:
+        print("Dungeon crosshair, pause, pointer focus, movement, audio, reload and rollback: OK")
+    else:
+        check_recording(work / "run.jsonl", set(libraries))
 
 
 def check_recording(path, modules):
@@ -111,6 +131,4 @@ if __name__ == "__main__":
         directory = Path(temp)
         build(directory)
         play(directory, args.video)
-        env = dict(os.environ, LD_PRELOAD="./cursor.so", SDL_VIDEODRIVER=args.video, SDL_AUDIODRIVER="dummy")
-        subprocess.run(["build/dungeon/hot/titan", "--play"], cwd=directory, env=env, check=True, timeout=15)
-        print("Dungeon crosshair, pause and pointer focus: OK")
+        play(directory, args.video, dungeon=True)

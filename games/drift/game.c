@@ -13,6 +13,10 @@ struct Game {
   Flight flight;
 };
 
+const char *game_title(void) {
+  return "Drift Salvage";
+}
+
 Game *game_create(const TitanAllocator *allocator, uint32_t seed) {
   Game *game = allocator->allocate(sizeof(*game));
   if (!game)

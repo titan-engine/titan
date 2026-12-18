@@ -122,6 +122,8 @@ static void observe_build(EngineState *state, int engine_fd, int accepted) {
     }
   }
 #endif
+  if (accepted && state->window && state->live_engine_fd >= 0)
+    window_refresh_title(state->window);
   state->live_engine_fd = engine_fd;
   FILE *out = state->trace.file;
   if (!out || !accepted)

@@ -82,6 +82,11 @@ static void check_profile(SDL_Window *window) {
 }
 
 void SDL_GL_SwapWindow(SDL_Window *window) {
+  // Simulate a stale title. It should survive ordinary frames but not the full reload.
+  const char *expected = frame && !stage ? "Old title" : "Drift Salvage";
+  check(!SDL_strcmp(SDL_GetWindowTitle(window), expected), "unexpected window title");
+  if (!frame)
+    SDL_SetWindowTitle(window, "Old title");
   if (!context)
     context = SDL_GL_GetCurrentContext();
   check(context && SDL_GL_GetCurrentContext() == context && SDL_GL_GetCurrentWindow() == window,

@@ -2,7 +2,6 @@
 // painter's order. Only the reliefs need height; the aiming plane stays flat.
 #include "presentation.h"
 #include "src/draw.h"
-#include "src/viewport.h"
 
 #define INK    0x0b0c1c
 #define IVORY  0xfff3cf
@@ -19,8 +18,7 @@ static void rect(float x, float y, float w, float h, unsigned color) {
 static void diamond(float x, float y, float w, float h, unsigned color) {
   draw_tint(color, 1);
   glBegin(GL_QUADS);
-  glVertex2f(x-w, y); glVertex2f(x, y+h);
-  glVertex2f(x+w, y); glVertex2f(x, y-h);
+  draw_diamond_quad(x, y, w, h);
   glEnd();
 }
 
@@ -50,12 +48,6 @@ static void stone(float x, float y, float rx, float ry, float peak, float height
   }
   glEnd();
   glDisable(GL_LIGHTING);
-}
-
-static void face(Vec2 p, Vec2 dir) {
-  glPushMatrix();
-  glTranslatef(p.x, p.y, 0);
-  glRotatef(atan2f(dir.y, dir.x) * (360 / TITAN_TAU), 0, 0, 1);
 }
 
 static void compass(float radius, unsigned bright, unsigned dark) {
@@ -220,7 +212,7 @@ static void warning(const RoomEnemy *e) {
   Vec2 side = v2(-e->aim.y, e->aim.x);
   for (int j = -1; j <= 1; j++) {
     Vec2 dir = v2_add_scaled(e->aim, side, j*0.24f);
-    face(e->pos, dir);
+    draw_push_facing(e->pos, dir);
     dir = v2_scale(dir, 1 / v2_len(dir));
     draw_tint(0xff834a, 0.36f+0.57f*charge);
     glBegin(GL_QUADS);
@@ -239,7 +231,7 @@ static void warning(const RoomEnemy *e) {
 static void enemy(const RoomEnemy *e) {
   if (!e->hp && !e->flash)
     return;
-  face(e->pos, e->aim);
+  draw_push_facing(e->pos, e->aim);
   float flash = e->flash / 10.0f;
   if (e->hp) {
     draw_glow(0, 0, 0.92f, INK, 1);
@@ -276,7 +268,7 @@ static void enemy(const RoomEnemy *e) {
 }
 
 static void player(const Room *room, float time) {
-  face(room->player, room->aim);
+  draw_push_facing(room->player, room->aim);
   float cast = (float)room->cooldown / ROOM_FIRE_TICKS;
   int hurt = room->invulnerable > ROOM_INVULNERABLE_TICKS-16;
   draw_glow(0, 0, 1.52f, hurt ? FLAME : 0x17bbea, 0.52f);
@@ -325,7 +317,7 @@ void dungeon_crosshair(Vec2 target) {
 }
 
 static void shot(const RoomShot *s) {
-  face(s->pos, s->velocity);
+  draw_push_facing(s->pos, s->velocity);
   if (s->hostile) {
     draw_glow(0, 0, 0.75f, 0xff2b10, 0.88f);
     ring(0, 0, 0.21f, 0.21f, 0xff4623, 1);
@@ -376,17 +368,10 @@ static void hud(const Room *room, int paused) {
 }
 
 void dungeon_draw(const Room *room, int width, int height, int paused) {
-  float scale = viewport_scale(width, height, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT);
-  if (!scale)
+  if (!draw_ortho(width, height, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT, -4, 4))
     return;
-  glViewport(0, 0, width, height);
   glClearColor(0.033f, 0.030f, 0.078f, 1);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-  glMatrixMode(GL_PROJECTION);
-  glLoadIdentity();
-  glOrtho(-width/(2*scale), width/(2*scale), -height/(2*scale), height/(2*scale), -4, 4);
-  glMatrixMode(GL_MODELVIEW);
-  glLoadIdentity();
   glDisable(GL_DEPTH_TEST);
   glDisable(GL_LIGHTING);
   glEnable(GL_BLEND);

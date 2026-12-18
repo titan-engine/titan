@@ -14,13 +14,37 @@ static int viewport(void) {
   CHECK(viewport_scale(1920, 900, w, h) == 50);
   CHECK(viewport_scale(700, 900, w, h) == 25);
   CHECK(viewport_scale(1280, 800, 32, 20) == 40);
+
+  // Extra space goes on the unconstrained axis, not into stretching the scene.
+  Vec2 half = viewport_half_extents(1920, 900, w, h);
+  CHECK(half.x == 19.2f && half.y == 9);
+  half = viewport_half_extents(700, 900, w, h);
+  CHECK(half.x == 14 && half.y == 18);
+  half = viewport_half_extents(1280, 800, 32, 20);
+  CHECK(half.x == 16 && half.y == 10);
+
   Vec2 p = viewport_world(1920, 900, w, h, v2(360, 100));
   CHECK(p.x == -ROOM_X && p.y == ROOM_Y);
   p = viewport_world(700, 900, w, h, v2(350, 575));
   CHECK(p.x == 0 && p.y == -5);
   p = viewport_world(701, 501, w, h, v2(350.5f, 250.5f));
   CHECK(p.x == 0 && p.y == 0);
+
+  // Project an aim point back to its pixel on an odd-sized drawable and at 2x DPI.
+  Vec2 aim = viewport_world(701, 501, w, h, v2(123, 345));
+  for (int dpi = 1; dpi <= 2; dpi++) {
+    int width = 701*dpi, height = 501*dpi;
+    half = viewport_half_extents(width, height, w, h);
+    Vec2 pixel = v2(123*dpi, 345*dpi);
+    p = viewport_world(width, height, w, h, pixel);
+    CHECK(p.x == aim.x && p.y == aim.y);
+    CHECK(fabsf((1 + p.x/half.x)*width*0.5f - pixel.x) < 0.001f);
+    CHECK(fabsf((1 - p.y/half.y)*height*0.5f - pixel.y) < 0.001f);
+  }
+
   CHECK(!viewport_scale(-1, 900, w, h) && !viewport_scale(700, 900, w, 0));
+  half = viewport_half_extents(0, 900, w, h);
+  CHECK(half.x == 0 && half.y == 0);
   p = viewport_world(700, 0, w, h, v2(1, 2));
   CHECK(p.x == 0 && p.y == 0);
   return 0;
