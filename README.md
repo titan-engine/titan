@@ -42,11 +42,30 @@ Break asteroids with the ship's guns and fly near the glowing cores to pull them
 
 Let go of thrust to coast. The ship keeps drifting even as you turn; releasing the turn key fires counter-thrusters to steady the nose. Hold **S** to brake in the direction opposite your drift, regardless of where you're aiming. Braking takes priority over thrust.
 
-Try changing `ENGINE_FORCE`, `TURN_ACCEL`, `COUNTER_TORQUE`, `COAST_DRAG` or `BRAKE_FORCE` in [flight.c](src/game/flight.c) while playing. [window.c](src/engine/window.c) keeps the SDL window, OpenGL context and 120 Hz simulation clock alive across swaps. [render.c](src/game/render.c) draws the prototype directly using OpenGL; it isn't a general-purpose renderer.
+Try changing `ENGINE_FORCE`, `TURN_ACCEL`, `COUNTER_TORQUE`, `COAST_DRAG` or `BRAKE_FORCE` in [flight.c](src/game/flight.c) while playing. [window.c](src/engine/window.c) keeps the SDL window, OpenGL context and 120 Hz simulation clock alive across swaps. [render.c](src/game/render.c) draws the prototype with the immediate-mode OpenGL helpers in [draw.h](src/draw.h).
 
 ### Sound
 
 The thruster sound follows actual engine and maneuvering jet output. Guns, hits, explosions, hull damage and salvage pickups use synthesized effects. Tweak the cues in [sound.c](src/game/sound.c) or the stereo mixer in [audio.c](src/audio/audio.c) while playing. No sound files or additional packages are needed. If SDL can't open an output device, the game continues silently. `ninja check` mixes samples offline without opening a device.
+
+## Record and compare a flight
+
+```sh
+./watch.py --play --record build/flight.jsonl        # fly, then Q to finish
+./replay.py events build/flight.jsonl                # timed JSON lines
+./replay.py view build/flight.jsonl build/flight.html
+
+# After editing the simulation:
+ninja hot
+./replay.py run build/flight.jsonl build/after.jsonl
+./replay.py view build/flight.jsonl build/compare.html --compare build/after.jsonl
+```
+
+Open the HTML file locally. Jump to an input change, ignition, gunshot, rock hit or destruction, wall bounce, ship/rock contact, hull loss, pickup or build change. Scrub or step one tick at a time. Solid and dashed trails show the second before and after the selected tick. The two colors compare runs with identical inputs. No server, network or Python packages required. Use new output paths; the tools refuse to overwrite files. Short captures work best (roughly 5 MB/minute per run; the HTML loads all steps).
+
+`--play --record FILE` works directly on all three executables. It records **consumed game controls**, not keystrokes or video. Trace v1 starts with a JSON header (`source` is `observed` or `replay`). Each step row contains the seven `GameInput` fields and the resulting ship state, phase, rocks (`[x,y,radius,hp]` by slot) and events. `tick` counts completed 120 Hz steps, including idle, pause and restart. Input in row N applied at N−1; events and telemetry are at N. `events` reports both on that clock, in ticks and seconds. With the tuning from `b9c2a11`, the scripted test in [misc/test_replay.py](misc/test_replay.py) releases thrust at 144, bounces at 168 and loses hull at 210. This is a test case, not a player recording.
+
+`run` drives the native simulation headlessly from its normal reset, with only the recorded inputs. It uses `build/hot/titan` by default (override with `--exe build/static/titan`) and does not reload during replay. Hot traces mark the live engine, game, physics and audio images at startup and after accepted swaps using device, inode and modification time. These markers don't archive code. A single-build replay cannot reconstruct a sequence of swaps, and different reset conditions, tuning, compilers or floating-point behavior can cause divergence. Keep the observed file as the original outcome. Restart Titan once when upgrading from a pre-recorder build: the module APIs and engine state version changed.
 
 ## Optional rebuild on save
 
@@ -68,7 +87,7 @@ The watcher uses only Python's standard library. It watches C sources and header
 
 With `./watch.py --run`, skip the manual Ninja commands above. The hot engine checks `build/hot/titan.ready` between ticks and every 100 ms while idle. Ninja replaces that manifest only after the whole hot target links. Titan checks the exact libraries listed there and validates all replacements before switching any of them. A failed build, stale manifest or incompatible candidate leaves the running code and state intact. Fix the issue and rebuild to retry. Changes to the permanent bootstrap require a restart.
 
-Without `--play`, all modes accept `tick` or an empty line to advance and `quit`, `q` or EOF to exit. For manual testing, `r physics`, `r game`, `r audio` and `r engine` (`r` alone) still load individual files directly, bypassing the publication check. `reload` also works in place of `r`. `ninja check` exercises both paths in private copies.
+With no arguments, all modes accept `tick` or an empty line to advance and `quit`, `q` or EOF to exit. For manual testing, `r physics`, `r game`, `r audio` and `r engine` (`r` alone) still load individual files directly, bypassing the publication check. `reload` also works in place of `r`. `ninja check` exercises both paths in private copies.
 
 ## Instance ownership
 

@@ -15,7 +15,9 @@ typedef struct {
   float x, y, vx, vy, radius;
 } Body2D;
 
-TITAN_API void physics_move(Body2D *body, float dt, float half_width, float half_height);
+// Return the boundaries that actually reflected this body (possibly two).
+enum { WALL_LEFT = 1, WALL_RIGHT = 2, WALL_BOTTOM = 4, WALL_TOP = 8 };
+TITAN_API int physics_move(Body2D *body, float dt, float half_width, float half_height);
 TITAN_API int physics_contact(Body2D *a, Body2D *b);
 
 TITAN_API PhysicsWorld *physics_create(const TitanAllocator *allocator);

@@ -32,7 +32,7 @@ uint64_t game_tick(Game *game, uint64_t step) {
   return physics_step(game->world, step * GAME_SPEED);
 }
 
-void game_update(Game *game, const GameInput *input, float dt, AudioMixer *audio) {
+void game_update(Game *game, const GameInput *input, float dt, AudioMixer *audio, GameTrace *trace) {
   enum Phase before = game->flight.phase;
   FlightEvents events = flight_update(&game->flight, input, dt);
   if (audio) {
@@ -40,6 +40,8 @@ void game_update(Game *game, const GameInput *input, float dt, AudioMixer *audio
       audio_reset(audio);
     flight_sound(audio, &game->flight, events);
   }
+  if (trace && trace->file)
+    flight_record(trace, input, &game->flight, events);
 }
 
 void game_draw(const Game *game, int width, int height) {

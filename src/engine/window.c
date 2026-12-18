@@ -106,7 +106,7 @@ fail:
   return NULL;
 }
 
-int window_frame(Window *window, Game *game) {
+int window_frame(Window *window, Game *game, GameTrace *trace) {
   GameInput *input = &window->input;
   SDL_Event event;
   while (SDL_PollEvent(&event)) {
@@ -140,13 +140,13 @@ int window_frame(Window *window, Game *game) {
 
   // Bound catch-up after a debugger stop or a slow reload. Edge-triggered
   // input stays pending until the first simulation step that consumes it.
-  const double step = 1.0 / 120;
+  const double step = 1.0 / GAME_HZ;
   Uint64 now = SDL_GetPerformanceCounter();
   double elapsed = (double)(now - window->last) / SDL_GetPerformanceFrequency();
   window->last = now;
   window->accumulator += elapsed < 0.1 ? elapsed : 0.1;
   while (window->accumulator >= step) {
-    game_update(game, input, (float)step, window->muted ? NULL : window->mixer);
+    game_update(game, input, (float)step, window->muted ? NULL : window->mixer, trace);
     input->restart = input->pause = input->focus_lost = 0;
     input->fire = keys[SDL_SCANCODE_SPACE];
     window->accumulator -= step;

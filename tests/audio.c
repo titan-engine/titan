@@ -82,13 +82,27 @@ int main(void) {
 
   Game *game = game_create(&allocator);
   CHECK(game);
-  game_update(game, &(GameInput){.restart=1}, 1.0f/120, m);
+  const float dt = 1.0f/GAME_HZ;
+  game_update(game, &(GameInput){.restart=1}, dt, m, NULL);
   CHECK(energy(m) == 0);
-  game_update(game, &(GameInput){.fire=1}, 1.0f/120, m);
-  CHECK(energy(m) > 0);
-  game_update(game, &(GameInput){.pause=1}, 1.0f/120, m);
+
+  // Recording and audio consume the same shot. Replay without a mixer must
+  // produce the same events and telemetry, not a second simulation step.
+  GameTrace trace = {.file = tmpfile()};
+  CHECK(trace.file);
+  GameInput fire = {.fire=1};
+  game_update(game, &fire, dt, m, &trace);
+  CHECK(energy(m) > 0 && trace.tick == 1);
+  game_update(game, &(GameInput){.pause=1}, dt, m, NULL);
   CHECK(energy(m) == 0);
-  game_update(game, &(GameInput){.restart=1}, 1.0f/120, NULL);
+  game_update(game, &(GameInput){.restart=1}, dt, NULL, NULL);
+  trace.tick = 0;
+  game_update(game, &fire, dt, NULL, &trace);
+  rewind(trace.file);
+  char live[4096], replay[4096];
+  CHECK(fgets(live, sizeof(live), trace.file) && fgets(replay, sizeof(replay), trace.file));
+  CHECK(strstr(live, "\"kind\":\"fire\"") && !strcmp(live, replay));
+  fclose(trace.file);
   game_destroy(game, &allocator);
   audio_destroy(m, &allocator);
   return 0;

@@ -1,0 +1,62 @@
+#include "flight.h"
+
+#include <inttypes.h>
+#include <limits.h>
+
+_Static_assert(ROCKS <= sizeof(unsigned) * CHAR_BIT, "FlightEvents masks too small");
+
+// One JSON line per consumed input, including idle, paused and restart steps.
+// Nine significant digits round-trip a float; no raw C layouts go on disk.
+void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, FlightEvents events) {
+  static const char *const phases[] = {"ready", "flying", "paused", "lost", "recovered"};
+  FILE *out = trace->file;
+  fprintf(out, "{\"tick\":%" PRIu64 ",\"input\":{\"turn\":%d,\"thrust\":%d,\"brake\":%d,\"fire\":%d,"
+               "\"pause\":%d,\"restart\":%d,\"focus_lost\":%d},",
+          ++trace->tick, input->turn, input->thrust, input->brake, input->fire,
+          input->pause, input->restart, input->focus_lost);
+  fprintf(out, "\"phase\":\"%s\",\"x\":%.9g,\"y\":%.9g,\"vx\":%.9g,\"vy\":%.9g,\"heading\":%.9g,"
+               "\"yaw_rate\":%.9g,\"thrust\":%.9g,\"shield\":%.9g,\"hull\":%d,\"cargo\":%d,"
+               "\"field\":[%.9g,%.9g],\"radius\":%.9g,\"rocks\":[",
+          phases[f->phase], f->ship.x, f->ship.y, f->ship.vx, f->ship.vy, f->heading,
+          f->yaw_rate, f->thrust, f->shield, f->hull, f->cargo, FIELD_X, FIELD_Y, f->ship.radius);
+  for (int i = 0; i < ROCKS; i++) {
+    const Rock *rock = &f->rocks[i];
+    fprintf(out, "%s[%.9g,%.9g,%.9g,%d]", i ? "," : "", rock->body.x, rock->body.y,
+            rock->body.radius, rock->hp);
+  }
+  fputs("],\"events\":[", out);
+  const char *sep = "";
+  if (events.ignited) {
+    fputs("{\"kind\":\"ignition\"}", out);
+    sep = ",";
+  }
+  if (events.fired) {
+    fprintf(out, "%s{\"kind\":\"fire\"}", sep);
+    sep = ",";
+  }
+  static const struct { int bit; const char *name; } walls[] = {
+    {WALL_LEFT, "left"}, {WALL_RIGHT, "right"}, {WALL_BOTTOM, "bottom"}, {WALL_TOP, "top"}
+  };
+  for (int i = 0; i < 4; i++) {
+    if (events.walls & walls[i].bit) {
+      fprintf(out, "%s{\"kind\":\"bounce\",\"wall\":\"%s\"}", sep, walls[i].name);
+      sep = ",";
+    }
+  }
+  for (int i = 0; i < ROCKS; i++) {
+    unsigned bit = 1u << i;
+    if ((events.hits | events.destroyed) & bit) {
+      fprintf(out, "%s{\"kind\":\"%s\",\"rock\":%d}", sep,
+              events.destroyed & bit ? "destroyed" : "hit", i);
+      sep = ",";
+    }
+    if ((events.collisions | events.pickups) & bit) {
+      fprintf(out, "%s{\"kind\":\"%s\",\"rock\":%d}", sep,
+              events.pickups & bit ? "pickup" : "collision", i);
+      sep = ",";
+    }
+    if (events.damage & bit)
+      fprintf(out, ",{\"kind\":\"hull_loss\",\"rock\":%d,\"from\":%d,\"to\":%d}", i, f->hull + 1, f->hull);
+  }
+  fputs("]}\n", out);
+}
