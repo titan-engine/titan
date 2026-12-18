@@ -9,7 +9,7 @@
 #define GAME_HZ 120
 
 #ifndef TITAN_GAME_STATE_VERSION
-#define TITAN_GAME_STATE_VERSION 7
+#define TITAN_GAME_STATE_VERSION 8
 #endif
 
 typedef struct Game Game;
@@ -17,6 +17,7 @@ typedef struct Game Game;
 typedef struct {
   int turn, thrust, brake, fire;
   int pause, restart, focus_lost, new_run, advance;
+  int upgrade; // Number key pressed this step (1-4), zero otherwise.
 } GameInput;
 
 // Borrowed for one update. The engine owns both the stream and the clock.

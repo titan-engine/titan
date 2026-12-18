@@ -11,17 +11,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 FIELDS = ("turn", "thrust", "brake", "fire", "pause", "restart", "focus_lost")
 SEEDED_FIELDS = FIELDS + ("new_run", "advance")
+TRACE_FIELDS = {1: FIELDS, 2: SEEDED_FIELDS, 3: SEEDED_FIELDS + ("upgrade",)}
+CHOICES = {"turn": (-1, 0, 1), "upgrade": (0, 1, 2, 3, 4)}
 
 
 def records(path):
     with path.open() as file:
         header = json.loads(file.readline())
-        if header.get("trace") not in (1, 2) or header.get("hz") != 120:
-            raise ValueError(f"{path}: expected Titan trace v1 or v2 at 120 Hz")
-        seeded = header["trace"] == 2
+        if type(header.get("trace")) is not int or header["trace"] not in TRACE_FIELDS or header.get("hz") != 120:
+            raise ValueError(f"{path}: expected Titan trace v1, v2 or v3 at 120 Hz")
+        seeded = header["trace"] >= 2
         if seeded and (type(header.get("seed")) is not int or not 1 <= header["seed"] <= 0xffffffff):
             raise ValueError(f"{path}: invalid run seed")
-        fields = set(SEEDED_FIELDS if seeded else FIELDS)
+        fields = set(TRACE_FIELDS[header["trace"]])
         yield header
         tick = 0
         for line in file:
@@ -33,7 +35,7 @@ def records(path):
                 tick += 1
                 keys = row["input"]
                 if keys.keys() != fields or any(
-                        type(v) is not int or v not in ((-1, 0, 1) if k == "turn" else (0, 1))
+                        type(v) is not int or v not in CHOICES.get(k, (0, 1))
                         for k, v in keys.items()):
                     raise ValueError(f"{path}: invalid input at step {tick}")
             if row["tick"] != tick:
@@ -67,10 +69,9 @@ def events(rows):
 def run(args, header, rows):
     # Only feed the initial seed and inputs, never captured simulation state.
     command = [args.exe, "--replay"]
-    fields = FIELDS
-    if header["trace"] == 2:
+    fields = TRACE_FIELDS[header["trace"]]
+    if header["trace"] >= 2:
         command += ["--seed", str(header["seed"])]
-        fields = SEEDED_FIELDS
     data = "".join(" ".join(str(r["input"][k]) for k in fields) + "\n" for r in rows if "input" in r)
     with args.output.open("xb") as out:
         subprocess.run(command, input=data.encode(), stdout=out, check=True)
@@ -88,7 +89,11 @@ def view(args):
     runs = [timeline(args.trace)]
     if args.compare:
         runs.append(timeline(args.compare))
-        if [s["input"] for s in runs[0]["steps"]] != [s["input"] for s in runs[1]["steps"]]:
+        # A v2 source replayed on a v3 build has an explicit idle upgrade key.
+        first, second = (run["steps"] for run in runs)
+        if len(first) != len(second) or any(
+                {"upgrade": 0, **a["input"]} != {"upgrade": 0, **b["input"]}
+                for a, b in zip(first, second)):
             raise ValueError("cannot overlay runs with different inputs or lengths")
     template = (ROOT / "misc/replay.html").read_text()
     payload = json.dumps(runs, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")

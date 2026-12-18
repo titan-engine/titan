@@ -32,7 +32,7 @@ static int bind_import(const Image *image, const char *symbol, uint64_t abi, con
 
 // Bump for incompatible changes, even when sizeof(EngineState) is unchanged.
 #ifndef ENGINE_STATE_VERSION
-#define ENGINE_STATE_VERSION 7
+#define ENGINE_STATE_VERSION 8
 #endif
 
 // This prefix stays readable across all engine state versions.
@@ -87,7 +87,7 @@ static void trace_begin(GameTrace *trace, FILE *file, const char *source, uint32
 #endif
   trace->file = file;
   if (seed)
-    fprintf(file, "{\"trace\":2,\"seed\":%" PRIu32 ",", seed);
+    fprintf(file, "{\"trace\":3,\"seed\":%" PRIu32 ",", seed);
   else
     fputs("{\"trace\":1,", file);
   fprintf(file, "\"hz\":%d,\"source\":\"%s\",\"mode\":\"%s\"}\n", GAME_HZ, source, mode);
@@ -128,10 +128,16 @@ static int replay(EngineState *state, uint32_t seed) {
       int tail = 0;
       fields += sscanf(line + used, "%1d %1d %n", &i.new_run, &i.advance, &tail);
       used += tail;
+      // Seeded v2 inputs have no upgrade key. Leave it at zero.
+      if (line[used]) {
+        tail = 0;
+        sscanf(line + used, "%1d %n", &i.upgrade, &tail);
+        used += tail;
+      }
     }
     if (fields != (seed ? 9 : 7) || line[used] || !strchr(line, '\n') ||
-        i.turn < -1 || i.turn > 1 || (i.thrust | i.brake | i.fire | i.pause | i.restart |
-                                     i.focus_lost | i.new_run | i.advance) > 1) {
+        i.upgrade < 0 || i.upgrade > 4 || i.turn < -1 || i.turn > 1 ||
+        (i.thrust | i.brake | i.fire | i.pause | i.restart | i.focus_lost | i.new_run | i.advance) > 1) {
       fprintf(stderr, "Invalid replay input at tick %" PRIu64 "\n", state->trace.tick);
       return ENGINE_ERROR;
     }

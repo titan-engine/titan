@@ -25,6 +25,8 @@ enum { SECTORS = 5, ROCKS = 14, ROCK_SLOTS = ROCKS * 4, SHOTS = 24, SPARKS = 192
 enum RockKind { STONE, LARGE, RICH, FRAGMENT };
 #define FRAGMENT_GRACE 0.35f
 enum Phase { READY, FLYING, PAUSED, LOST, RECOVERED };
+// Number keys and replay IDs. Installed equipment uses one bit per ID.
+enum Upgrade { NONE, ARMOR, TRACTOR, CANNON, JETS, UPGRADE_COUNT };
 
 typedef struct {
   Body2D body;
@@ -47,7 +49,9 @@ typedef struct {
   int hull, cargo, rich_cargo, next_spark;
   uint32_t seed, effects_rng;
   int sector, rock_count;
-  int previous_score; // Completed sectors only. Retrying never duplicates points.
+  int previous_score; // Bank on sector entry, after purchases.
+  unsigned upgrades;
+  int selected; // Pending choice at the carrier. Enter commits it.
   Rock rocks[ROCK_SLOTS]; // hp > 0: solid, 0: exposed core, -1: gone
   Particle shots[SHOTS], sparks[SPARKS];
 } Flight;
@@ -56,6 +60,7 @@ typedef struct {
 typedef struct {
   int fired, ignited, walls;
   int bay_opened, too_fast, docked;
+  int purchased, selection_changed;
   float approach_speed;
   uint64_t hits, destroyed, collisions, damage, pickups;
 } FlightEvents;
@@ -74,6 +79,27 @@ static inline int flight_haul(const Flight *f) {
 
 static inline int flight_score(const Flight *f) {
   return f->previous_score + (f->phase == RECOVERED ? flight_haul(f) : 0);
+}
+
+static inline int upgrade_price(int id) {
+  static const int prices[UPGRADE_COUNT] = {[ARMOR]=1000, [TRACTOR]=600, [CANNON]=850, [JETS]=600};
+  return prices[id];
+}
+
+static inline int installed(const Flight *f, int id) {
+  return (f->upgrades >> (id-1)) & 1u;
+}
+
+static inline int can_buy(const Flight *f, int id) {
+  return id > NONE && id < UPGRADE_COUNT && !installed(f, id) && upgrade_price(id) <= flight_score(f);
+}
+
+static inline int hull_capacity(const Flight *f) {
+  return HULL + installed(f, ARMOR);
+}
+
+static inline float tractor_range(const Flight *f) {
+  return installed(f, TRACTOR) ? 4.3f : TRACTOR_RANGE;
 }
 
 // Seed zero preserves the original, hand-placed field for v1 recordings.

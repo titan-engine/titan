@@ -26,12 +26,14 @@ const colors = ['#76dfd4', '#ffb17a'];
 const slider = document.querySelector('input'), jump = document.querySelector('#jump');
 const ctx = document.querySelector('canvas').getContext('2d');
 const hz = runs[0].hz;
+const upgrades = ['hull','tractor','cannon','jets'];
 slider.max = runs[0].steps.length;
 function label(e) {
   if (e.kind === 'input') return Object.entries(e.changes).map(([k,v]) => `${k}=${v}`).join(' ');
   if (e.kind === 'build') return 'build: ' + e.changed.join(', ');
   if (e.kind === 'bounce') return `bounce / ${e.wall}`;
   if (e.kind === 'hull_loss') return `hull ${e.from} → ${e.to}`;
+  if (e.kind === 'upgrade') return `installed ${upgrades[e.id-1]} / ${e.cost} pts · bank ${e.bank}`;
   if (e.kind === 'fracture') return `rock ${e.rock} / ${e.pieces} fragments`;
   if (e.kind === 'mineral_bonus') return `rich core ${e.rock} / +${e.points} pts`;
   if (e.kind === 'too_fast') return `too fast / speed ${e.speed.toFixed(2)}`;
@@ -96,13 +98,15 @@ function draw(run, i, tick) {
   line.textContent = `${i?'B':'A'} · ${run.name} (${run.source}, ${run.mode}) · ${field} · ${s.phase} · hull ${s.hull} · cargo ${s.cargo} · shield ${f(s.shield)}s\n` +
     `    xy ${f(s.x)}, ${f(s.y)} · velocity ${f(s.vx)}, ${f(s.vy)} · speed ${f(v)} · thrust ${f(s.thrust)} · yaw ${f(s.yaw_rate)} rad/s`;
   if (s.dock) line.textContent += `\n    bay ${s.dock.open?'open':'locked'} · max speed ${f(s.dock.speed_limit)} · haul ${s.haul} · bank ${s.bank}`;
+  if (s.upgrades) line.textContent += ` · installed ${upgrades.filter((_,idx)=>s.upgrades & (1<<idx)).join(', ')}`;
+  if (s.selected) line.textContent += ` · selected ${upgrades[s.selected-1]}`;
   document.querySelector('#info').append(line);
 }
 function show(t) {
   slider.value = t;
   const tick = +slider.value;
   document.querySelector('#time').textContent = `#${tick}/${slider.max} · ${(tick/hz).toFixed(3)}s`;
-  const keys = s => !s ? 'end' : Object.entries(s.input).filter(([,v])=>v).map(([k,v])=>k==='turn'?(v>0?'left':'right'):k).join(' + ') || 'none';
+  const keys = s => !s ? 'end' : Object.entries(s.input).filter(([,v])=>v).map(([k,v])=>k==='turn'?(v>0?'left':'right'):k==='upgrade'?`upgrade ${v}`:k).join(' + ') || 'none';
   const steps = runs[0].steps;
   document.querySelector('#info').textContent = `Input: ${keys(steps[tick-1])} → ${keys(steps[tick])}   ${marks.filter(m=>m.tick===tick).map(m=>m.text).join(' / ')}`;
   ctx.clearRect(0,0,1550,840);

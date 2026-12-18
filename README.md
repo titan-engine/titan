@@ -35,7 +35,7 @@ The first six cores are worth 100 points each. Each extra core is worth 250. Wat
 - **Violet** asteroids release three fragments and a violet core worth **200 additional points**. It still counts as one core.
 - **Red fragments** can damage your hull after a brief 0.35-second grace period. Clear them with one shot. They never drop cores or split again.
 
-Try `./watch.py --play --seed 86` and hold **W + Space** to break a violet asteroid straight ahead. Your **haul** is at risk until you dock: lose all four hull points and you lose the haul, but your **bank** from previous sectors stays safe. Retrying a completed sector replaces that sector's payout. Starting a new run resets the bank.
+Try `./watch.py --play --seed 86` and hold **W + Space** to break a violet asteroid straight ahead. Your **haul** is at risk until you dock: lose your hull and you lose the haul, but your **bank** from previous sectors stays safe. Retrying a completed sector replaces that sector's payout. Starting a new run resets the bank.
 
 Each launch picks a new run seed, shown below the sector number. To play the same sequence of fields again, use `./watch.py --play --seed 42` or `./build/hot/titan --play --seed 42`, substituting any seed from 1 to 4294967295. The seed and sector determine the layout, not how you flew the previous sector.
 
@@ -48,13 +48,27 @@ Each launch picks a new run seed, shown below the sector number. To play the sam
 | Esc or P | Pause / resume |
 | R | Retry this sector with its original layout |
 | N | New seed, back to sector one |
-| Enter | Advance after clearing a sector |
+| 1–4 | Select a shipyard upgrade after docking, or press again to deselect |
+| Enter | Launch the next sector and buy the selected upgrade, if any |
 | M | Mute / unmute |
 | Q | Quit |
 
 Let go of thrust to coast. The ship keeps drifting even as you turn; releasing the turn key fires counter-thrusters to steady the nose. Hold **S** to brake in the direction opposite your drift, regardless of where you're aiming. Braking takes priority over thrust.
 
 Try changing `ENGINE_FORCE`, `TURN_ACCEL`, `COUNTER_TORQUE`, `COAST_DRAG` or `BRAKE_FORCE` in [flight.c](src/game/flight.c) while playing. [window.c](src/engine/window.c) keeps the SDL window, OpenGL context and 120 Hz simulation clock alive across swaps. [render.c](src/game/render.c) draws the prototype with the immediate-mode OpenGL helpers in [draw.h](src/draw.h).
+
+### Shipyard
+
+After docking in sectors 1–4, wait for the clamps to close to see the shipyard. Pick one affordable part, or press **Enter** without a selection to save your points. The shipyard previews the bank balance after purchase. You pay only when you launch. Pause to check installed parts.
+
+| Key | Upgrade | Cost | Effect |
+| --- | --- | ---: | --- |
+| 1 | Reinforced hull | 1,000 | Five hull points instead of four |
+| 2 | Improved tractor | 600 | Pull cores from 4.3 units away instead of 3.6 |
+| 3 | Rapid cannon | 850 | 20% shorter firing cooldown |
+| 4 | Maneuvering jets | 600 | 20% stronger braking |
+
+Each part can be bought once per run. **R** restores the bank and equipment you started this sector with, discarding any pending purchase. **N** starts a fresh run without upgrades.
 
 ### Sound
 
@@ -73,11 +87,11 @@ ninja hot
 ./replay.py view build/flight.jsonl build/compare.html --compare build/after.jsonl
 ```
 
-Open the HTML file locally. Jump to an input change, ignition, gunshot, rock hit or destruction, fracture, wall bounce, ship/rock contact, hull loss, pickup, mineral bonus, bay opening, fast approach, docking or build change. Scrub or step one tick at a time. Solid and dashed trails show the second before and after the selected tick. The two colors compare runs with identical inputs. No server, network or Python packages required. Use new output paths; the tools refuse to overwrite files. Short captures work best (roughly 5 MB/minute per run; the HTML loads all steps).
+Open the HTML file locally. Jump to an input change, ignition, gunshot, rock hit or destruction, fracture, wall bounce, ship/rock contact, hull loss, pickup, mineral bonus, bay opening, fast approach, docking, upgrade purchase or build change. Scrub or step one tick at a time. Solid and dashed trails show the second before and after the selected tick. The two colors compare runs with identical inputs. No server, network or Python packages required. Use new output paths; the tools refuse to overwrite files. Short captures work best (roughly 5 MB/minute per run; the HTML loads all steps).
 
-`--play --record FILE` works directly on all three executables. It records **consumed game controls**, not keystrokes or video. Trace v2 starts with the initial seed and source (`observed` or `replay`). Each step row contains the controls (including new run and advance), current seed and sector, ship state, phase, rocks (`[x,y,radius,hp]` by slot, optionally followed by `large`, `rich` or `fragment` and remaining fragment grace in seconds) and events. New traces also show the docking target, speed limit, haul and bank. Replaying a pre-extraction v2 trace applies today's sector layout and extraction rules to its original inputs. V1 recordings still use the original hand-placed field and finish at six cores. `tick` counts completed 120 Hz steps, including idle, pause and restart. Input in row N applied at N−1; events and telemetry are at N. `events` reports both on that clock, in ticks and seconds. With the tuning from `b9c2a11`, the scripted test in [misc/test_replay.py](misc/test_replay.py) releases thrust at 144, bounces at 168 and loses hull at 210. This is a test case, not a player recording.
+`--play --record FILE` works directly on all three executables. It records **consumed game controls**, not keystrokes or video. Trace v3 starts with the initial seed and source (`observed` or `replay`). Each step row contains the controls (including new run, advance and the upgrade key), current seed and sector, ship state, phase, rocks (`[x,y,radius,hp]` by slot, optionally followed by `large`, `rich` or `fragment` and remaining fragment grace in seconds) and events. New traces also show the docking target, speed limit, haul, bank, pending selection and installed upgrades. V2 traces replay with the upgrade key idle, applying today's sector layout and extraction rules to the original inputs. V1 recordings still use the original hand-placed field and finish at six cores. `tick` counts completed 120 Hz steps, including idle, pause and restart. Input in row N applied at N−1; events and telemetry are at N. `events` reports both on that clock, in ticks and seconds. With the tuning from `b9c2a11`, the scripted test in [misc/test_replay.py](misc/test_replay.py) releases thrust at 144, bounces at 168 and loses hull at 210. This is a test case, not a player recording.
 
-`run` drives the native simulation headlessly from its normal reset, with only the initial seed and recorded inputs. It uses `build/hot/titan` by default (override with `--exe build/static/titan`) and does not reload during replay. Hot traces mark the live engine, game, physics and audio images at startup and after accepted swaps using device, inode and modification time. These markers don't archive code. A single-build replay cannot reconstruct a sequence of swaps, and different reset conditions, tuning, compilers or floating-point behavior can cause divergence. Keep the observed file as the original outcome. Restart Titan once when upgrading from a pre-fragment build: the game state layout changed.
+`run` drives the native simulation headlessly from its normal reset, with only the initial seed and recorded inputs. It uses `build/hot/titan` by default (override with `--exe build/static/titan`) and does not reload during replay. Hot traces mark the live engine, game, physics and audio images at startup and after accepted swaps using device, inode and modification time. These markers don't archive code. A single-build replay cannot reconstruct a sequence of swaps, and different reset conditions, tuning, compilers or floating-point behavior can cause divergence. Keep the observed file as the original outcome. Restart Titan once when upgrading from a pre-shipyard build: the game state and controls changed.
 
 ## Optional rebuild on save
 
@@ -124,9 +138,9 @@ Ninja regenerates its graph when the generator changes and tracks C headers thro
 
 ## Continuous integration
 
-[GitHub Actions](.github/workflows/ci.yml) runs `ninja check` on Linux x86-64 and ARM64 for pull requests and pushes to `main`. Every job checks static, dynamic and hot builds, including reload and rollback. GCC and Clang use LTO for static builds. TinyCC runs without LTO. A separate Clang debug job runs AddressSanitizer and UndefinedBehaviorSanitizer.
+[GitHub Actions](.github/workflows/ci.yml) runs `ninja check` on Linux x86-64 and ARM64 for pull requests and pushes to `main`. Eight compiler jobs check static, dynamic and hot builds, including reload and rollback. GCC and Clang use LTO for static builds. TinyCC runs without LTO. A separate Clang debug job runs AddressSanitizer and UndefinedBehaviorSanitizer.
 
-To exercise the window, audio device and hot swaps together, run `python3 -m misc.check_window`. This [offscreen Linux smoke test](tests/window.md) uses a private build and doesn't touch a live game.
+A ninth job exercises the window, audio device and hot swaps together. Run `python3 -m misc.check_window` locally. This [offscreen Linux smoke test](tests/window.md) uses a private build and doesn't touch a live game.
 
 To reproduce the sanitizer checks locally with Clang or GCC:
 

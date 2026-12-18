@@ -18,8 +18,9 @@ void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, Fl
           ++trace->tick, input->turn, input->thrust, input->brake, input->fire,
           input->pause, input->restart, input->focus_lost);
   if (f->seed) {
-    fprintf(out, ",\"new_run\":%d,\"advance\":%d},\"seed\":%" PRIu32 ",\"sector\":%d,",
-            input->new_run, input->advance, f->seed, f->sector);
+    fprintf(out, ",\"new_run\":%d,\"advance\":%d,\"upgrade\":%d},\"seed\":%" PRIu32 ",\"sector\":%d,"
+                 "\"upgrades\":%u,\"selected\":%d,",
+            input->new_run, input->advance, input->upgrade, f->seed, f->sector, f->upgrades, f->selected);
     fprintf(out, "\"dock\":{\"x\":%.9g,\"radius\":%.9g,\"speed_limit\":%.9g,\"open\":%s},"
                  "\"haul\":%d,\"bank\":%d,", DOCK_X, DOCK_RADIUS, DOCK_SPEED,
             f->cargo >= QUOTA ? "true" : "false", flight_haul(f), flight_score(f));
@@ -42,8 +43,13 @@ void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, Fl
   }
   fputs("],\"events\":[", out);
   const char *sep = "";
+  if (events.purchased) {
+    fprintf(out, "{\"kind\":\"upgrade\",\"id\":%d,\"cost\":%d,\"bank\":%d}",
+            events.purchased, upgrade_price(events.purchased), flight_score(f));
+    sep = ",";
+  }
   if (events.ignited) {
-    fputs("{\"kind\":\"ignition\"}", out);
+    fprintf(out, "%s{\"kind\":\"ignition\"}", sep);
     sep = ",";
   }
   if (events.fired) {

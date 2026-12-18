@@ -11,6 +11,12 @@ void flight_sound(AudioMixer *m, const Flight *f, FlightEvents events) {
   float jets = fminf(1, fabsf(f->yaw_jet) + fabsf(f->brake_right) + fabsf(f->brake_forward));
   float gain = f->phase == FLYING ? 0.11f*drive + 0.05f*jets : 0;
   audio_drone(m, 48 + 115*jets*(1-drive), gain, 1);
+  if (events.purchased) {
+    audio_play(m, &(AudioTone){270, 110, 0.12f, .gain=0.16f, .noise=0.32f});
+    audio_play(m, &(AudioTone){660, 990, 0.22f, .gain=0.12f, .delay=0.08f});
+  } else if (events.selection_changed) {
+    audio_play(m, &(AudioTone){540, f->selected ? 810 : 360, 0.08f, .gain=0.09f});
+  }
   if (events.ignited)
     audio_play(m, &(AudioTone){126, 40, 0.16f, .gain=0.15f, .noise=0.42f});
 

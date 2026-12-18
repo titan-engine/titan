@@ -182,6 +182,78 @@ static int check_extraction(void) {
   return 0;
 }
 
+static int check_upgrades(void) {
+  Flight f;
+  flight_start(&f, 42, 1);
+  const float dt = 1.0f / GAME_HZ;
+  f.phase = RECOVERED;
+  f.cargo = QUOTA;
+  steps(&f, (GameInput){.upgrade=TRACTOR}, 1);
+  CHECK(!f.selected); // No hidden purchase during the capture animation.
+  f.dock_time = DOCK_RESULTS;
+  steps(&f, (GameInput){.upgrade=ARMOR}, 1);
+  CHECK(!f.selected && !f.upgrades && flight_score(&f) == 600);
+  steps(&f, (GameInput){.upgrade=TRACTOR}, 1);
+  CHECK(f.selected == TRACTOR && !f.upgrades && flight_score(&f) == 600);
+  steps(&f, (GameInput){.upgrade=JETS}, 1);
+  CHECK(f.selected == JETS);
+  steps(&f, (GameInput){.upgrade=JETS}, 1);
+  CHECK(!f.selected);
+  steps(&f, (GameInput){.upgrade=TRACTOR}, 1);
+  FlightEvents e = flight_update(&f, &(GameInput){.advance=1}, dt);
+  CHECK(e.purchased == TRACTOR && installed(&f, TRACTOR) && !f.selected && !flight_score(&f));
+  CHECK(f.sector == 2 && f.phase == READY && !installed(&f, JETS));
+  f.rock_count = 1;
+  f.rocks[0] = (Rock){.body={4,-1,0,0,0.26f}};
+  steps(&f, (GameInput){.turn=1}, 1);
+  CHECK(f.rocks[0].body.vx < 0);
+  steps(&f, (GameInput){.restart=1}, 1);
+  CHECK(installed(&f, TRACTOR) && !flight_score(&f));
+
+  // Even with enough points a fitted part cannot be bought twice.
+  f.phase = RECOVERED;
+  f.dock_time = DOCK_RESULTS;
+  f.cargo = QUOTA + 2;
+  steps(&f, (GameInput){.upgrade=TRACTOR}, 1);
+  CHECK(!f.selected);
+  steps(&f, (GameInput){.upgrade=ARMOR}, 1);
+  steps(&f, (GameInput){.restart=1}, 1);
+  CHECK(f.hull == HULL && !f.selected && !flight_score(&f) && installed(&f, TRACTOR));
+  for (int id = ARMOR; id < UPGRADE_COUNT; id++) {
+    if (id == TRACTOR)
+      continue;
+    f.phase = RECOVERED;
+    f.dock_time = DOCK_RESULTS;
+    f.cargo = QUOTA + 2;
+    int before = flight_score(&f);
+    steps(&f, (GameInput){.upgrade=id}, 1);
+    e = flight_update(&f, &(GameInput){.advance=1}, dt);
+    CHECK(e.purchased == id && installed(&f, id) && flight_score(&f) == before-upgrade_price(id));
+    CHECK(f.hull == HULL+1);
+    f.hull--;
+    steps(&f, (GameInput){.restart=1}, 1);
+    CHECK(f.hull == HULL+1 && flight_score(&f) == before-upgrade_price(id));
+  }
+  CHECK(f.sector == SECTORS && f.upgrades == 15);
+  f.rock_count = 0;
+  f.ship.vx = 5;
+  steps(&f, (GameInput){.brake=1, .fire=1}, 15);
+  CHECK(f.ship.vx == 0 && f.shots[0].life > 0);
+  steps(&f, (GameInput){.fire=1}, 1);
+  CHECK(f.shots[1].life > 0);
+  f.phase = RECOVERED;
+  f.dock_time = DOCK_RESULTS;
+  steps(&f, (GameInput){.upgrade=ARMOR, .advance=1}, 1);
+  CHECK(f.phase == RECOVERED && !f.selected);
+  steps(&f, (GameInput){.new_run=1}, 1);
+  CHECK(f.sector == 1 && !f.upgrades && !flight_score(&f) && f.hull == HULL);
+  f.rock_count = 0;
+  f.ship.vx = 5;
+  steps(&f, (GameInput){.brake=1, .fire=1}, 16);
+  CHECK(f.ship.vx > 0 && f.shots[1].life == 0);
+  return 0;
+}
+
 static int check_controls(void) {
   Flight f;
   flight_start(&f, 42, 1);
@@ -242,7 +314,7 @@ static int check_controls(void) {
 }
 
 int main(void) {
-  if (check_controls() || check_sectors() || check_extraction() || check_fractures())
+  if (check_controls() || check_sectors() || check_extraction() || check_fractures() || check_upgrades())
     return 1;
   Flight f;
   flight_start(&f, 0, 1);

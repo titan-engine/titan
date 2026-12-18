@@ -263,7 +263,7 @@ static void core(const Flight *f, const Rock *rock) {
   int rich = rock->kind == RICH;
   unsigned color = rich ? VIOLET : GOLD;
   float x = f->ship.x - b->x, y = f->ship.y - b->y;
-  if (x*x + y*y < TRACTOR_RANGE*TRACTOR_RANGE) {
+  if (x*x + y*y < tractor_range(f)*tractor_range(f)) {
     draw_tint(ICE, 0.9f);
     glBegin(GL_LINES);
     glVertex2f(b->x,b->y); glVertex2f(f->ship.x,f->ship.y);
@@ -327,6 +327,52 @@ static void approach(const Flight *f) {
   draw_text(8.65f,-9.02f,0.052f,GOLD,label);
 }
 
+// Keep text inline: older ARM64 TinyCC misrelocates static string pointers.
+static const char equipment[UPGRADE_COUNT][20] = {
+  "", "REINFORCED HULL", "IMPROVED TRACTOR", "RAPID CANNON", "MANEUVERING JETS"
+};
+
+static void shipyard(const Flight *f) {
+  static const char benefit[UPGRADE_COUNT][20] = {
+    "", "+1 HULL POINT", "RANGE 3.6 TO 4.3", "20% LESS COOLDOWN", "20% MORE BRAKING"
+  };
+  int bank = flight_score(f);
+  char text[64];
+  draw_tint(0x07111f,0.96f);
+  draw_rect(-11.6f,-6.12f,23.2f,12.24f);
+  draw_text(-10.53f,5.25f,0.124f,ICE,"CARGO SECURED");
+  snprintf(text,sizeof(text),"BANK  %d",bank);
+  draw_text(10.5f-draw_text_width(0.081f,text),5.08f,0.081f,GOLD,text);
+  snprintf(text,sizeof(text),"%d BASE  /  %d BONUS",QUOTA*CORE_POINTS,flight_haul(f)-QUOTA*CORE_POINTS);
+  draw_text(-10.5f,3.8f,0.056f,WHITE,text);
+  draw_text(-10.5f,2.52f,0.052f,0x93afc7,"SHIPYARD  /  1-4 TO SELECT ONE UPGRADE");
+  draw_text(9.07f,2.52f,0.052f,0x93afc7,"COST");
+  for (int id = ARMOR; id < UPGRADE_COUNT; id++) {
+    float y = 1.16f - (id-1)*1.24f;
+    int cost = upgrade_price(id), owned = installed(f, id), selected = f->selected == id;
+    int available = can_buy(f, id);
+    unsigned color = selected ? ICE : available ? WHITE : 0x8295a9;
+    draw_tint(selected ? 0x164248 : 0x101f31,1);
+    draw_rect(-10.85f,y-0.79f,21.7f,1.08f);
+    snprintf(text,sizeof(text),"%d",id);
+    draw_text(-10.45f,y,0.068f,available ? ICE : color,text);
+    draw_text(-9.45f,y,0.064f,color,equipment[id]);
+    draw_text(-1.22f,y-0.04f,0.055f,color,benefit[id]);
+    if (owned)
+      snprintf(text,sizeof(text),"FITTED");
+    else
+      snprintf(text,sizeof(text),"%d",cost);
+    draw_text(10.42f-draw_text_width(0.064f,text),y,0.064f,available ? GOLD : color,text);
+  }
+  if (f->selected) {
+    snprintf(text,sizeof(text),"ENTER BUY AND LAUNCH   /   %d UNDO   /   BANK LEFT %d",
+             f->selected,bank-upgrade_price(f->selected));
+  } else {
+    snprintf(text,sizeof(text),"ENTER  LAUNCH WITHOUT PURCHASE");
+  }
+  draw_text_centered(0,-4.45f,0.052f,ICE,text);
+}
+
 static void hud(const Flight *f) {
   draw_tint(0x07111f, 0.9f);
   draw_rect(-16,8.48f,32,1.52f);
@@ -339,9 +385,10 @@ static void hud(const Flight *f) {
   snprintf(sector, sizeof(sector), "SEED %u", (unsigned)f->seed);
   draw_text(-7.8f,9.0f,0.038f,0xa0b9cf,sector);
   draw_text(-2.75f,9.45f,0.052f,0xa0b9cf,"HULL");
-  for (int i = 0; i < HULL; i++) {
+  float pitch = 3.8f/hull_capacity(f);
+  for (int i = 0; i < hull_capacity(f); i++) {
     draw_tint(i < f->hull ? (f->hull == 1 ? 0xff5955 : ICE) : 0x283949, 1);
-    draw_rect(-0.8f+i*0.95f,9,0.81f,0.49f);
+    draw_rect(-0.8f+i*pitch,9,pitch-0.14f,0.49f);
   }
   char goal[64];
   snprintf(goal,sizeof(goal),"BANK  %d",flight_score(f));
@@ -366,6 +413,8 @@ static void hud(const Flight *f) {
   }
   if (f->phase == FLYING && f->cargo >= QUOTA)
     approach(f);
+  else if (f->phase == RECOVERED)
+    draw_text_centered(0,-9.01f,0.055f,0xb6ccda,"R  RETRY SECTOR     N  NEW RUN     Q  QUIT");
   else
     draw_text_centered(0,-9.01f,0.05f,0xb6ccda,
                        "A D TURN   W THRUST   S BRAKE   SPACE FIRE   R RETRY   N NEW RUN   ESC PAUSE   Q QUIT");
@@ -384,6 +433,11 @@ static void hud(const Flight *f) {
     glPushMatrix();
     if (f->phase == RECOVERED)
       glTranslatef(2.6f,0,0);
+    if (f->phase == RECOVERED && f->sector < SECTORS) {
+      shipyard(f);
+      glPopMatrix();
+      return;
+    }
     draw_tint(0x07111f,0.87f);
     draw_rect(-11.6f,-2.36f,23.2f,4.72f);
     const char *title = "HULL LOST", *action = "R  RETRY SECTOR    N  NEW RUN";
@@ -391,12 +445,7 @@ static void hud(const Flight *f) {
       title = "PAUSED";
       action = "ESC  RESUME    R  RETRY SECTOR    N  NEW RUN";
     } else if (f->phase == RECOVERED) {
-      if (f->sector < SECTORS) {
-        title = "CARGO SECURED";
-        action = "ENTER  NEXT SECTOR    R  RETRY    N  NEW RUN";
-      } else {
-        title = "ALL SECTORS CLEARED";
-      }
+      title = "ALL SECTORS CLEARED";
     }
     draw_text_centered(0,1.65f,0.16f, f->phase == LOST ? 0xff7954 : ICE, title);
     if (f->phase == RECOVERED) {
@@ -408,6 +457,15 @@ static void hud(const Flight *f) {
     }
     draw_text_centered(0,-0.08f,0.062f,GOLD,goal);
     draw_text_centered(0,-1.28f,0.07f,WHITE,action);
+    if (f->phase == PAUSED && f->upgrades) {
+      float y = -2.75f;
+      for (int id = ARMOR; id < UPGRADE_COUNT; id++) {
+        if (installed(f, id)) {
+          draw_text_centered(0,y,0.052f,ICE,equipment[id]);
+          y -= 0.65f;
+        }
+      }
+    }
     glPopMatrix();
   }
 }

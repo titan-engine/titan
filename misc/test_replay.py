@@ -15,7 +15,7 @@ def simulate(inputs, mode="hot", seed=None):
     if seed is not None:
         args += ["--seed", str(seed)]
     result = subprocess.run(args, input=inputs, text=True,
-                            stdout=subprocess.PIPE, check=True, timeout=5)
+                            capture_output=True, check=True, timeout=5)
     return [json.loads(line) for line in result.stdout.splitlines()]
 
 
@@ -47,7 +47,7 @@ class ReplayTests(unittest.TestCase):
         inputs = idle + burn * 45 + retry + new + burn * 10 + retry
         seed = 4294967295
         header, build, *steps = simulate(inputs, seed=seed)
-        self.assertEqual((header["trace"], header["seed"]), (2, seed))
+        self.assertEqual((header["trace"], header["seed"]), (3, seed))
         self.assertFalse(steps[0]["dock"]["open"])
         self.assertGreater(steps[0]["dock"]["speed_limit"], 0)
         self.assertEqual((steps[0]["haul"], steps[0]["bank"]), (0, 0))
@@ -62,6 +62,29 @@ class ReplayTests(unittest.TestCase):
             src.write_text("".join(json.dumps(r) + "\n" for r in [header, build, *steps]))
             subprocess.run([sys.executable, "replay.py", "run", src, dst], check=True, timeout=5)
             self.assertEqual(list(replay.records(dst)), [header, build, *steps])
+
+    def test_upgrade_inputs(self):
+        # Outside the shipyard, record presses but don't install anything.
+        inputs = "".join(f"0 0 0 0 0 0 0 0 0 {i}\n" for i in range(5))
+        header, build, *steps = simulate(inputs, seed=42)
+        self.assertEqual([s["input"]["upgrade"] for s in steps], list(range(5)))
+        self.assertTrue(all(not s["upgrades"] and not s["selected"] for s in steps))
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst, html = (Path(tmp)/name for name in ("old", "new", "view"))
+            row = steps[0]
+            old = {**row, "input": {k: v for k, v in row["input"].items() if k != "upgrade"}}
+            src.write_text(json.dumps({**header, "trace": 2}) + "\n" + json.dumps(old) + "\n")
+            cli = [sys.executable, "replay.py"]
+            subprocess.run([*cli, "run", src, dst], check=True, timeout=5)
+            self.assertEqual(list(replay.records(dst)), [header, build, row])
+            subprocess.run([*cli, "view", src, html, "--compare", dst], check=True, timeout=5)
+            row["input"]["upgrade"] = 5
+            src.write_text(json.dumps(header) + "\n" + json.dumps(row) + "\n")
+            with self.assertRaisesRegex(ValueError, "invalid input"):
+                list(replay.records(src))
+        with self.assertRaises(subprocess.CalledProcessError) as invalid:
+            simulate("0 0 0 0 0 0 0 0 0 5\n", seed=42)
+        self.assertIn("Invalid replay input", invalid.exception.stderr)
 
     def test_mineral_run(self):
         # Seed 86 puts a rich asteroid directly in the firing lane.

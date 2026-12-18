@@ -140,7 +140,7 @@ static void propel(Flight *f, const GameInput *input, float x, float y, float dt
     f->thrust = 0;
     float speed = sqrtf(s->vx*s->vx + s->vy*s->vy);
     if (speed > 0) {
-      float impulse = BRAKE_FORCE * dt;
+      float impulse = BRAKE_FORCE * (installed(f, JETS) ? 1.2f : 1) * dt;
       float scale = 1 / fmaxf(speed, impulse);
       f->brake_forward = forward * scale;
       f->brake_right = (y*s->vx - x*s->vy) * scale;
@@ -180,7 +180,7 @@ static void pilot(Flight *f, const GameInput *input, float dt, FlightEvents *eve
         continue;
       f->shots[i] = (Particle){s->x + x*0.85f, s->y + y*0.85f,
                                s->vx + x*26, s->vy + y*26, 1.1f};
-      f->cooldown = FIRE_INTERVAL;
+      f->cooldown = FIRE_INTERVAL * (installed(f, CANNON) ? 0.8f : 1);
       events->fired = 1;
       break;
     }
@@ -200,7 +200,7 @@ static void collect(Flight *f, Rock *rock, float dt) {
     }
     f->pickup = 0.5f;
     burst(f, core->x, core->y, 20);
-  } else if (d2 < TRACTOR_RANGE * TRACTOR_RANGE) {
+  } else if (d2 < tractor_range(f) * tractor_range(f)) {
     core->vx += (x * 42 - core->vx * 7) * dt;
     core->vy += (y * 42 - core->vy * 7) * dt;
   }
@@ -282,11 +282,25 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
     flight_start(f, seed, 1);
     return events;
   }
-  int advance = !input->restart && input->advance && f->phase == RECOVERED && f->sector < SECTORS;
+  int between = f->phase == RECOVERED && f->sector < SECTORS;
+  if (between && !input->restart && f->dock_time >= DOCK_RESULTS && can_buy(f, input->upgrade)) {
+    // The part is only paid for on launch, so changing your mind is free.
+    f->selected = input->upgrade == f->selected ? NONE : input->upgrade;
+    events.selection_changed = 1;
+  }
+  int advance = between && input->advance && !input->restart;
   if (input->restart || advance) {
-    int previous = advance ? flight_score(f) : f->previous_score;
+    int bank = advance ? flight_score(f) : f->previous_score;
+    unsigned upgrades = f->upgrades;
+    if (advance && can_buy(f, f->selected)) {
+      events.purchased = f->selected;
+      bank -= upgrade_price(f->selected);
+      upgrades |= 1u << (f->selected-1);
+    }
     flight_start(f, f->seed, f->sector + advance);
-    f->previous_score = previous;
+    f->previous_score = bank;
+    f->upgrades = upgrades;
+    f->hull = hull_capacity(f);
     return events;
   }
   if (input->focus_lost && f->phase == FLYING)
