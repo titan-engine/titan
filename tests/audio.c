@@ -1,5 +1,6 @@
 #include "src/game/flight.h"
 
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +23,47 @@ static float energy(AudioMixer *m) {
     total += samples[i] * samples[i];
   }
   return total;
+}
+
+static void start_playback(AudioMixer *m) {
+  audio_reset(m);
+  audio_drone(m, 100, 0.2f, 0.5f);
+  // Fill the pool so even a silent or delayed replacement would be audible.
+  for (int i = 0; i < 24; i++)
+    audio_play(m, &(AudioTone){640 + i, 200, 1, .gain=0.02f});
+  audio_mix(m, samples, FRAMES);
+}
+
+static int rejected_commands(AudioMixer *m) {
+  audio_reset(m);
+  audio_drone(m, NAN, 0.2f, 0);
+  CHECK(energy(m) == 0);
+  audio_drone(m, 100, 0.2f, 0);
+  CHECK(energy(m) > 0); // recover without resetting the mixer
+
+  float expected[FRAMES * AUDIO_CHANNELS];
+  start_playback(m);
+  audio_mix(m, expected, FRAMES);
+  start_playback(m);
+  const float invalid[] = {NAN, INFINITY, -INFINITY, -2, FLT_MAX};
+  for (size_t i = 0; i < sizeof(invalid)/sizeof(invalid[0]); i++) {
+    float x = invalid[i];
+    audio_drone(m, x, 1, 0);
+    audio_drone(m, 440, x, 0);
+    audio_drone(m, 440, 1, x);
+    audio_play(m, &(AudioTone){x, 200, 1, .gain=1});
+    audio_play(m, &(AudioTone){440, x, 1, .gain=1});
+    audio_play(m, &(AudioTone){440, 200, x, .gain=1});
+    audio_play(m, &(AudioTone){440, 200, 1, .gain=x});
+    audio_play(m, &(AudioTone){440, 200, 1, .gain=1, .noise=x});
+    audio_play(m, &(AudioTone){440, 200, 1, .gain=1, .pan=x});
+    audio_play(m, &(AudioTone){440, 200, 1, .gain=1, .delay=x});
+  }
+  audio_play(m, &(AudioTone){440, 200, 0, .gain=1});
+  audio_play(m, &(AudioTone){440, 200, 0.5f/AUDIO_RATE, .gain=1});
+  CHECK(energy(m) > 0);
+  CHECK(!memcmp(samples, expected, sizeof(samples)));
+  return 0;
 }
 
 int main(void) {
@@ -49,6 +91,8 @@ int main(void) {
   audio_mix(m, split, 123);
   audio_mix(m, split + 123 * AUDIO_CHANNELS, FRAMES - 123);
   CHECK(!memcmp(samples, split, sizeof(samples)));
+
+  CHECK(rejected_commands(m) == 0);
 
   Flight f;
   flight_start(&f, 0, 1);
