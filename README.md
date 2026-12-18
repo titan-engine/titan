@@ -21,10 +21,13 @@ ninja check                 # build, inspect and run all three modes
 
 `ninja all` builds all three without running them. Each executable lives in `build/<mode>/` alongside its libraries. Static linking applies to Titan modules, not libc.
 
+Drift Salvage is the default. To name it explicitly, use `ninja drift-static`, `ninja drift-dynamic` or `ninja drift-hot`. These build the same files as the short targets above. Other games use `ninja <game>-<mode>` and get their own `build/<game>/<mode>/` directory, including hot bindings, libraries and `titan.ready`. Selection happens at build time, not inside a running engine.
+
 ## Play Drift Salvage
 
 ```sh
 ./watch.py --play           # build, play and hot-reload on save
+./watch.py --play drift     # same command with the game named explicitly
 ```
 
 Break asteroids with the ship's guns and fly near the glowing cores to pull them aboard. Six cores open the mothership's bay on the left. **Brake with S and fly into the green ring at 2.0 units/s or less** to dock automatically. Any heading works. A fast pass gives a warning, not a penalty. On capture the carrier aligns your ship and closes its clamps. Your haul is already safe, so you can press **Enter** to skip straight to the next sector. A run has five sectors. Each starts with a fresh ship and adds one asteroid to the previous count, with a faster range of drift speeds.
@@ -115,7 +118,7 @@ Open the HTML file locally. Jump to an input change, ignition, gunshot, rock hit
 
 `--run` launches the headless counter instead of the game. Both `--run` and `--play` build `hot`, start Titan once and rebuild on save until you quit Titan or press Ctrl+C. Run `./watch.py` without `--run` to watch in a separate terminal for an already running engine. Both commands reuse your configured compiler settings and run `configure.py` with defaults only when `build.ninja` is missing.
 
-The watcher uses only Python's standard library. It watches C sources and headers under `src/`, `titan.h`, `configure.py` and Python files under `misc/`. It groups rapid saves and runs one Ninja build at a time. If compilation fails, fix the error and save again. The running engine keeps its last successful build.
+The optional game name works with all three forms: `./watch.py drift`, `./watch.py --run drift` and `./watch.py --play drift`. The watcher uses only Python's standard library. It watches the selected game's source directories, shared C sources and headers under `src/`, `titan.h`, `configure.py` and Python files under `misc/`. It groups rapid saves and runs one Ninja build at a time. If compilation fails, fix the error and save again. The running engine keeps its last successful build.
 
 ## Try automatic hot reload with the headless counter
 
@@ -166,6 +169,8 @@ ninja check
 `--sanitize` instruments the executable, libraries and replacement modules. Restart any running hot process when switching instrumentation. Run `./configure.py` again to restore the normal compiler defaults.
 
 ## Module APIs
+
+To add a game, implement [the game API](src/game/game.h) and add a `Module` to `GAMES` in [configure.py](configure.py) with `api=GAME_API`, its sources, direct Titan dependencies (`deps`) and system libraries (`libs`). This registers the Ninja targets and watcher name. `ninja check` also builds a [test-only counter](tests/fixture/game.c) in all three modes to check selection and hot manifest isolation. It isn't a playable game.
 
 Declare each module's sources, public header (`api`) and direct dependencies (`deps`) in `configure.py`. In the public header, include `titan.h` and mark only the functions that cross the module boundary:
 

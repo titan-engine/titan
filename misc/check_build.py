@@ -19,20 +19,36 @@ DEPENDENCIES = {
 }
 
 
-def check_baseline(exe):
+def check_manifest(directory):
+    # Each publication must describe its own four images, not the other game's.
+    expected = set()
+    for name in DEPENDENCIES.keys() - {"titan"}:
+        info = (directory / name).stat()
+        expected.add(f"{name} {info.st_dev} {info.st_ino} {info.st_mtime_ns}")
+    if set((directory / "titan.ready").read_text().splitlines()) != expected:
+        sys.exit(f"{directory}: manifest does not match local hot libraries")
+
+
+def check_baseline(exe, fixture=False):
     mode = exe.parent.name
-    for file in ("titan",) if mode == "static" else DEPENDENCIES:
+    dependencies = DEPENDENCIES.copy()
+    if fixture and mode == "dynamic":
+        dependencies["libtitan_game.so"] = {"libtitan_audio.so"}
+        del dependencies["libtitan_physics.so"]  # no consumer in this graph
+    if mode == "hot":
+        check_manifest(exe.parent)
+    for file in ("titan",) if mode == "static" else dependencies:
         dynamic = subprocess.check_output(["readelf", "-d", exe.parent / file], text=True)
         modules = {line.split("[")[1].split("]")[0] for line in dynamic.splitlines()
                    if "(NEEDED)" in line and "libtitan_" in line}
-        expected = DEPENDENCIES[file] if mode == "dynamic" else set()
+        expected = dependencies[file] if mode == "dynamic" else set()
         if modules != expected:
-            sys.exit(f"{mode}/{file}: expected {expected}, got {modules}")
+            sys.exit(f"{exe.parent / file}: expected {expected}, got {modules}")
 
     output = subprocess.check_output([exe], cwd="/", input="\ntick\n\n", text=True, timeout=5)
-    if output != "1\n2\n3\n":
-        sys.exit(f"{mode}: unexpected ticks: {output!r}")
-    print(f"{mode}: OK")
+    if output != ("7\n14\n21\n" if fixture else "1\n2\n3\n"):
+        sys.exit(f"{exe}: unexpected ticks: {output!r}")
+    print(f"{'fixture' if fixture else 'drift'}-{mode}: OK")
 
 
 def check_reload(hot, dynamic):
@@ -187,8 +203,9 @@ if not shutil.which("readelf"):
 
 executables = [Path(arg).resolve() for arg in sys.argv[1:]]
 by_mode = {exe.parent.name: exe for exe in executables}
-for exe in by_mode.values():
+for mode, exe in by_mode.items():
     check_baseline(exe)
+    check_baseline(Path("build/fixture").resolve() / mode / "titan", fixture=True)
     subprocess.run([exe.parent / "test/memory"], check=True, timeout=5)
 print("virtual memory and arenas: OK")
 subprocess.run([by_mode["static"].parent / "test/instances"], check=True, timeout=5)
