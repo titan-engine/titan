@@ -191,8 +191,9 @@ for exe in by_mode.values():
     check_baseline(exe)
 subprocess.run([by_mode["static"].parent / "test/instances"], check=True, timeout=5)
 print("independent game instances and allocation cleanup: OK")
-subprocess.run([by_mode["static"].parent / "test/flight"], check=True, timeout=5)
-print("flight, collisions and salvage: OK")
+# The flight sweep simulates 5,000 sectors, including under debug sanitizers.
+subprocess.run([by_mode["static"].parent / "test/flight"], check=True, timeout=30)
+print("flight, collisions, salvage and docking: OK")
 subprocess.run([by_mode["static"].parent / "test/audio"], check=True, timeout=5)
 print("audio mixing and gameplay cues: OK")
 check_reload(by_mode["hot"], by_mode["dynamic"])

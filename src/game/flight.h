@@ -8,6 +8,13 @@
 #define FIELD_X 15.5f
 #define FIELD_Y 8.4f
 #define TRACTOR_RANGE 3.6f
+#define DOCK_X (-11.45f)
+#define DOCK_RADIUS 0.90f
+#define DOCK_SPEED 2.0f
+// The carrier's shield keeps solid rocks out of the landing area.
+#define CARRIER_FRONT_CM (-940)
+#define CARRIER_FRONT (CARRIER_FRONT_CM / 100.0f)
+#define CARRIER_HALF_HEIGHT 3.0f
 
 enum { SECTORS = 5, ROCKS = 14, SHOTS = 24, SPARKS = 192, QUOTA = 6, HULL = 4 };
 enum Phase { READY, FLYING, PAUSED, LOST, RECOVERED };
@@ -32,6 +39,7 @@ typedef struct {
   int hull, cargo, next_spark;
   uint32_t seed, effects_rng;
   int sector, rock_count;
+  int previous_score; // Completed sectors only. Retrying never duplicates points.
   Rock rocks[ROCKS]; // hp > 0: rock, 0: exposed core, -1: collected
   Particle shots[SHOTS], sparks[SPARKS];
 } Flight;
@@ -39,8 +47,21 @@ typedef struct {
 // One simulation step shared by audio and recording. Rock masks use one bit per slot.
 typedef struct {
   int fired, ignited, walls;
+  int bay_opened, too_fast, docked;
+  float approach_speed;
   unsigned hits, destroyed, collisions, damage, pickups;
 } FlightEvents;
+
+enum { CORE_POINTS = 100, EXTRA_POINTS = 250 };
+
+static inline int flight_haul(const Flight *f) {
+  return f->cargo <= QUOTA ? f->cargo * CORE_POINTS
+                           : QUOTA * CORE_POINTS + (f->cargo - QUOTA) * EXTRA_POINTS;
+}
+
+static inline int flight_score(const Flight *f) {
+  return f->previous_score + (f->phase == RECOVERED ? flight_haul(f) : 0);
+}
 
 // Seed zero preserves the original, hand-placed field for v1 recordings.
 void flight_start(Flight *flight, uint32_t seed, int sector);

@@ -35,7 +35,15 @@ void flight_sound(AudioMixer *m, const Flight *f, FlightEvents events) {
   if (events.pickups) {
     audio_play(m, &(AudioTone){660, 660, 0.19f, .gain=0.15f});
     audio_play(m, &(AudioTone){990, 990, 0.26f, .gain=0.13f, .delay=0.08f});
-    if (f->phase == RECOVERED)
+    if (events.bay_opened || f->phase == RECOVERED)
       audio_play(m, &(AudioTone){1320, 1320, 0.5f, .gain=0.12f, .delay=0.18f});
+  }
+  if (events.too_fast)
+    audio_play(m, &(AudioTone){340, 175, 0.22f, .gain=0.12f});
+  if (events.docked) {
+    audio_play(m, &(AudioTone){130, 40, 0.24f, .gain=0.24f, .noise=0.38f});
+    audio_play(m, &(AudioTone){440, 440, 0.5f, .gain=0.12f, .delay=0.08f});
+    audio_play(m, &(AudioTone){660, 660, 0.5f, .gain=0.12f, .delay=0.18f});
+    audio_play(m, &(AudioTone){880, 880, 0.7f, .gain=0.12f, .delay=0.28f});
   }
 }

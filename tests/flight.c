@@ -20,12 +20,14 @@ static int check_sectors(void) {
     for (int sector = 1; sector <= SECTORS; sector++) {
       CHECK(f.phase == READY && f.seed == seed && f.sector == sector);
       CHECK(f.hull == HULL && f.cargo == 0);
+      CHECK(flight_score(&f) == (sector-1)*QUOTA*CORE_POINTS);
       CHECK(f.rock_count >= QUOTA && f.rock_count <= ROCKS);
       for (int i = 0; i < f.rock_count; i++) {
         Body2D a = f.rocks[i].body;
         CHECK(f.rocks[i].hp > 0 && a.radius > 0);
         CHECK(fabsf(a.x) + a.radius < FIELD_X && fabsf(a.y) + a.radius < FIELD_Y);
         CHECK(hypotf(a.x-f.ship.x, a.y-f.ship.y) >= a.radius + 3.99f);
+        CHECK(a.x-a.radius > CARRIER_FRONT || fabsf(a.y)-a.radius > CARRIER_HALF_HEIGHT);
         for (int j = 0; j < i; j++) {
           Body2D b = f.rocks[j].body;
           CHECK(hypotf(a.x-b.x, a.y-b.y) > a.radius + b.radius);
@@ -40,6 +42,8 @@ static int check_sectors(void) {
       steps(&f, (GameInput){.restart=1}, 1);
       CHECK(f.rock_count == initial.rock_count && !memcmp(f.rocks, initial.rocks, sizeof(f.rocks)));
       f.cargo = QUOTA;
+      f.ship.x = DOCK_X;
+      f.ship.y = 0;
       steps(&f, (GameInput){.fire=1}, 1);
       CHECK(f.phase == RECOVERED);
       steps(&f, (GameInput){.advance=1}, 1);
@@ -47,9 +51,68 @@ static int check_sectors(void) {
         CHECK(f.rock_count == initial.rock_count + 1);
     }
     CHECK(f.phase == RECOVERED && f.sector == SECTORS);
+    CHECK(flight_score(&f) == SECTORS*QUOTA*CORE_POINTS);
     steps(&f, (GameInput){.new_run=1}, 1);
-    CHECK(f.seed && f.seed != seed && f.sector == 1 && f.phase == READY);
+    CHECK(f.seed && f.seed != seed && f.sector == 1 && f.phase == READY && !flight_score(&f));
   }
+  return 0;
+}
+
+static int check_extraction(void) {
+  const float dt = 1.0f / GAME_HZ;
+  Flight f;
+  flight_start(&f, 42, 1);
+  f.phase = FLYING;
+  f.rock_count = 0;
+  f.ship.x = DOCK_X;
+  f.ship.y = 0;
+  f.cargo = QUOTA - 1;
+  steps(&f, (GameInput){0}, 1);
+  CHECK(f.phase == FLYING && !flight_score(&f)); // locked even at rest
+
+  f.ship.x = 0;
+  f.rock_count = 1;
+  f.rocks[0] = (Rock){.body = f.ship, .hp = 0};
+  FlightEvents e = flight_update(&f, &(GameInput){0}, dt);
+  CHECK(e.bay_opened && !e.docked && f.phase == FLYING && f.cargo == QUOTA);
+  f.rocks[0].hp = 0;
+  e = flight_update(&f, &(GameInput){0}, dt);
+  CHECK(!e.bay_opened && e.pickups && f.cargo == QUOTA + 1);
+  CHECK(flight_haul(&f) == 850 && !flight_score(&f));
+
+  // A fast approach gives a single warning. Braking inside the ring docks.
+  f.ship.x = DOCK_X + DOCK_RADIUS + 0.01f;
+  f.ship.vx = -5;
+  e = flight_update(&f, &(GameInput){0}, dt);
+  CHECK(e.too_fast && !e.docked && f.phase == FLYING && f.hull == HULL);
+  for (int i = 0; i < 30 && f.phase == FLYING; i++) {
+    e = flight_update(&f, &(GameInput){.brake=1}, dt);
+    CHECK(!e.too_fast);
+  }
+  CHECK(e.docked && f.phase == RECOVERED && flight_score(&f) == 850);
+  e = flight_update(&f, &(GameInput){0}, dt);
+  CHECK(!e.docked && flight_score(&f) == 850);
+  steps(&f, (GameInput){.advance=1}, 1);
+  CHECK(f.sector == 2 && flight_score(&f) == 850 && f.cargo == 0);
+  f.hull = 0;
+  f.cargo = QUOTA + 2;
+  steps(&f, (GameInput){.turn=1}, 1);
+  CHECK(f.phase == LOST && flight_score(&f) == 850);
+  steps(&f, (GameInput){.restart=1}, 1);
+  CHECK(f.sector == 2 && flight_score(&f) == 850 && !flight_haul(&f));
+
+  // A retry replaces, rather than duplicates, a completed sector's payout.
+  f.cargo = QUOTA;
+  f.ship.x = DOCK_X;
+  f.ship.y = 0;
+  steps(&f, (GameInput){.turn=1}, 1);
+  CHECK(f.phase == RECOVERED && flight_score(&f) == 1450);
+  steps(&f, (GameInput){.restart=1}, 1);
+  CHECK(f.sector == 2 && flight_score(&f) == 850);
+  f.rock_count = 1;
+  f.rocks[0].body = (Body2D){CARRIER_FRONT + 1, 0, -2, 0, 1};
+  steps(&f, (GameInput){.turn=1}, 1);
+  CHECK(f.rocks[0].body.vx > 0);
   return 0;
 }
 
@@ -113,7 +176,7 @@ static int check_controls(void) {
 }
 
 int main(void) {
-  if (check_controls() || check_sectors())
+  if (check_controls() || check_sectors() || check_extraction())
     return 1;
   Flight f;
   flight_start(&f, 0, 1);

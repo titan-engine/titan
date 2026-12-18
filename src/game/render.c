@@ -1,6 +1,7 @@
 // Prototype art for Drift Salvage. The meshes are generated in model space;
 // no GPU resources or addresses inside this image outlive a draw call.
 #include "flight.h"
+#include "mothership.h"
 #include "src/draw.h"
 
 #include <GL/gl.h>
@@ -239,6 +240,19 @@ static void effects(const Flight *f) {
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
 
+static void approach(const Flight *f) {
+  float speed = hypotf(f->ship.vx, f->ship.vy);
+  int fast = speed > DOCK_SPEED;
+  unsigned mint = 0x47ffc5, color = fast ? 0xff9254 : mint;
+  draw_text(-15.45f,-8.99f,0.06f,mint,"DOCK IN GREEN RING");
+  draw_text(-6.42f,-8.99f,0.06f,color,fast ? "HOLD S TO BRAKE" : "SPEED OK");
+  char label[40];
+  snprintf(label,sizeof(label),"SPEED %.1f / %.1f",ceilf(speed*10)/10,DOCK_SPEED);
+  draw_text(0.65f,-8.99f,0.06f,color,label);
+  snprintf(label,sizeof(label),"EXTRA CORE  %d PTS",EXTRA_POINTS);
+  draw_text(8.65f,-9.02f,0.052f,GOLD,label);
+}
+
 static void hud(const Flight *f) {
   draw_tint(0x07111f, 0.9f);
   draw_rect(-16,8.48f,32,1.52f);
@@ -255,18 +269,29 @@ static void hud(const Flight *f) {
     draw_tint(i < f->hull ? (f->hull == 1 ? 0xff5955 : ICE) : 0x283949, 1);
     draw_rect(-0.8f+i*0.95f,9,0.81f,0.49f);
   }
-  char goal[24];
-  snprintf(goal,sizeof(goal),"CORES  %d / %d", f->cargo, QUOTA);
-  draw_text(9.3f,9.52f,0.073f,GOLD,goal);
-  draw_text_centered(0,-9.01f,0.05f,0xb6ccda,
-                     "A D TURN   W THRUST   S BRAKE   SPACE FIRE   R RETRY   N NEW RUN   ESC PAUSE   Q QUIT");
+  char goal[64];
+  snprintf(goal,sizeof(goal),"BANK  %d",flight_score(f));
+  draw_text(4.05f,9.50f,0.049f,ICE,goal);
+  snprintf(goal,sizeof(goal),"HAUL  %d",flight_haul(f));
+  draw_text(4.05f,9.0f,0.049f,GOLD,goal);
+  snprintf(goal,sizeof(goal),"CORES %d / %d", f->cargo, QUOTA);
+  draw_text(9.3f,9.52f,0.073f,f->cargo >= QUOTA ? 0x47ffc5 : GOLD,goal);
+  if (f->phase == FLYING && f->cargo >= QUOTA)
+    approach(f);
+  else
+    draw_text_centered(0,-9.01f,0.05f,0xb6ccda,
+                       "A D TURN   W THRUST   S BRAKE   SPACE FIRE   R RETRY   N NEW RUN   ESC PAUSE   Q QUIT");
   if (f->phase == READY) {
     draw_tint(0x07111f,0.88f);
-    draw_rect(-5.3f,-3.74f,10.6f,1.0f);
-    draw_text_centered(0,-3.06f,0.05f,GOLD,"BREAK ROCKS / FLY NEAR CORES");
+    draw_rect(-5.3f,-4.18f,10.6f,1.5f);
+    draw_text_centered(0,-2.97f,0.05f,GOLD,"BREAK ROCKS / FLY NEAR CORES");
+    snprintf(goal,sizeof(goal),"COLLECT %d THEN DOCK ON LEFT",QUOTA);
+    draw_text_centered(0,-3.59f,0.05f,ICE,goal);
   } else if (f->phase != FLYING) {
     draw_tint(0x040918, 0.6f);
     draw_rect(-16,-8.4f,32,16.8f);
+    draw_tint(0x07111f,0.87f);
+    draw_rect(-11.6f,-2.36f,23.2f,4.72f);
     const char *title = "HULL LOST", *action = "R  RETRY SECTOR    N  NEW RUN";
     if (f->phase == PAUSED) {
       title = "PAUSED";
@@ -279,8 +304,16 @@ static void hud(const Flight *f) {
         title = "ALL SECTORS CLEARED";
       }
     }
-    draw_text_centered(0,1.0f,0.16f, f->phase == LOST ? 0xff7954 : ICE, title);
-    draw_text_centered(0,-0.72f,0.07f,WHITE,action);
+    draw_text_centered(0,1.65f,0.16f, f->phase == LOST ? 0xff7954 : ICE, title);
+    if (f->phase == RECOVERED) {
+      snprintf(goal,sizeof(goal),"%d BASE   /   %d BONUS   /   BANK %d",
+               QUOTA*CORE_POINTS, (f->cargo-QUOTA)*EXTRA_POINTS, flight_score(f));
+    } else {
+      snprintf(goal,sizeof(goal),"%d PTS %s   /   BANK %d",flight_haul(f),
+               f->phase == LOST ? "LOST" : "ON BOARD",flight_score(f));
+    }
+    draw_text_centered(0,-0.08f,0.062f,GOLD,goal);
+    draw_text_centered(0,-1.28f,0.07f,WHITE,action);
   }
 }
 
@@ -299,9 +332,6 @@ void flight_draw(const Flight *f, int width, int height) {
   glEnable(GL_BLEND);
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   space(f->time);
-  for (int i = 0; i < f->rock_count; i++)
-    if (f->rocks[i].hp == 0)
-      core(f, &f->rocks[i].body);
 
   const GLfloat sun[] = {-0.6f,0.8f,0.5f,0}, fill[] = {0.26f,0.32f,0.46f,1};
   glEnable(GL_DEPTH_TEST);
@@ -311,6 +341,16 @@ void flight_draw(const Flight *f, int width, int height) {
   glEnable(GL_COLOR_MATERIAL);
   glLightfv(GL_LIGHT0, GL_POSITION, sun);
   glLightModelfv(GL_LIGHT_MODEL_AMBIENT, fill);
+  if (f->seed)
+    mothership_draw(DOCK_X, 0, f->time, f->cargo >= QUOTA);
+  // Loose cores and tractor lines pass above the deck, below the ship.
+  glDisable(GL_LIGHTING);
+  glDepthMask(GL_FALSE);
+  for (int i = 0; i < f->rock_count; i++)
+    if (f->rocks[i].hp == 0)
+      core(f, &f->rocks[i].body);
+  glDepthMask(GL_TRUE);
+  glEnable(GL_LIGHTING);
   for (int i = 0; i < f->rock_count; i++)
     if (f->rocks[i].hp > 0)
       asteroid(&f->rocks[i], 100*i);

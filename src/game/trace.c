@@ -16,10 +16,13 @@ void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, Fl
                "\"pause\":%d,\"restart\":%d,\"focus_lost\":%d",
           ++trace->tick, input->turn, input->thrust, input->brake, input->fire,
           input->pause, input->restart, input->focus_lost);
-  if (f->seed)
+  if (f->seed) {
     fprintf(out, ",\"new_run\":%d,\"advance\":%d},\"seed\":%" PRIu32 ",\"sector\":%d,",
             input->new_run, input->advance, f->seed, f->sector);
-  else
+    fprintf(out, "\"dock\":{\"x\":%.9g,\"radius\":%.9g,\"speed_limit\":%.9g,\"open\":%s},"
+                 "\"haul\":%d,\"bank\":%d,", DOCK_X, DOCK_RADIUS, DOCK_SPEED,
+            f->cargo >= QUOTA ? "true" : "false", flight_haul(f), flight_score(f));
+  } else
     fputs("},", out);
   fprintf(out, "\"phase\":\"%s\",\"x\":%.9g,\"y\":%.9g,\"vx\":%.9g,\"vy\":%.9g,\"heading\":%.9g,"
                "\"yaw_rate\":%.9g,\"thrust\":%.9g,\"shield\":%.9g,\"hull\":%d,\"cargo\":%d,"
@@ -65,5 +68,14 @@ void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, Fl
     if (events.damage & bit)
       fprintf(out, ",{\"kind\":\"hull_loss\",\"rock\":%d,\"from\":%d,\"to\":%d}", i, f->hull + 1, f->hull);
   }
+  if (events.bay_opened) {
+    fprintf(out, "%s{\"kind\":\"bay_opened\"}", sep);
+    sep = ",";
+  }
+  if (events.too_fast)
+    fprintf(out, "%s{\"kind\":\"too_fast\",\"speed\":%.9g}", sep, events.approach_speed);
+  else if (events.docked)
+    fprintf(out, "%s{\"kind\":\"docked\",\"speed\":%.9g,\"points\":%d,\"bank\":%d}",
+            sep, events.approach_speed, flight_haul(f), flight_score(f));
   fputs("]}\n", out);
 }

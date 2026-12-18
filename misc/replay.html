@@ -32,6 +32,8 @@ function label(e) {
   if (e.kind === 'build') return 'build: ' + e.changed.join(', ');
   if (e.kind === 'bounce') return `bounce / ${e.wall}`;
   if (e.kind === 'hull_loss') return `hull ${e.from} → ${e.to}`;
+  if (e.kind === 'too_fast') return `too fast / speed ${e.speed.toFixed(2)}`;
+  if (e.kind === 'docked') return `docked / speed ${e.speed.toFixed(2)} · ${e.points} pts · bank ${e.bank}`;
   return e.rock === undefined ? e.kind : `${e.kind} / rock ${e.rock}`;
 }
 const marks = runs.flatMap((r,i) => r.events.filter(e => !i || e.kind !== 'input').map(e =>
@@ -48,6 +50,10 @@ function draw(run, i, tick) {
   ctx.lineWidth = .045;
   ctx.strokeStyle = i ? color : '#607493';
   ctx.strokeRect(-s.field[0],-s.field[1],2*s.field[0],2*s.field[1]);
+  if (s.dock) {
+    ctx.strokeStyle = s.dock.open ? '#47ffc5' : '#ff6042';
+    ctx.beginPath(); ctx.arc(s.dock.x,0,s.dock.radius,0,Math.PI*2); ctx.stroke();
+  }
   s.rocks.forEach(([x,y,r,hp],id) => {
     if (hp < 0) return;
     ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2);
@@ -86,6 +92,7 @@ function draw(run, i, tick) {
   const field = s.seed ? `seed ${s.seed} · sector ${s.sector}` : 'classic';
   line.textContent = `${i?'B':'A'} · ${run.name} (${run.source}, ${run.mode}) · ${field} · ${s.phase} · hull ${s.hull} · cargo ${s.cargo} · shield ${f(s.shield)}s\n` +
     `    xy ${f(s.x)}, ${f(s.y)} · velocity ${f(s.vx)}, ${f(s.vy)} · speed ${f(v)} · thrust ${f(s.thrust)} · yaw ${f(s.yaw_rate)} rad/s`;
+  if (s.dock) line.textContent += `\n    bay ${s.dock.open?'open':'locked'} · max speed ${f(s.dock.speed_limit)} · haul ${s.haul} · bank ${s.bank}`;
   document.querySelector('#info').append(line);
 }
 function show(t) {

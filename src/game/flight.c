@@ -20,7 +20,7 @@
 static void generate_belt(Flight *f) {
   enum { COLS = 6, ROWS = 4, WIDTH = 500, HEIGHT = 410 };
   _Static_assert(7 + SECTORS + 2 <= ROCKS, "Not enough rock slots");
-  _Static_assert(ROCKS <= (COLS-2)*ROWS, "Not enough guaranteed spawn cells");
+  _Static_assert(ROCKS <= (COLS-2)*ROWS - 2, "Not enough cells outside spawn and carrier");
   int cells[COLS*ROWS];
   int remaining = COLS*ROWS;
   for (int i = 0; i < remaining; i++)
@@ -39,6 +39,14 @@ static void generate_belt(Flight *f) {
     int inset = radius + 16;
     int x = (cell % COLS - COLS/2)*WIDTH + inset + (int)random_below(&rng, WIDTH-2*inset);
     int y = (cell / COLS - ROWS/2)*HEIGHT + inset + (int)random_below(&rng, HEIGHT-2*inset);
+    // Reserve the two left-edge cells occupied by the carrier. Keep the
+    // adjacent pair usable, even in a full 14-rock sector.
+    if (cell / COLS == 1 || cell / COLS == 2) {
+      if (cell % COLS == 0)
+        continue;
+      if (cell % COLS == 1 && x - inset < CARRIER_FRONT_CM)
+        x = CARRIER_FRONT_CM + inset;
+    }
     // Spawn at (0,-1). Only the middle two columns can fail this test.
     int clear = radius + 400;
     if (x*x + (y+100)*(y+100) < clear*clear)
@@ -204,6 +212,27 @@ static void hit_rock(Flight *f, Rock *rock) {
   }
 }
 
+// The ship flies above the deck. Deflect asteroids at the shield's nearest
+// edge so they can't park on the pad or knock a slow pilot out of the bay.
+static void protect_bay(Body2D *b) {
+  float dx = CARRIER_FRONT + b->radius - b->x;
+  float dy = CARRIER_HALF_HEIGHT + b->radius - fabsf(b->y);
+  if (dx <= 0 || dy <= 0)
+    return;
+  if (dx < dy) {
+    b->x = CARRIER_FRONT + b->radius;
+    b->vx = fabsf(b->vx);
+  } else {
+    b->y = copysignf(CARRIER_HALF_HEIGHT + b->radius, b->y);
+    b->vy = copysignf(fabsf(b->vy), b->y);
+  }
+}
+
+static int on_pad(const Body2D *ship) {
+  float dx = ship->x - DOCK_X;
+  return dx*dx + ship->y*ship->y <= DOCK_RADIUS*DOCK_RADIUS;
+}
+
 FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
   FlightEvents events = {0};
   if (input->new_run) {
@@ -214,12 +243,11 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
     flight_start(f, seed, 1);
     return events;
   }
-  if (input->restart) {
-    flight_start(f, f->seed, f->sector);
-    return events;
-  }
-  if (input->advance && f->phase == RECOVERED && f->sector < SECTORS) {
-    flight_start(f, f->seed, f->sector + 1);
+  int advance = !input->restart && input->advance && f->phase == RECOVERED && f->sector < SECTORS;
+  if (input->restart || advance) {
+    int previous = advance ? flight_score(f) : f->previous_score;
+    flight_start(f, f->seed, f->sector + advance);
+    f->previous_score = previous;
     return events;
   }
   if (input->focus_lost && f->phase == FLYING)
@@ -237,6 +265,8 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
   if (f->phase != FLYING)
     return events;
 
+  int was_on_pad = on_pad(&f->ship);
+  int had_quota = f->cargo >= QUOTA;
   pilot(f, input, dt, &events);
   for (int i = 0; i < SHOTS; i++) {
     Particle *p = &f->shots[i];
@@ -260,6 +290,8 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
       continue;
     }
     int hp = rock->hp;
+    if (f->seed)
+      protect_bay(&rock->body);
     hit_rock(f, rock);
     if (rock->hp == 0) {
       events.destroyed |= 1u << i;
@@ -280,9 +312,26 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
       burst(f, f->ship.x, f->ship.y, 26);
     }
   }
-  if (f->hull == 0)
+  if (f->hull == 0) {
     f->phase = LOST;
-  else if (f->cargo >= QUOTA)
-    f->phase = RECOVERED;
+  } else if (!f->seed) {
+    // Original recordings ended at quota, before extraction existed.
+    if (f->cargo >= QUOTA)
+      f->phase = RECOVERED;
+  } else if (f->cargo >= QUOTA) {
+    events.bay_opened = !had_quota;
+    if (on_pad(&f->ship)) {
+      events.approach_speed = hypotf(f->ship.vx, f->ship.vy);
+      if (events.approach_speed <= DOCK_SPEED) {
+        f->phase = RECOVERED;
+        f->ship.vx = f->ship.vy = 0;
+        f->yaw_rate = f->bank = 0;
+        f->thrust = f->yaw_jet = f->brake_forward = f->brake_right = 0;
+        events.docked = 1;
+      } else {
+        events.too_fast = !was_on_pad || events.bay_opened;
+      }
+    }
+  }
   return events;
 }

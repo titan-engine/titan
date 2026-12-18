@@ -48,6 +48,9 @@ class ReplayTests(unittest.TestCase):
         seed = 4294967295
         header, build, *steps = simulate(inputs, seed=seed)
         self.assertEqual((header["trace"], header["seed"]), (2, seed))
+        self.assertFalse(steps[0]["dock"]["open"])
+        self.assertGreater(steps[0]["dock"]["speed_limit"], 0)
+        self.assertEqual((steps[0]["haul"], steps[0]["bank"]), (0, 0))
         self.assertEqual(steps[0]["rocks"], steps[46]["rocks"])
         self.assertNotEqual(steps[47]["seed"], seed)
         self.assertNotEqual(steps[47]["rocks"], steps[0]["rocks"])
