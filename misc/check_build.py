@@ -10,19 +10,24 @@ from pathlib import Path
 from publish import publish
 
 
-CHAIN = ("titan", "libtitan_engine.so", "libtitan_game.so", "libtitan_physics.so")
+DEPENDENCIES = {
+    "titan": {"libtitan_engine.so"},
+    "libtitan_engine.so": {"libtitan_game.so", "libtitan_audio.so"},
+    "libtitan_game.so": {"libtitan_physics.so", "libtitan_audio.so"},
+    "libtitan_physics.so": set(),
+    "libtitan_audio.so": set(),
+}
 
 
 def check_baseline(exe):
     mode = exe.parent.name
-    for i, file in enumerate(CHAIN[:1] if mode == "static" else CHAIN):
+    for file in ("titan",) if mode == "static" else DEPENDENCIES:
         dynamic = subprocess.check_output(["readelf", "-d", exe.parent / file], text=True)
-        modules = [line for line in dynamic.splitlines() if "(NEEDED)" in line and "libtitan_" in line]
-        if mode == "dynamic" and i + 1 < len(CHAIN):
-            if len(modules) != 1 or f"[{CHAIN[i + 1]}]" not in modules[0]:
-                sys.exit(f"{mode}/{file}: expected only {CHAIN[i + 1]}, got {modules}")
-        elif modules:
-            sys.exit(f"{mode}/{file}: unexpected Titan dependencies: {modules}")
+        modules = {line.split("[")[1].split("]")[0] for line in dynamic.splitlines()
+                   if "(NEEDED)" in line and "libtitan_" in line}
+        expected = DEPENDENCIES[file] if mode == "dynamic" else set()
+        if modules != expected:
+            sys.exit(f"{mode}/{file}: expected {expected}, got {modules}")
 
     output = subprocess.check_output([exe], cwd="/", input="\ntick\n\n", text=True, timeout=5)
     if output != "1\n2\n3\n":
@@ -34,7 +39,7 @@ def check_reload(hot, dynamic):
     # Publish by rename into a private copy and synchronize on each completed tick.
     with tempfile.TemporaryDirectory(dir=hot.parent) as tmp:
         directory = Path(tmp)
-        for file in CHAIN:
+        for file in DEPENDENCIES:
             shutil.copy(hot.parent / file, directory)
         with subprocess.Popen([directory / "titan"], cwd="/", stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
@@ -93,10 +98,10 @@ def check_reload(hot, dynamic):
 def check_automatic(hot):
     with tempfile.TemporaryDirectory(dir=hot.parent) as tmp:
         directory = Path(tmp)
-        for file in CHAIN:
+        for file in DEPENDENCIES:
             shutil.copy(hot.parent / file, directory)
         marker = directory / "titan.ready"
-        libraries = [directory / name for name in CHAIN[1:]]
+        libraries = [directory / name for name in DEPENDENCIES if name != "titan"]
         publish(marker, libraries)
 
         def link(name, variant=None):
@@ -159,6 +164,15 @@ def check_automatic(hot):
                 publish(marker, libraries)
                 expect("Engine reloaded.")
                 tick(282)
+                link("audio", "audio_schema")
+                publish(marker, libraries)
+                expect("audio: incompatible")
+                expect("Reload rejected")
+                tick(302)
+                link("audio")
+                publish(marker, libraries)
+                expect("Modules reloaded.")
+                tick(322)
                 output, _ = process.communicate(b"q\n", timeout=5)
                 if process.returncode or output:
                     sys.exit(f"auto: unexpected exit {process.returncode}: {output!r}")
@@ -179,5 +193,7 @@ subprocess.run([by_mode["static"].parent / "test/instances"], check=True, timeou
 print("independent game instances and allocation cleanup: OK")
 subprocess.run([by_mode["static"].parent / "test/flight"], check=True, timeout=5)
 print("flight, collisions and salvage: OK")
+subprocess.run([by_mode["static"].parent / "test/audio"], check=True, timeout=5)
+print("audio mixing and gameplay cues: OK")
 check_reload(by_mode["hot"], by_mode["dynamic"])
 check_automatic(by_mode["hot"])

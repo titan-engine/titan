@@ -8,6 +8,12 @@ Use a small salvage game to drive development. The engine owns the SDL window, O
 
 `./watch.py --play` runs the game; `./watch.py --run` keeps the deterministic headless counter for reload testing. SDL is an external process-lifetime dependency, not a Titan module. No SDL callbacks point into unloadable code.
 
+## Audio across reloads
+
+The engine opens the SDL output device only for windowed play. It owns an opaque `AudioMixer *` created by the independently reloadable audio module. Gameplay translates per-step flight events into sounds, borrowing the mixer for that update. Tone parameters are copied; oscillators, envelopes and noise state survive swaps without pointing into any image.
+
+Mix on the main thread and queue 48 kHz float stereo to SDL. The playback thread only sees copied samples, never a Titan callback. Compatible reloads don't reopen the device or restart voices. A 2048-frame queue covers about 43 ms; longer stalls can still underrun. A missing audio device isn't fatal.
+
 ## What the call resolves to
 
 | Mode | `physics_step` is defined by | Compiler default |
@@ -29,7 +35,7 @@ Static here means Titan modules, not necessarily libc or platform libraries. Kee
 
 The bootstrap knows only the small, versioned engine entry contract and the OS calls needed to load an image. It doesn't know the module graph, registry layout, allocator, platform resources or frame loop. Static and regular dynamic builds call the linked engine entry point directly and omit the replacement machinery.
 
-**The engine is itself a reloadable module.** It runs the main loop. It manages game and physics today. In hot mode it polls a completion manifest between ticks and while waiting for input. It creates the state root on first entry, resumes it on subsequent entries and tears it down on exit. Module handles, API slots and state live in persistent storage reachable from the root, never in the engine image. Replacing the engine need not reload its children.
+**The engine is itself a reloadable module.** It runs the main loop. It manages game, physics and audio today. In hot mode it polls a completion manifest between ticks and while waiting for input. It creates the state root on first entry, resumes it on subsequent entries and tears it down on exit. Module handles, API slots and state live in persistent storage reachable from the root, never in the engine image. Replacing the engine need not reload its children.
 
 There are two reload paths:
 
@@ -83,6 +89,7 @@ This protects against failed builds, loads and compatibility checks, not crashes
 
 ## Acceptance tests
 
+- **Audio:** verify silence, copied cue parameters, delay, panning, bounded output, continuous phase across buffer boundaries, pause and restart. Reject an incompatible mixer and recover on the next compatible publication.
 - **Flight:** shoot and collect the first core, brake, turn, pause on focus loss, restart, take hull damage, lose and win. Check planar collision response without opening a window.
 - **Baseline:** without swaps, all three modes produce `1, 2, 3`. Run with TinyCC and the system compiler where available.
 - **Automatic:** a completed build is detected without input. No publication means no automatic swap. Reject an incompatible game in a batch with new engine and physics images, then recover with a valid build. Preserve partial input across engine replacement and reject a marker overtaken by a newer link.

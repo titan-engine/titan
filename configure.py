@@ -24,17 +24,19 @@ class Module:
 
 # Only the executable stays resident in hot builds.
 MODULES = {
-    "engine": Module(("src/engine/engine.c", "src/engine/window.c"), deps=("game",),
+    "engine": Module(("src/engine/engine.c", "src/engine/window.c"), deps=("game", "audio"),
                      api="src/engine/engine.h", libs=("SDL2",)),
-    "game": Module(("src/game/game.c", "src/game/flight.c", "src/game/render.c"), deps=("physics",),
-                   api="src/game/game.h", libs=("GL", "m")),
+    "game": Module(("src/game/game.c", "src/game/flight.c", "src/game/render.c", "src/game/sound.c"),
+                   deps=("physics", "audio"), api="src/game/game.h", libs=("GL", "m")),
+    "audio": Module(("src/audio/audio.c",), api="src/audio/audio.h", libs=("m",)),
     "physics": Module(("src/physics/physics.c",), api="src/physics/physics.h", libs=("m",)),
 }
 EXECUTABLE = Module(("src/bootstrap/main.c",), deps=("engine",))
 # Test-only generations, built by `ninja check` without touching the live library.
 TEST_IMAGES = {
     "step": ("engine", "ENGINE_STEP=10"),
-    "schema": ("engine", "ENGINE_STATE_VERSION=5"),
+    "schema": ("engine", "ENGINE_STATE_VERSION=6"),
+    "audio_schema": ("audio", "TITAN_AUDIO_STATE_VERSION=2"),
     "game_fast": ("game", "GAME_SPEED=2"),
     "game_schema": ("game", "TITAN_GAME_STATE_VERSION=4"),
     "physics_fast": ("physics", "PHYSICS_SCALE=10"),
@@ -194,10 +196,11 @@ def write_mode(w, mode, compiler, profile, lto, sanitize):
             link(libs[name], parts, module.deps, extra)
 
     if mode == "static":
-        for test in ("instances", "flight"):
+        test_modules = ["game", "physics", "audio"]
+        parts = [obj for name in test_modules for obj in module_objects[name]]
+        for test in ("instances", "flight", "audio"):
             tests = compile_objects("test", Module((f"tests/{test}.c",)))
-            link(f"{out}/test/{test}", tests + module_objects["game"] + module_objects["physics"], (),
-                 libraries(["game", "physics"]))
+            link(f"{out}/test/{test}", tests + parts, (), libraries(test_modules))
 
     exe = f"{out}/titan"
     if mode == "hot":
@@ -274,7 +277,7 @@ def main():
             compiler = system if mode == "static" else dev
             exes.append(write_mode(w, mode, compiler, args.profile, args.lto, args.sanitize))
         w.build("all", "phony", list(MODES))
-        fixtures = ["build/static/test/instances", "build/static/test/flight",
+        fixtures = ["build/static/test/instances", "build/static/test/flight", "build/static/test/audio",
                     *(f"build/hot/test/{v}.so" for v in TEST_IMAGES)]
         w.build("check", "smoke", exes, implicit=["misc/check_build.py", "misc/test_bindings.py",
                                                  "watch.py", "misc/test_watch.py", "build/hot/titan.ready", *fixtures])

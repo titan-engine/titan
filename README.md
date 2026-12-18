@@ -1,6 +1,6 @@
 # Titan
 
-A modular game engine in C. Its first playable prototype, **Drift Salvage**, uses lit 3D meshes with movement and collisions on a 2D plane. Hot builds can replace engine, game and physics code mid-flight. See [PLAN.md](PLAN.md) for the architecture.
+A modular game engine in C. Its first playable prototype, **Drift Salvage**, uses lit 3D meshes with movement and collisions on a 2D plane. Hot builds can replace engine, game, physics and audio code mid-flight. See [PLAN.md](PLAN.md) for the architecture.
 
 ## Build on Linux
 
@@ -37,11 +37,16 @@ Break asteroids with the ship's guns and fly near the glowing cores to pull them
 | Space | Fire (hold to repeat) |
 | Esc or P | Pause / resume |
 | R | Restart |
+| M | Mute / unmute |
 | Q | Quit |
 
 Let go of thrust to coast. The ship keeps drifting even as you turn; releasing the turn key fires counter-thrusters to steady the nose. Hold **S** to brake in the direction opposite your drift, regardless of where you're aiming. Braking takes priority over thrust.
 
 Try changing `ENGINE_FORCE`, `TURN_ACCEL`, `COUNTER_TORQUE`, `COAST_DRAG` or `BRAKE_FORCE` in [flight.c](src/game/flight.c) while playing. [window.c](src/engine/window.c) keeps the SDL window, OpenGL context and 120 Hz simulation clock alive across swaps. [render.c](src/game/render.c) draws the prototype directly using OpenGL; it isn't a general-purpose renderer.
+
+### Sound
+
+The thruster sound follows actual engine and maneuvering jet output. Guns, hits, explosions, hull damage and salvage pickups use synthesized effects. Tweak the cues in [sound.c](src/game/sound.c) or the stereo mixer in [audio.c](src/audio/audio.c) while playing. No sound files or additional packages are needed. If SDL can't open an output device, the game continues silently. `ninja check` mixes samples offline without opening a device.
 
 ## Optional rebuild on save
 
@@ -63,13 +68,13 @@ The watcher uses only Python's standard library. It watches C sources and header
 
 With `./watch.py --run`, skip the manual Ninja commands above. The hot engine checks `build/hot/titan.ready` between ticks and every 100 ms while idle. Ninja replaces that manifest only after the whole hot target links. Titan checks the exact libraries listed there and validates all replacements before switching any of them. A failed build, stale manifest or incompatible candidate leaves the running code and state intact. Fix the issue and rebuild to retry. Changes to the permanent bootstrap require a restart.
 
-Without `--play`, all modes accept `tick` or an empty line to advance and `quit`, `q` or EOF to exit. For manual testing, `r physics`, `r game` and `r engine` (`r` alone) still load individual files directly, bypassing the publication check. `reload` also works in place of `r`. `ninja check` exercises both paths in private copies.
+Without `--play`, all modes accept `tick` or an empty line to advance and `quit`, `q` or EOF to exit. For manual testing, `r physics`, `r game`, `r audio` and `r engine` (`r` alone) still load individual files directly, bypassing the publication check. `reload` also works in place of `r`. `ninja check` exercises both paths in private copies.
 
 ## Instance ownership
 
 The engine creates a `Game`; each game creates a private `PhysicsWorld`. The APIs expose opaque pointers and paired create/destroy functions. There is no global game or world, and the loader doesn't allocate a state block per module. The caller supplies a `TitanAllocator` from the same allocation domain at creation and destruction. Neither instance retains the allocator or its callbacks.
 
-The [bootstrap](src/bootstrap/main.c) retains only the engine image, its API slot and an opaque root. The system SDL library stays linked for the process lifetime, but window management belongs to the reloadable engine. The engine keeps a generated registry of child images and stable API slots. A reload replaces code, not objects. Shutdown destroys the game and world before unloading game and physics. The [Linux loader](src/hot/image.c) pins files next to the executable through `/proc/self/fd`. Always publish by rename, as Ninja does here. Never overwrite a mapped library in place.
+The [bootstrap](src/bootstrap/main.c) retains only the engine image, its API slot and an opaque root. The system SDL library stays linked for the process lifetime, but window management belongs to the reloadable engine. The engine keeps a generated registry of child images and stable API slots. A reload replaces code, not objects. Shutdown destroys the game and world, closes the audio device and releases the mixer before unloading their modules. The [Linux loader](src/hot/image.c) pins files next to the executable through `/proc/self/fd`. Always publish by rename, as Ninja does here. Never overwrite a mapped library in place.
 
 ## Configuration
 

@@ -1,0 +1,95 @@
+#include "src/game/flight.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(condition) do { if (!(condition)) { \
+  fprintf(stderr, "audio:%d: %s\n", __LINE__, #condition); return 1; \
+} } while (0)
+
+// Render offline. No sound device, display or wall clock required.
+enum { FRAMES = 512 };
+static float samples[FRAMES * AUDIO_CHANNELS];
+
+static float energy(AudioMixer *m) {
+  audio_mix(m, samples, FRAMES);
+  float total = 0;
+  for (int i = 0; i < FRAMES * AUDIO_CHANNELS; i++) {
+    if (!isfinite(samples[i]) || fabsf(samples[i]) > 1)
+      return -1;
+    total += samples[i] * samples[i];
+  }
+  return total;
+}
+
+int main(void) {
+  const TitanAllocator allocator = {malloc, free};
+  AudioMixer *m = audio_create(&allocator);
+  CHECK(m && energy(m) == 0);
+  AudioTone tone = {640, 200, 0.02f, 0.5f, 0, -1, 0.015f};
+  audio_play(m, &tone);
+  tone.gain = 0; // the mixer must have copied the description
+  CHECK(energy(m) == 0);
+  CHECK(energy(m) > 0);
+  for (int i = 1; i < FRAMES * AUDIO_CHANNELS; i += 2)
+    CHECK(samples[i] == 0);
+  CHECK(energy(m) > 0);
+  CHECK(energy(m) > 0);
+  CHECK(energy(m) == 0);
+
+  // Rendering across an arbitrary queue boundary must not reset phase or noise.
+  float split[FRAMES * AUDIO_CHANNELS];
+  audio_reset(m);
+  audio_drone(m, 100, 0.2f, 0.5f);
+  CHECK(energy(m) > 0);
+  audio_reset(m);
+  audio_drone(m, 100, 0.2f, 0.5f);
+  audio_mix(m, split, 123);
+  audio_mix(m, split + 123 * AUDIO_CHANNELS, FRAMES - 123);
+  CHECK(!memcmp(samples, split, sizeof(samples)));
+
+  Flight f;
+  flight_reset(&f);
+  int starts = 0, shots = 0, hits = 0, destroyed = 0, pickups = 0;
+  for (int tick = 0; tick < 120; tick++) {
+    GameInput input = {.fire = 1, .thrust = 1};
+    FlightEvents events = flight_update(&f, &input, 1.0f/120);
+    starts += events.ignited;
+    shots += events.fired;
+    hits += !!events.hits;
+    destroyed += !!events.destroyed;
+    pickups += !!events.pickups;
+    audio_reset(m);
+    flight_sound(m, &f, events);
+    CHECK(energy(m) > 0);
+  }
+  CHECK(starts == 1 && shots > 1 && shots < 10 && hits == 2 && destroyed == 1 && pickups == 1);
+  // Holding thrust must not retrigger ignition. A fresh burn after coasting should.
+  for (int i = 0; i < 30; i++)
+    flight_update(&f, &(GameInput){0}, 1.0f/120);
+  FlightEvents burn = flight_update(&f, &(GameInput){.thrust=1}, 1.0f/120);
+  CHECK(burn.ignited);
+  audio_reset(m);
+  flight_sound(m, &f, burn);
+  CHECK(energy(m) > 0);
+  audio_reset(m);
+  f.thrust = 0;
+  f.yaw_jet = 1;
+  flight_sound(m, &f, (FlightEvents){0});
+  CHECK(energy(m) > 0);
+
+  Game *game = game_create(&allocator);
+  CHECK(game);
+  game_update(game, &(GameInput){.restart=1}, 1.0f/120, m);
+  CHECK(energy(m) == 0);
+  game_update(game, &(GameInput){.fire=1}, 1.0f/120, m);
+  CHECK(energy(m) > 0);
+  game_update(game, &(GameInput){.pause=1}, 1.0f/120, m);
+  CHECK(energy(m) == 0);
+  game_update(game, &(GameInput){.restart=1}, 1.0f/120, NULL);
+  game_destroy(game, &allocator);
+  audio_destroy(m, &allocator);
+  return 0;
+}

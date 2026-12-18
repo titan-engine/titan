@@ -101,11 +101,13 @@ static void propel(Flight *f, const GameInput *input, float x, float y, float dt
   s->vy = s->vy * coast + y * ENGINE_FORCE * f->thrust * dt;
 }
 
-static void pilot(Flight *f, const GameInput *input, float dt) {
+static void pilot(Flight *f, const GameInput *input, float dt, FlightEvents *events) {
   Body2D *s = &f->ship;
   steer(f, input->turn, dt);
   float x = cosf(f->heading), y = sinf(f->heading);
+  float previous = f->thrust;
   propel(f, input, x, y, dt);
+  events->ignited = previous < 0.03f && f->thrust >= 0.03f;
   physics_move(s, dt, FIELD_X, FIELD_Y);
   f->shield = fmaxf(0, f->shield - dt);
   f->pickup = fmaxf(0, f->pickup - dt);
@@ -117,6 +119,7 @@ static void pilot(Flight *f, const GameInput *input, float dt) {
       f->shots[i] = (Particle){s->x + x*0.85f, s->y + y*0.85f,
                                s->vx + x*26, s->vy + y*26, 1.1f};
       f->cooldown = FIRE_INTERVAL;
+      events->fired = 1;
       break;
     }
   }
@@ -159,17 +162,18 @@ static void hit_rock(Flight *f, Rock *rock) {
   }
 }
 
-void flight_update(Flight *f, const GameInput *input, float dt) {
+FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
+  FlightEvents events = {0};
   if (input->restart) {
     flight_reset(f);
-    return;
+    return events;
   }
   if (input->focus_lost && f->phase == FLYING)
     f->phase = PAUSED;
   else if (input->pause && (f->phase == FLYING || f->phase == PAUSED))
     f->phase = f->phase == FLYING ? PAUSED : FLYING;
   if (f->phase == PAUSED)
-    return;
+    return events;
   f->time += dt;
   for (int i = 0; i < SPARKS; i++)
     if (f->sparks[i].life > 0)
@@ -177,9 +181,9 @@ void flight_update(Flight *f, const GameInput *input, float dt) {
   if (f->phase == READY && (input->thrust || input->fire || input->turn))
     f->phase = FLYING;
   if (f->phase != FLYING)
-    return;
+    return events;
 
-  pilot(f, input, dt);
+  pilot(f, input, dt, &events);
   for (int i = 0; i < SHOTS; i++) {
     Particle *p = &f->shots[i];
     if (p->life <= 0)
@@ -197,15 +201,23 @@ void flight_update(Flight *f, const GameInput *input, float dt) {
     physics_move(&rock->body, dt, FIELD_X, FIELD_Y);
     if (rock->hp == 0) {
       collect(f, rock, dt);
+      if (rock->hp < 0)
+        events.pickups |= 1u << i;
       continue;
     }
+    int hp = rock->hp;
     hit_rock(f, rock);
-    if (rock->hp == 0)
+    if (rock->hp == 0) {
+      events.destroyed |= 1u << i;
       continue;
+    }
+    if (rock->hp < hp)
+      events.hits |= 1u << i;
     for (int j = 0; j < i; j++)
       if (f->rocks[j].hp > 0)
         physics_contact(&rock->body, &f->rocks[j].body);
     if (physics_contact(&f->ship, &rock->body) && f->shield <= 0) {
+      events.damage |= 1u << i;
       f->hull--;
       f->shield = 1.6f;
       burst(f, f->ship.x, f->ship.y, 26);
@@ -215,4 +227,5 @@ void flight_update(Flight *f, const GameInput *input, float dt) {
     f->phase = LOST;
   else if (f->cargo >= QUOTA)
     f->phase = RECOVERED;
+  return events;
 }

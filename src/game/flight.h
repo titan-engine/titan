@@ -35,8 +35,15 @@ typedef struct {
   Particle shots[SHOTS], sparks[SPARKS];
 } Flight;
 
+// Transient facts from one simulation step. Rock masks use one bit per slot.
+typedef struct {
+  int fired, ignited;
+  unsigned hits, destroyed, damage, pickups;
+} FlightEvents;
+
 void flight_reset(Flight *flight);
-void flight_update(Flight *flight, const GameInput *input, float dt);
+FlightEvents flight_update(Flight *flight, const GameInput *input, float dt);
+void flight_sound(AudioMixer *mixer, const Flight *flight, FlightEvents events);
 void flight_draw(const Flight *flight, int width, int height);
 
 #endif

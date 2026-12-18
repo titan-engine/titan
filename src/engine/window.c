@@ -1,5 +1,14 @@
 #include "window.h"
 
+// SDL's umbrella header otherwise includes GCC's x86 intrinsic headers,
+// which TinyCC doesn't ship. We don't use SDL's SIMD intrinsics.
+#ifdef __TINYC__
+#define SDL_DISABLE_IMMINTRIN_H
+#define SDL_DISABLE_MMINTRIN_H
+#define SDL_DISABLE_XMMINTRIN_H
+#define SDL_DISABLE_EMMINTRIN_H
+#define SDL_DISABLE_PMMINTRIN_H
+#endif
 #include <SDL2/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,9 +19,57 @@ struct Window {
   Uint64 last;
   double accumulator;
   GameInput input;
+  SDL_AudioDeviceID device;
+  AudioMixer *mixer;
+  int muted;
 };
 
+static void open_audio(Window *window) {
+  const TitanAllocator allocator = {malloc, free};
+  SDL_AudioSpec format = {0};
+  format.freq = AUDIO_RATE;
+  format.channels = AUDIO_CHANNELS;
+  format.format = AUDIO_F32SYS;
+  format.samples = 512;
+  // No callback: the SDL thread consumes copies of samples, never Titan code.
+  if (SDL_InitSubSystem(SDL_INIT_AUDIO) == 0)
+    window->device = SDL_OpenAudioDevice(NULL, 0, &format, NULL, 0);
+  if (!window->device) {
+    fprintf(stderr, "Audio unavailable; continuing silently: %s\n", SDL_GetError());
+    return;
+  }
+  window->mixer = audio_create(&allocator);
+  if (!window->mixer) {
+    fprintf(stderr, "Audio mixer allocation failed; continuing silently.\n");
+    SDL_CloseAudioDevice(window->device);
+    window->device = 0;
+    return;
+  }
+  SDL_PauseAudioDevice(window->device, 0);
+}
+
+static void queue_audio(Window *window) {
+  // Refill to about 43 ms, not one block per frame. Never chase the audio
+  // thread in a loop if a frame takes longer than the buffered sound.
+  enum { TARGET = 2048 };
+  float samples[TARGET * AUDIO_CHANNELS];
+  Uint32 queued = SDL_GetQueuedAudioSize(window->device) / (sizeof(float) * AUDIO_CHANNELS);
+  if (queued >= TARGET)
+    return;
+  Uint32 frames = TARGET - queued;
+  audio_mix(window->mixer, samples, frames);
+  if (SDL_QueueAudio(window->device, samples, frames * sizeof(float) * AUDIO_CHANNELS) < 0) {
+    fprintf(stderr, "Audio output failed: %s\n", SDL_GetError());
+    window->muted = 1;
+  }
+}
+
 void window_close(Window *window) {
+  if (window->device) {
+    const TitanAllocator allocator = {malloc, free};
+    SDL_CloseAudioDevice(window->device);
+    audio_destroy(window->mixer, &allocator);
+  }
   if (window->context)
     SDL_GL_DeleteContext(window->context);
   if (window->handle)
@@ -40,6 +97,7 @@ Window *window_open(void) {
   if (!window->context)
     goto fail;
   SDL_GL_SetSwapInterval(1);
+  open_audio(window);
   window->last = SDL_GetPerformanceCounter();
   return window;
 fail:
@@ -59,6 +117,14 @@ int window_frame(Window *window, Game *game) {
     if (event.type == SDL_KEYDOWN && !event.key.repeat) {
       switch (event.key.keysym.sym) {
       case SDLK_q: return 0;
+      case SDLK_m:
+        if (window->device) {
+          window->muted = !window->muted;
+          SDL_PauseAudioDevice(window->device, window->muted);
+          SDL_ClearQueuedAudio(window->device);
+          audio_reset(window->mixer);
+        }
+        break;
       case SDLK_ESCAPE: case SDLK_p: input->pause = 1; break;
       case SDLK_r: input->restart = 1; break;
       case SDLK_SPACE: input->fire = 1; break;
@@ -80,11 +146,13 @@ int window_frame(Window *window, Game *game) {
   window->last = now;
   window->accumulator += elapsed < 0.1 ? elapsed : 0.1;
   while (window->accumulator >= step) {
-    game_update(game, input, (float)step);
+    game_update(game, input, (float)step, window->muted ? NULL : window->mixer);
     input->restart = input->pause = input->focus_lost = 0;
     input->fire = keys[SDL_SCANCODE_SPACE];
     window->accumulator -= step;
   }
+  if (window->device && !window->muted)
+    queue_audio(window);
   int w, h;
   SDL_GL_GetDrawableSize(window->handle, &w, &h);
   if (w > 0 && h > 0) {

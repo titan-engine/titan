@@ -2,6 +2,7 @@
 #define TITAN_GAME_H
 
 #include "titan.h"
+#include "src/audio/audio.h"
 #include <stdint.h>
 
 #ifndef TITAN_GAME_STATE_VERSION
@@ -18,7 +19,7 @@ typedef struct {
 TITAN_API Game *game_create(const TitanAllocator *allocator);
 TITAN_API void game_destroy(Game *game, const TitanAllocator *allocator);
 TITAN_API uint64_t game_tick(Game *game, uint64_t step);
-TITAN_API void game_update(Game *game, const GameInput *input, float dt);
+TITAN_API void game_update(Game *game, const GameInput *input, float dt, AudioMixer *audio);
 TITAN_API void game_draw(const Game *game, int width, int height);
 
 #endif

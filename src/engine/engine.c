@@ -29,7 +29,7 @@ static int bind_import(const Image *image, const char *symbol, uint64_t abi, con
 
 // Bump for incompatible changes, even when sizeof(EngineState) is unchanged.
 #ifndef ENGINE_STATE_VERSION
-#define ENGINE_STATE_VERSION 4
+#define ENGINE_STATE_VERSION 5
 #endif
 
 // This prefix stays readable across all engine state versions.
@@ -148,7 +148,7 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv)
     *root = state;
     if (!state->window && isatty(STDIN_FILENO))
       fprintf(stderr, "Titan | Enter: tick%s | q: quit\n",
-              engine_fd >= 0 ? " | auto reload on | r [engine|game|physics]: retry" : "");
+              engine_fd >= 0 ? " | auto reload on | r [engine|game|physics|audio]: retry" : "");
   }
 
   char command[64];
