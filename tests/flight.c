@@ -42,6 +42,13 @@ static int check_boundaries(void) {
   CHECK(a.x == 1 && b.x == 3 && a.y == 3 && b.y == 3);
   CHECK(!physics_contact(&a, &b));
 
+  // Dividing the components rounds differently from scaling by 1/distance here.
+  a = (Body2D){.radius=1};
+  b = (Body2D){.x=1.25f, .y=1.25f, .radius=1};
+  float distance = v2_len(v2(b.x, b.y));
+  CHECK(physics_contact(&a, &b));
+  CHECK(a.x == -(1.25f / distance) * (2 - distance) * 0.5f && a.y == a.x);
+
   Flight f;
   flight_start(&f, 42, 1);
   f.phase = FLYING;

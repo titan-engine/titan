@@ -47,18 +47,17 @@ int physics_move(Body2D *body, float dt, float half_width, float half_height) {
 
 // Separate overlapping circles and apply a normal impulse. Mass scales with area.
 int physics_contact(Body2D *a, Body2D *b) {
-  Vec2 delta = v2(b->x - a->x, b->y - a->y);
-  float distance = v2_len(delta), reach = a->radius + b->radius;
-  if (distance >= reach)
+  float reach = a->radius + b->radius;
+  CircleContact c = v2_circle_contact(v2(a->x, a->y), v2(b->x, b->y), reach);
+  if (c.distance >= reach)
     return 0;
-  Vec2 n = distance > 0 ? v2(delta.x / distance, delta.y / distance) : v2(1, 0);
+  Vec2 n = c.distance > 0 ? v2(c.delta.x / c.distance, c.delta.y / c.distance) : v2(1, 0);
   float ma = a->radius * a->radius, mb = b->radius * b->radius;
   float wa = mb / (ma + mb), wb = 1 - wa;
-  float overlap = reach - distance;
-  a->x -= n.x * overlap * wa;
-  a->y -= n.y * overlap * wa;
-  b->x += n.x * overlap * wb;
-  b->y += n.y * overlap * wb;
+  a->x -= n.x * c.overlap * wa;
+  a->y -= n.y * c.overlap * wa;
+  b->x += n.x * c.overlap * wb;
+  b->y += n.y * c.overlap * wb;
   Vec2 relative = v2(a->vx - b->vx, a->vy - b->vy);
   float impulse = 1.8f * fmaxf(0, v2_dot(relative, n));
   a->vx -= n.x * impulse * wa;

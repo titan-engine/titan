@@ -62,6 +62,16 @@ static inline int v2_in_circle(Vec2 point, Vec2 center, float radius) {
   return v2_len_sq(v2_sub(point, center)) <= radius*radius;
 }
 
+// Delta points from a to b. Overlap is positive inside the combined radii,
+// zero at tangency and negative apart. Callers choose how to normalize delta.
+typedef struct { Vec2 delta; float distance, overlap; } CircleContact;
+
+static inline CircleContact v2_circle_contact(Vec2 a, Vec2 b, float reach) {
+  Vec2 delta = v2_sub(b, a);
+  float distance = v2_len(delta);
+  return (CircleContact){delta, distance, reach - distance};
+}
+
 static inline Vec3 v3_sub(Vec3 a, Vec3 b) {
   return (Vec3){a.x - b.x, a.y - b.y, a.z - b.z};
 }
