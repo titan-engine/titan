@@ -27,11 +27,13 @@ static inline void carrier_plate(float left, float right, float y, float half, f
   }
 }
 
+#define CARRIER_DRIVE_Y 1.84f
+
 // Sweep a shallow, ridged fairing along each drive. Each station sets
 // the finish of the panel between it and the preceding station.
 static inline void carrier_drive(int side) {
   static const struct { float x, y, radius, z; unsigned paint; } sections[] = {
-    {-3.67f,1.84f,0.38f,0.25f,0},
+    {-3.67f,CARRIER_DRIVE_Y,0.38f,0.25f,0},
     {-3.54f,1.84f,0.49f,0.37f,0x54637b},
     {-3.40f,1.84f,0.49f,0.37f,0x344256},
     {-3.19f,1.84f,0.41f,0.30f,0x798897},
@@ -57,10 +59,15 @@ static inline void carrier_drive(int side) {
     }
     memcpy(last, row, sizeof(row));
   }
+  // Cooling fins belong to the fixed drive, not the sliding clamp.
+  for (int i = 0; i < 4; i++) {
+    float x = -2.74f + 0.20f*i;
+    carrier_plate(x,x+0.12f,side*CARRIER_DRIVE_Y,0.33f,0.74f+0.04f*i,0.025f,0x22334b);
+  }
 }
 
 static inline float carrier_arm(int side, float closure) {
-  return side*(1.84f - 0.66f*closure);
+  return side*(CARRIER_DRIVE_Y - 0.66f*closure);
 }
 
 static inline void carrier_hull(float closure) {
@@ -71,25 +78,18 @@ static inline void carrier_hull(float closure) {
   carrier_plate(-1.56f,1.52f,0,1.24f,0.05f,0.10f,0x18283c);
   carrier_plate(-3.11f,-1.23f,0,2.25f,0.22f,0.33f,iron);
   for (int side = -1; side <= 1; side += 2) {
-    float y = carrier_arm(side, closure);
     carrier_drive(side);
-    if (closure > 0) {
-      carrier_plate(0.27f,0.65f,side*1.53f,0.62f,0.23f,0.06f,steel);
-      carrier_plate(0.36f,0.56f,side*1.53f,0.57f,0.28f,0.04f,bone);
-    }
-    // Exposed ram shafts and striped grab arms.
-    carrier_plate(-0.58f,1.42f,y,0.46f,0.27f,0.13f,iron);
-    carrier_plate(-0.47f,1.21f,y,0.19f,0.45f,0.08f,steel);
+    // The striped jaws slide on fixed rails attached to the drives.
+    carrier_plate(-0.58f,1.42f,side*CARRIER_DRIVE_Y,0.46f,0.27f,0.13f,iron);
+    carrier_plate(-0.47f,1.21f,side*CARRIER_DRIVE_Y,0.19f,0.45f,0.08f,steel);
+    carrier_plate(0.27f,0.65f,side*1.53f,0.62f,0.23f,0.06f,steel);
+    carrier_plate(0.36f,0.56f,side*1.53f,0.57f,0.28f,0.04f,bone);
+    float y = carrier_arm(side, closure);
     carrier_plate(0.13f,1.74f,y,0.62f,0.56f,0.21f,paint);
     carrier_plate(1.34f,1.89f,y,0.47f,0.64f,0.10f,bone);
     // Slim guides along the inner walls and recessed deck tracks.
     carrier_plate(-1.40f,1.63f,side*1.17f,0.11f,0.50f,0.05f,iron);
     carrier_plate(0.74f,1.55f,side*0.79f,0.09f,0.09f,0.04f,steel);
-    // Cooling fins along the drives.
-    for (int i = 0; i < 4; i++) {
-      float x = -2.74f + 0.20f*i;
-      carrier_plate(x,x+0.12f,y,0.33f,0.74f+0.04f*i,0.025f,iron);
-    }
     carrier_plate(-2.88f,-0.85f,side*2.71f,0.18f,0.36f,0.08f,iron);
   }
   // Raised wheelhouse with a wraparound observation slit.
@@ -111,6 +111,9 @@ static inline void carrier_markings(float time, int docking_ready, float closure
   int locked = closure >= 1;
   unsigned signal = locked ? 0xbeffeb : docking_ready ? 0x47ffc5 : 0xff6042;
   for (int side = -1; side <= 1; side += 2) {
+    draw_glow(-3.61f,side*CARRIER_DRIVE_Y,0.64f,0x4ab4ff,0.55f);
+    draw_tint(0x85e2ff, 1);
+    draw_rect(-3.67f,side*CARRIER_DRIVE_Y-0.28f,0.08f,0.56f);
     float arm = carrier_arm(side, closure);
     // Hazard stripes on the two grab arms.
     draw_tint(0x1b2537, 1);
@@ -121,9 +124,6 @@ static inline void carrier_markings(float time, int docking_ready, float closure
       glVertex2f(u+0.41f,arm+side*0.33f); glVertex2f(u+0.28f,arm+side*0.33f);
     }
     glEnd();
-    draw_glow(-3.61f,arm,0.64f,0x4ab4ff,0.55f);
-    draw_tint(0x85e2ff, 1);
-    draw_rect(-3.67f,arm-0.28f,0.08f,0.56f);
     draw_tint(0x122334,1);
     draw_rect(1.53f,arm-0.27f,0.26f,0.54f);
     draw_glow(1.66f,arm,0.64f,signal,0.55f);
