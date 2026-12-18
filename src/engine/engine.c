@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include "engine.h"
 #include "window.h"
 #include "src/game/game.h"
@@ -13,6 +14,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <poll.h>
+#include <sys/stat.h>
 
 static int bind_import(const Image *image, const char *symbol, uint64_t abi, const void *slot) {
   typedef int (*Bind)(uint64_t, const void *);
@@ -29,7 +31,7 @@ static int bind_import(const Image *image, const char *symbol, uint64_t abi, con
 
 // Bump for incompatible changes, even when sizeof(EngineState) is unchanged.
 #ifndef ENGINE_STATE_VERSION
-#define ENGINE_STATE_VERSION 4
+#define ENGINE_STATE_VERSION 5
 #endif
 
 // This prefix stays readable across all engine state versions.
@@ -42,7 +44,9 @@ typedef struct {
   StateHeader header;
   Game *game;
   Window *window;
+  GameTrace trace;
 #ifdef TITAN_HOT
+  int recorded_engine_fd;
   uint64_t registry_abi;
   Modules modules;
   int manifest;
@@ -72,6 +76,56 @@ int engine_resume(void *root, int manifest) {
 #endif
 }
 
+static void trace_begin(GameTrace *trace, FILE *file, const char *source) {
+#ifdef TITAN_HOT
+  const char *mode = "hot";
+#elif defined(TITAN_DYNAMIC)
+  const char *mode = "dynamic";
+#else
+  const char *mode = "static";
+#endif
+  trace->file = file;
+  fprintf(file, "{\"trace\":1,\"hz\":%d,\"source\":\"%s\",\"mode\":\"%s\"}\n", GAME_HZ, source, mode);
+}
+
+#ifdef TITAN_HOT
+// Identify the live images, not the latest (possibly rejected) publication.
+static void trace_build(EngineState *state, int engine_fd) {
+  FILE *out = state->trace.file;
+  if (!out)
+    return;
+  state->recorded_engine_fd = engine_fd;
+  const int fds[] = {engine_fd, state->modules.game_image.fd, state->modules.physics_image.fd};
+  const char *names[] = {"engine", "game", "physics"};
+  fprintf(out, "{\"tick\":%" PRIu64 ",\"build\":{", state->trace.tick);
+  for (int i = 0; i < 3; i++) {
+    struct stat s = {0};
+    fstat(fds[i], &s);
+    fprintf(out, "%s\"%s\":\"%ju:%ju:%jd.%09ld\"", i ? "," : "", names[i],
+            (uintmax_t)s.st_dev, (uintmax_t)s.st_ino, (intmax_t)s.st_mtim.tv_sec, s.st_mtim.tv_nsec);
+  }
+  fputs("}}\n", out);
+}
+#endif
+
+// replay.py decodes the trace. Run only its inputs, without SDL, wall time or
+// polling for new publications halfway through the comparison.
+static int replay(EngineState *state) {
+  char line[64];
+  while (fgets(line, sizeof(line), stdin)) {
+    GameInput i;
+    char extra;
+    if (sscanf(line, "%2d %1d %1d %1d %1d %1d %1d %c", &i.turn, &i.thrust, &i.brake, &i.fire,
+               &i.pause, &i.restart, &i.focus_lost, &extra) != 7 || !strchr(line, '\n') ||
+        i.turn < -1 || i.turn > 1 || (i.thrust | i.brake | i.fire | i.pause | i.restart | i.focus_lost) > 1) {
+      fprintf(stderr, "Invalid replay input at tick %" PRIu64 "\n", state->trace.tick);
+      return ENGINE_ERROR;
+    }
+    game_update(state->game, &i, (float)(1.0 / GAME_HZ), &state->trace);
+  }
+  return ferror(stdin) || ferror(stdout) || fflush(stdout) ? ENGINE_ERROR : ENGINE_EXIT;
+}
+
 static void shutdown_engine(EngineState *state) {
   const TitanAllocator allocator = {malloc, free};
   if (state->game)
@@ -93,6 +147,7 @@ static EngineState *start_engine(void) {
   state->header.version = ENGINE_STATE_VERSION;
   state->header.size = sizeof(*state);
 #ifdef TITAN_HOT
+  state->recorded_engine_fd = -1;
   state->manifest = -1;
   build_poll(&state->manifest);
   state->registry_abi = TITAN_REGISTRY_ABI;
@@ -129,8 +184,11 @@ static int wait_for_input(EngineState *state) {
 int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv) {
   EngineState *state = *root;
   if (!state) {
-    if (argc > 2 || (argc == 2 && strcmp(argv[1], "--play"))) {
-      fprintf(stderr, "Usage: %s [--play]\n", argv[0]);
+    int play = argc >= 2 && !strcmp(argv[1], "--play");
+    int record = play && argc == 4 && !strcmp(argv[2], "--record");
+    int simulate = argc == 2 && !strcmp(argv[1], "--replay");
+    if (argc != 1 && !(play && argc == 2) && !record && !simulate) {
+      fprintf(stderr, "Usage: %s [--play [--record FILE] | --replay]\n", argv[0]);
       return ENGINE_ERROR;
     }
     state = start_engine();
@@ -138,12 +196,30 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv)
       fprintf(stderr, "Engine startup failed.\n");
       return ENGINE_ERROR;
     }
-    if (argc == 2) {
+    if (simulate) {
+      trace_begin(&state->trace, stdout, "replay");
+#ifdef TITAN_HOT
+      trace_build(state, engine_fd);
+#endif
+      int result = replay(state);
+      shutdown_engine(state);
+      return result;
+    }
+    if (play) {
       state->window = window_open();
       if (!state->window) {
         shutdown_engine(state);
         return ENGINE_ERROR;
       }
+    }
+    if (record) {
+      FILE *file = fopen(argv[3], "wx");
+      if (!file) {
+        perror(argv[3]);
+        shutdown_engine(state);
+        return ENGINE_ERROR;
+      }
+      trace_begin(&state->trace, file, "observed");
     }
     *root = state;
     if (!state->window && isatty(STDIN_FILENO))
@@ -151,6 +227,11 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv)
               engine_fd >= 0 ? " | auto reload on | r [engine|game|physics]: retry" : "");
   }
 
+#ifdef TITAN_HOT
+  // On a rejected engine swap we resume with exactly the same pinned fd.
+  if (state->recorded_engine_fd != engine_fd)
+    trace_build(state, engine_fd);
+#endif
   char command[64];
   int result = ENGINE_EXIT;
   for (;;) {
@@ -163,13 +244,21 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv)
       enum ImageResult update = modules_reload(&state->modules, NULL, state->manifest);
       if (update == IMAGE_FAILED)
         fprintf(stderr, "Reload rejected; continuing with the previous build.\n");
-      else if (update == IMAGE_READY)
+      else if (update == IMAGE_READY) {
+        trace_build(state, engine_fd);
         fprintf(stderr, "Modules reloaded.\n");
+      }
     }
 #endif
     if (state->window) {
-      if (!window_frame(state->window, state->game))
+      if (!window_frame(state->window, state->game, &state->trace))
         break;
+      FILE *file = state->trace.file;
+      if (file && (ferror(file) || fflush(file))) {
+        fprintf(stderr, "Recording failed.\n");
+        result = ENGINE_ERROR;
+        break;
+      }
       continue;
     }
 #ifdef TITAN_HOT
@@ -228,6 +317,10 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv)
 #endif
   }
 
+  if (state->trace.file && fclose(state->trace.file)) {
+    perror("Recording");
+    result = ENGINE_ERROR;
+  }
   shutdown_engine(state);
   *root = NULL;
   return result;

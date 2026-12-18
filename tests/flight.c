@@ -108,5 +108,14 @@ int main(void) {
   CHECK(!physics_contact(&a, &b));
   physics_move(&a, 2, 2, 2);
   CHECK(a.x == -1 && a.vx > 0);
+  Body2D corner = {0,0,2,2,1};
+  CHECK(physics_move(&corner, 1, 2, 2) == (WALL_TOP | WALL_RIGHT));
+
+  // A contact under shield is still a collision, but not a hull loss.
+  flight_reset(&f);
+  f.shield = 1;
+  f.rocks[0].body = f.ship;
+  FlightEvents events = flight_update(&f, &(GameInput){.thrust=1}, 1.0f / GAME_HZ);
+  CHECK(events.collisions == 1 && !events.damage && f.hull == HULL);
   return 0;
 }

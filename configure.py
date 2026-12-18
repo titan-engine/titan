@@ -26,7 +26,7 @@ class Module:
 MODULES = {
     "engine": Module(("src/engine/engine.c", "src/engine/window.c"), deps=("game",),
                      api="src/engine/engine.h", libs=("SDL2",)),
-    "game": Module(("src/game/game.c", "src/game/flight.c", "src/game/render.c"), deps=("physics",),
+    "game": Module(("src/game/game.c", "src/game/flight.c", "src/game/render.c", "src/game/trace.c"), deps=("physics",),
                    api="src/game/game.h", libs=("GL", "m")),
     "physics": Module(("src/physics/physics.c",), api="src/physics/physics.h", libs=("m",)),
 }
@@ -34,7 +34,7 @@ EXECUTABLE = Module(("src/bootstrap/main.c",), deps=("engine",))
 # Test-only generations, built by `ninja check` without touching the live library.
 TEST_IMAGES = {
     "step": ("engine", "ENGINE_STEP=10"),
-    "schema": ("engine", "ENGINE_STATE_VERSION=5"),
+    "schema": ("engine", "ENGINE_STATE_VERSION=6"),
     "game_fast": ("game", "GAME_SPEED=2"),
     "game_schema": ("game", "TITAN_GAME_STATE_VERSION=4"),
     "physics_fast": ("physics", "PHYSICS_SCALE=10"),
@@ -266,7 +266,8 @@ def main():
         w.rule("link", "$cc $in $ldflags -o $out.tmp && mv -f $out.tmp $out", description="LINK $out")
         w.rule("publish", shell([sys.executable, "misc/publish.py"]) + " $out $in",
                description="PUBLISH $out")
-        w.rule("smoke", shell([sys.executable, "-m", "unittest", "misc.test_bindings", "misc.test_watch"]) + " && " +
+        tests = ["misc.test_bindings", "misc.test_watch", "misc.test_replay"]
+        w.rule("smoke", shell([sys.executable, "-m", "unittest", *tests]) + " && " +
                shell([sys.executable, "misc/check_build.py"]) + " $in",
                description="CHECK executables and module dependencies")
         exes = []
@@ -277,7 +278,8 @@ def main():
         fixtures = ["build/static/test/instances", "build/static/test/flight",
                     *(f"build/hot/test/{v}.so" for v in TEST_IMAGES)]
         w.build("check", "smoke", exes, implicit=["misc/check_build.py", "misc/test_bindings.py",
-                                                 "watch.py", "misc/test_watch.py", "build/hot/titan.ready", *fixtures])
+                                                 "watch.py", "misc/test_watch.py", "replay.py", "misc/replay.html",
+                                                 "misc/test_replay.py", "build/hot/titan.ready", *fixtures])
         w.default("dynamic")
 
 

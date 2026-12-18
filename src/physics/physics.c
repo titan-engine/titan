@@ -25,17 +25,20 @@ uint64_t physics_step(PhysicsWorld *world, uint64_t step) {
   return world->counter;
 }
 
-static void advance(float *p, float *v, float dt, float limit) {
+static int advance(float *p, float *v, float dt, float limit, int low, int high) {
   *p += *v * dt;
   if (fabsf(*p) > limit) {
     *p = copysignf(limit, *p);
     *v = -copysignf(fabsf(*v) * 0.85f, *p);
+    return *p < 0 ? low : high;
   }
+  return 0;
 }
 
-void physics_move(Body2D *body, float dt, float half_width, float half_height) {
-  advance(&body->x, &body->vx, dt, half_width - body->radius);
-  advance(&body->y, &body->vy, dt, half_height - body->radius);
+int physics_move(Body2D *body, float dt, float half_width, float half_height) {
+  int x = advance(&body->x, &body->vx, dt, half_width - body->radius, WALL_LEFT, WALL_RIGHT);
+  int y = advance(&body->y, &body->vy, dt, half_height - body->radius, WALL_BOTTOM, WALL_TOP);
+  return x | y;
 }
 
 // Separate overlapping circles and apply a normal impulse. Mass scales with area.

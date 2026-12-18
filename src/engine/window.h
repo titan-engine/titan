@@ -6,7 +6,7 @@
 // Owned by EngineState, including across replacements of the engine image.
 typedef struct Window Window;
 Window *window_open(void);
-int window_frame(Window *window, Game *game);
+int window_frame(Window *window, Game *game, GameTrace *trace);
 void window_close(Window *window);
 
 #endif

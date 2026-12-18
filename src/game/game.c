@@ -32,8 +32,10 @@ uint64_t game_tick(Game *game, uint64_t step) {
   return physics_step(game->world, step * GAME_SPEED);
 }
 
-void game_update(Game *game, const GameInput *input, float dt) {
-  flight_update(&game->flight, input, dt);
+void game_update(Game *game, const GameInput *input, float dt, GameTrace *trace) {
+  FlightEvents events = flight_update(&game->flight, input, dt);
+  if (trace && trace->file)
+    flight_record(trace, input, &game->flight, events);
 }
 
 void game_draw(const Game *game, int width, int height) {

@@ -35,8 +35,15 @@ typedef struct {
   Particle shots[SHOTS], sparks[SPARKS];
 } Flight;
 
+// Per-step facts only, never retained in Flight. Rock masks use one bit per slot.
+typedef struct {
+  int walls;
+  unsigned collisions, damage, pickups;
+} FlightEvents;
+
 void flight_reset(Flight *flight);
-void flight_update(Flight *flight, const GameInput *input, float dt);
+FlightEvents flight_update(Flight *flight, const GameInput *input, float dt);
+void flight_record(GameTrace *trace, const GameInput *input, const Flight *flight, FlightEvents events);
 void flight_draw(const Flight *flight, int width, int height);
 
 #endif

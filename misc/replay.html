@@ -1,0 +1,105 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drift Salvage · Flight log</title>
+<style>
+  :root { color-scheme:dark; background:#0b1019; color:#e4ecfc; font:15px/1.6 monospace }
+  body { max-width:1100px; margin:3vh auto; padding:0 2vw }
+  header, nav { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:12px 0 }
+  strong { letter-spacing:2px; margin-right:auto }
+  select, button { font:inherit; border:1px solid #485771; background:#151f2f; border-radius:5px; padding:4px 10px }
+  select { max-width:100% }
+  canvas { display:block; width:100%; background:#101927 }
+  input { flex:1; accent-color:#76dfd4 }
+  #time { min-width:21ch }
+  #info { white-space:pre-wrap }
+  small { color:#a0aec3 }
+</style>
+<header><strong>DRIFT SALVAGE / FLIGHT LOG</strong><label>Jump to <select id="jump"></select></label></header>
+<canvas width="1550" height="840"></canvas>
+<nav><button id="back">−1</button><button id="next">+1</button><input type="range" min="1" value="1" aria-label="Tick"><output id="time"></output></nav>
+<div id="info"></div>
+<small>Solid: last second · dashed: next second · arrow: velocity · numbered circles: rocks / cores · use ← → on the slider</small>
+<script>
+const runs = /*TRACES*/;
+const colors = ['#76dfd4', '#ffb17a'];
+const slider = document.querySelector('input'), jump = document.querySelector('#jump');
+const ctx = document.querySelector('canvas').getContext('2d');
+const hz = runs[0].hz;
+slider.max = runs[0].steps.length;
+function label(e) {
+  if (e.kind === 'input') return Object.entries(e.changes).map(([k,v]) => `${k}=${v}`).join(' ');
+  if (e.kind === 'build') return 'build: ' + e.changed.join(', ');
+  if (e.kind === 'bounce') return `bounce / ${e.wall}`;
+  if (e.kind === 'hull_loss') return `hull ${e.from} → ${e.to}`;
+  return `${e.kind} / rock ${e.rock}`;
+}
+const marks = runs.flatMap((r,i) => r.events.filter(e => !i || e.kind !== 'input').map(e =>
+  ({tick:e.tick, text:`${i ? 'B' : 'A'} · ${e.tick} · ${label(e)}`}))).sort((a,b) => a.tick-b.tick);
+jump.add(new Option('Choose event…', ''));
+for (const m of marks) jump.add(new Option(m.text, m.tick));
+function draw(run, i, tick) {
+  const steps = run.steps, s = steps[tick-1], color = colors[i];
+  const [w,h] = runs[0].steps[tick-1].field;
+  ctx.save();
+  ctx.translate(775,420);
+  const scale = Math.min(770/w,415/h);
+  ctx.scale(scale,-scale);
+  ctx.lineWidth = .045;
+  ctx.strokeStyle = i ? color : '#607493';
+  ctx.strokeRect(-s.field[0],-s.field[1],2*s.field[0],2*s.field[1]);
+  s.rocks.forEach(([x,y,r,hp],id) => {
+    if (hp < 0) return;
+    ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2);
+    ctx.fillStyle = hp ? color+'15' : '#ffe791'; ctx.fill();
+    ctx.strokeStyle = color+'80'; ctx.stroke();
+    ctx.save(); ctx.scale(1,-1); ctx.font = '.42px monospace'; ctx.textAlign = 'center';
+    ctx.fillStyle = hp ? color : '#101927'; ctx.fillText(id,x,-y+.14); ctx.restore();
+  });
+  ctx.strokeStyle = color;
+  ctx.lineWidth = .075;
+  for (const dir of [-1,1]) {
+    ctx.beginPath(); ctx.moveTo(s.x,s.y);
+    ctx.setLineDash(dir > 0 ? [.18,.15] : []);
+    for (let j=1; j<=hz; j++) {
+      const n = tick-1+j*dir, p = steps[n];
+      if (!p || steps[dir > 0 ? n : n+1].input.restart) break;
+      ctx.lineTo(p.x,p.y);
+    }
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  ctx.translate(s.x,s.y);
+  ctx.beginPath(); ctx.arc(0,0,s.radius,0,Math.PI*2); ctx.stroke();
+  ctx.save(); ctx.rotate(Math.atan2(s.vy,s.vx));
+  const v = Math.hypot(s.vx,s.vy);
+  if (v > 0) {
+    const d = v*.22;
+    ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(d,0); ctx.lineTo(d-.2,.14);
+    ctx.moveTo(d,0); ctx.lineTo(d-.2,-.14); ctx.stroke();
+  }
+  ctx.restore(); ctx.rotate(s.heading);
+  ctx.beginPath(); ctx.moveTo(.48,0); ctx.lineTo(-.25,.25); ctx.lineTo(-.25,-.25);
+  ctx.fillStyle = color; ctx.fill(); ctx.restore();
+  const f = n => n.toFixed(2);
+  const line = document.createElement('div'); line.style.color = color;
+  line.textContent = `${i?'B':'A'} · ${run.name} (${run.source}, ${run.mode}) · ${s.phase} · hull ${s.hull} · cargo ${s.cargo} · shield ${f(s.shield)}s\n` +
+    `    xy ${f(s.x)}, ${f(s.y)} · velocity ${f(s.vx)}, ${f(s.vy)} · speed ${f(v)} · thrust ${f(s.thrust)} · yaw ${f(s.yaw_rate)} rad/s`;
+  document.querySelector('#info').append(line);
+}
+function show(t) {
+  slider.value = t;
+  const tick = +slider.value;
+  document.querySelector('#time').textContent = `#${tick}/${slider.max} · ${(tick/hz).toFixed(3)}s`;
+  const keys = s => !s ? 'end' : Object.entries(s.input).filter(([,v])=>v).map(([k,v])=>k==='turn'?(v>0?'left':'right'):k).join(' + ') || 'none';
+  const steps = runs[0].steps;
+  document.querySelector('#info').textContent = `Input: ${keys(steps[tick-1])} → ${keys(steps[tick])}   ${marks.filter(m=>m.tick===tick).map(m=>m.text).join(' / ')}`;
+  ctx.clearRect(0,0,1550,840);
+  runs.forEach((run,i) => draw(run,i,tick));
+}
+slider.oninput = () => show(slider.value);
+jump.onchange = () => { if (jump.value) show(+jump.value); jump.selectedIndex = 0; };
+document.querySelector('#back').onclick = () => show(+slider.value-1);
+document.querySelector('#next').onclick = () => show(+slider.value+1);
+show(1);
+</script>
