@@ -1,4 +1,4 @@
-#include "src/game/flight.h"
+#include "games/drift/flight.h"
 
 #include <float.h>
 #include <math.h>

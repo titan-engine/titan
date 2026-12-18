@@ -61,7 +61,7 @@ Each launch picks a new run seed, shown below the sector number. To play the sam
 
 Let go of thrust to coast. The ship keeps drifting even as you turn; releasing the turn key fires counter-thrusters to steady the nose. Hold **S** to brake in the direction opposite your drift, regardless of where you're aiming. Braking takes priority over thrust.
 
-Try changing `ENGINE_FORCE`, `TURN_ACCEL`, `COUNTER_TORQUE`, `COAST_DRAG` or `BRAKE_FORCE` in [flight.c](src/game/flight.c) while playing. [window.c](src/engine/window.c) keeps the SDL window, OpenGL context and 120 Hz simulation clock alive across swaps. [render.c](src/game/render.c) draws the prototype with the immediate-mode OpenGL helpers in [draw.h](src/draw.h).
+Try changing `ENGINE_FORCE`, `TURN_ACCEL`, `COUNTER_TORQUE`, `COAST_DRAG` or `BRAKE_FORCE` in [flight.c](games/drift/flight.c) while playing. [window.c](src/engine/window.c) keeps the SDL window, OpenGL context and 120 Hz simulation clock alive across swaps. [render.c](games/drift/render.c) draws the prototype with the immediate-mode OpenGL helpers in [draw.h](src/draw.h).
 
 ### Shipyard
 
@@ -78,7 +78,7 @@ Each part can be bought once per run. **R** restores the bank and equipment you 
 
 ### Sound
 
-The thruster sound follows actual engine and maneuvering jet output. Guns, hits, explosions, hull damage and salvage pickups use synthesized effects. Tweak the cues in [sound.c](src/game/sound.c) or the stereo mixer in [audio.c](src/audio/audio.c) while playing. No sound files or additional packages are needed. If SDL can't open an output device, the game continues silently. `ninja check` mixes samples offline without opening a device.
+The thruster sound follows actual engine and maneuvering jet output. Guns, hits, explosions, hull damage and salvage pickups use synthesized effects. Tweak the cues in [sound.c](games/drift/sound.c) or the stereo mixer in [audio.c](src/audio/audio.c) while playing. No sound files or additional packages are needed. If SDL can't open an output device, the game continues silently. `ninja check` mixes samples offline without opening a device.
 
 ## Play Dungeon: Ember Vault
 
@@ -140,7 +140,7 @@ The optional game name works with all three forms: `./watch.py drift`, `./watch.
 1. Run `ninja hot && ./build/hot/titan`. Press **Enter** once. The counter prints `1`.
 2. In [physics.c](src/physics/physics.c), change `PHYSICS_SCALE` from `1` to `10`. Run `ninja hot` in another terminal.
 3. Titan reloads automatically, even while waiting for input. Press **Enter** to tick. The same world now prints `11`.
-4. In [game.c](src/game/game.c), set `GAME_SPEED` to `2`. Run `ninja hot` again, then tick. The new game code uses the live physics implementation and prints `31`.
+4. In [game.c](games/drift/game.c), set `GAME_SPEED` to `2`. Run `ninja hot` again, then tick. The new game code uses the live physics implementation and prints `31`.
 5. Type `q` to quit. Restore both constants to `1` before running `ninja check`.
 
 With `./watch.py --run`, skip the manual Ninja commands above. The hot engine checks `build/hot/titan.ready` between ticks and every 100 ms while idle. Ninja replaces that manifest only after the whole hot target links. Titan checks the exact libraries listed there and validates all replacements before switching any of them. A failed build, stale manifest or incompatible candidate leaves the running code and state intact. Fix the issue and rebuild to retry. Changes to the permanent bootstrap require a restart.
@@ -185,7 +185,7 @@ ninja check
 
 ## Module APIs
 
-To add a game, implement [the game API](src/game/game.h) and add a `Module` to `GAMES` in [configure.py](configure.py) with `api=GAME_API`, its sources, direct Titan dependencies (`deps`) and system libraries (`libs`). This registers the Ninja targets and watcher name. `ninja check` also builds a [test-only counter](tests/fixture/game.c) in all three modes to check selection and hot manifest isolation. It isn't a playable game.
+Keep each game's sources and private headers in its own directory, like [Drift](games/drift/) and [Dungeon](games/dungeon/). To add a game, implement [the shared game API](src/game/game.h) and add a `Module` to `GAMES` in [configure.py](configure.py) with `api=GAME_API`, its sources, direct Titan dependencies (`deps`) and system libraries (`libs`). This registers the Ninja targets and watcher name. `ninja check` also builds a [test-only counter](tests/fixture/game.c) in all three modes to check selection and hot manifest isolation. It isn't a playable game.
 
 Recording and replay are opt-in. Before opening a recording or emitting replay output, Titan asks the new game for `game_trace_format`: return a positive output version and set the header seed (zero to omit it). Return zero from both `game_trace_format` and `game_replay_step` to reject `--record` and `--replay`, as the fixture does. Restart running hot builds when moving to this API.
 
@@ -204,7 +204,7 @@ TITAN_API uint64_t physics_step(PhysicsWorld *world, uint64_t step);
 
 Implement and call `physics_step` normally. `TITAN_API` expands to nothing in C. Only hot builds scan the marked prototypes and generate a function table, provider query and consumer wrappers in `build/hot/generated/`. No Clang tooling or Python packages are needed. Editing a `.c` file doesn't regenerate bindings.
 
-Use unconditional prototypes with named parameters, `(void)` for no arguments, pointers instead of arrays and typedefs for callbacks. Variadic exports aren't supported. The scanner reads the designated header directly; it doesn't expand macros or follow includes. The query checks table size and a fingerprint of the ordered signatures and dependency names, **not** the layout of types behind those names. Bump `TITAN_GAME_STATE_VERSION` or `TITAN_PHYSICS_STATE_VERSION` in the corresponding public header (or Dungeon's module definition in `configure.py`) before changing an incompatible private layout, even if its size is unchanged. The loader rejects a version mismatch without touching live objects. Restart after incompatible changes; state migration isn't implemented.
+Use unconditional prototypes with named parameters, `(void)` for no arguments, pointers instead of arrays and typedefs for callbacks. Variadic exports aren't supported. The scanner reads the designated header directly; it doesn't expand macros or follow includes. The query checks table size and a fingerprint of the ordered signatures and dependency names, **not** the layout of types behind those names. Before changing an incompatible private layout, bump `TITAN_GAME_STATE_VERSION` in that game's module definition in `configure.py` or `TITAN_PHYSICS_STATE_VERSION` in `physics.h`, even if the size is unchanged. The loader rejects a version mismatch without touching live objects. Restart after incompatible changes; state migration isn't implemented.
 
 ## License
 

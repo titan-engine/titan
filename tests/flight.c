@@ -1,4 +1,4 @@
-#include "src/game/flight.h"
+#include "games/drift/flight.h"
 #include "src/engine/input_state.h"
 #include <math.h>
 #include <stdio.h>
