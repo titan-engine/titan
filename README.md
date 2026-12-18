@@ -78,6 +78,7 @@ The thruster sound follows actual engine and maneuvering jet output. Guns, hits,
 
 ```sh
 ./watch.py --play --record build/flight.jsonl        # fly, then Q to finish
+python3 -m misc.flight_report build/flight.jsonl     # one row per launched attempt
 ./replay.py events build/flight.jsonl                # timed JSON lines
 ./replay.py view build/flight.jsonl build/flight.html
 
@@ -86,6 +87,8 @@ ninja hot
 ./replay.py run build/flight.jsonl build/after.jsonl
 ./replay.py view build/flight.jsonl build/compare.html --compare build/after.jsonl
 ```
+
+`misc.flight_report` reads one or more recordings without rerunning the simulation. It separates observed flights from replays and reports active time (excluding pauses), outcome, cargo, remaining hull, damage from fragments versus other rocks, haul, bank and installed upgrades. A dash means the recording lacks that field.
 
 Open the HTML file locally. Jump to an input change, ignition, gunshot, rock hit or destruction, fracture, wall bounce, ship/rock contact, hull loss, pickup, mineral bonus, bay opening, fast approach, docking, upgrade purchase or build change. Scrub or step one tick at a time. Solid and dashed trails show the second before and after the selected tick. The two colors compare runs with identical inputs. No server, network or Python packages required. Use new output paths; the tools refuse to overwrite files. Short captures work best (roughly 5 MB/minute per run; the HTML loads all steps).
 

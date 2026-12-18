@@ -270,7 +270,7 @@ def main():
         w.rule("link", "$cc $in $ldflags -o $out.tmp && mv -f $out.tmp $out", description="LINK $out")
         w.rule("publish", shell([sys.executable, "misc/publish.py"]) + " $out $in",
                description="PUBLISH $out")
-        tests = ["misc.test_bindings", "misc.test_watch", "misc.test_replay"]
+        tests = ["misc.test_bindings", "misc.test_watch", "misc.test_replay", "misc.test_flight_report"]
         w.rule("smoke", shell([sys.executable, "-m", "unittest", *tests]) + " && " +
                shell([sys.executable, "misc/check_build.py"]) + " $in",
                description="CHECK executables and module dependencies")
@@ -283,7 +283,8 @@ def main():
                     *(f"build/hot/test/{v}.so" for v in TEST_IMAGES)]
         w.build("check", "smoke", exes, implicit=["misc/check_build.py", "misc/test_bindings.py",
                                                  "watch.py", "misc/test_watch.py", "replay.py", "misc/replay.html",
-                                                 "misc/test_replay.py", "build/hot/titan.ready", *fixtures])
+                                                 "misc/test_replay.py", "misc/flight_report.py", "misc/test_flight_report.py",
+                                                 "build/hot/titan.ready", *fixtures])
         w.default("dynamic")
 
 
