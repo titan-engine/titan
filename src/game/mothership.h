@@ -59,7 +59,11 @@ static inline void carrier_drive(int side) {
   }
 }
 
-static inline void carrier_hull(void) {
+static inline float carrier_arm(int side, float closure) {
+  return side*(1.84f - 0.66f*closure);
+}
+
+static inline void carrier_hull(float closure) {
   const unsigned steel = 0x536889, iron = 0x22334b, paint = 0xff8a26, bone = 0xe6e1ce;
   glBegin(GL_TRIANGLES);
   // Recessed flight deck and transverse spine.
@@ -67,8 +71,12 @@ static inline void carrier_hull(void) {
   carrier_plate(-1.56f,1.52f,0,1.24f,0.05f,0.10f,0x18283c);
   carrier_plate(-3.11f,-1.23f,0,2.25f,0.22f,0.33f,iron);
   for (int side = -1; side <= 1; side += 2) {
-    float y = side*1.84f;
+    float y = carrier_arm(side, closure);
     carrier_drive(side);
+    if (closure > 0) {
+      carrier_plate(0.27f,0.65f,side*1.53f,0.62f,0.23f,0.06f,steel);
+      carrier_plate(0.36f,0.56f,side*1.53f,0.57f,0.28f,0.04f,bone);
+    }
     // Exposed ram shafts and striped grab arms.
     carrier_plate(-0.58f,1.42f,y,0.46f,0.27f,0.13f,iron);
     carrier_plate(-0.47f,1.21f,y,0.19f,0.45f,0.08f,steel);
@@ -95,14 +103,15 @@ static inline void carrier_hull(void) {
   glEnd();
 }
 
-static inline void carrier_markings(float time, int docking_ready) {
+static inline void carrier_markings(float time, int docking_ready, float closure) {
   draw_text_centered(-2.35f,0.18f,0.052f,0x243147,"07");
   draw_glow(-3.73f,0.56f,0.18f,0xff6345,0.65f);
   draw_tint(0xff9984,1);
   draw_rect(-3.78f,0.51f,0.10f,0.10f);
-  unsigned signal = docking_ready ? 0x47ffc5 : 0xff6042;
+  int locked = closure >= 1;
+  unsigned signal = locked ? 0xbeffeb : docking_ready ? 0x47ffc5 : 0xff6042;
   for (int side = -1; side <= 1; side += 2) {
-    float arm = side*1.84f;
+    float arm = carrier_arm(side, closure);
     // Hazard stripes on the two grab arms.
     draw_tint(0x1b2537, 1);
     glBegin(GL_QUADS);
@@ -122,7 +131,7 @@ static inline void carrier_markings(float time, int docking_ready) {
     draw_rect(1.58f,arm-0.22f,0.16f,0.44f);
     for (int i = 0; i < 5; i++) {
       float light = docking_ready ? 0.68f + 0.32f*sinf(time*6+i*1.3f) : 0.33f;
-      draw_tint(signal, light);
+      draw_tint(signal, light*(1-closure));
       draw_rect(-1.09f+0.55f*i,side*1.17f-0.041f,0.40f,0.082f);
     }
   }
@@ -132,7 +141,7 @@ static inline void carrier_markings(float time, int docking_ready) {
 
   // Broken pad ring. A stop cross becomes two inward-running chevrons.
   draw_glow(0,0,1.26f,signal,docking_ready ? 0.26f : 0.09f);
-  draw_tint(signal,docking_ready ? 1 : 0.40f);
+  draw_tint(signal,docking_ready ? 1-closure : 0.40f);
   glBegin(GL_QUADS);
   for (int i = 0; i < 32; i++) {
     if (i%8 == 0 || i%8 == 7)
@@ -145,7 +154,7 @@ static inline void carrier_markings(float time, int docking_ready) {
     if (docking_ready) {
       for (int i = 0; i < 2; i++) {
         float u = 1.15f + i*0.46f;
-        draw_tint(signal,0.78f+0.22f*sinf(time*6+i*1.3f));
+        draw_tint(signal,(1-closure)*(0.78f+0.22f*sinf(time*6+i*1.3f)));
         glVertex2f(u,0); glVertex2f(u+0.18f,0);
         glVertex2f(u+0.50f,side*0.38f); glVertex2f(u+0.32f,side*0.38f);
       }
@@ -160,15 +169,15 @@ static inline void carrier_markings(float time, int docking_ready) {
 
 // Draw in the lit, depth-tested model pass. (x,y) is the landing target;
 // the hull spans [-3.78,1.89] x [-2.9,2.9] around it, open toward +X.
-static inline void mothership_draw(float x, float y, float time, int docking_ready) {
+static inline void mothership_draw(float x, float y, float time, int docking_ready, float closure) {
   glPushMatrix();
   glTranslatef(x, y, -3.2f);
-  carrier_hull();
+  carrier_hull(closure);
   // Keep even the light cues below ships crossing the deck.
   glDisable(GL_LIGHTING);
   glDepthMask(GL_FALSE);
   glTranslatef(0,0,1.2f);
-  carrier_markings(time, docking_ready);
+  carrier_markings(time, docking_ready, closure);
   glDepthMask(GL_TRUE);
   glEnable(GL_LIGHTING);
   glPopMatrix();

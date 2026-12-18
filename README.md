@@ -27,7 +27,7 @@ ninja check                 # build, inspect and run all three modes
 ./watch.py --play           # build, play and hot-reload on save
 ```
 
-Break asteroids with the ship's guns and fly near the glowing cores to pull them aboard. Six cores open the mothership's bay on the left. **Brake with S and fly into the green ring at 2.0 units/s or less** to dock automatically. Any heading works. A fast pass gives a warning, not a penalty. A run has five sectors. Each starts with a fresh ship and adds one asteroid to the previous count, with a faster range of drift speeds.
+Break asteroids with the ship's guns and fly near the glowing cores to pull them aboard. Six cores open the mothership's bay on the left. **Brake with S and fly into the green ring at 2.0 units/s or less** to dock automatically. Any heading works. A fast pass gives a warning, not a penalty. On capture the carrier aligns your ship and closes its clamps. Your haul is already safe, so you can press **Enter** to skip straight to the next sector. A run has five sectors. Each starts with a fresh ship and adds one asteroid to the previous count, with a faster range of drift speeds.
 
 The first six cores are worth 100 points each. Each extra core is worth 250. Your **haul** is at risk until you dock: lose all four hull points and you lose the haul, but your **bank** from previous sectors stays safe. Retrying a completed sector replaces that sector's payout. Starting a new run resets the bank.
 
@@ -119,6 +119,8 @@ Ninja regenerates its graph when the generator changes and tracks C headers thro
 ## Continuous integration
 
 [GitHub Actions](.github/workflows/ci.yml) runs `ninja check` on Linux x86-64 and ARM64 for pull requests and pushes to `main`. Every job checks static, dynamic and hot builds, including reload and rollback. GCC and Clang use LTO for static builds. TinyCC runs without LTO. A separate Clang debug job runs AddressSanitizer and UndefinedBehaviorSanitizer.
+
+To exercise the window, audio device and hot swaps together, run `python3 -m misc.check_window`. This [offscreen Linux smoke test](tests/window.md) uses a private build and doesn't touch a live game.
 
 To reproduce the sanitizer checks locally with Clang or GCC:
 

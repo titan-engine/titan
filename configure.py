@@ -39,7 +39,7 @@ TEST_IMAGES = {
     "schema": ("engine", "ENGINE_STATE_VERSION=8"),
     "audio_schema": ("audio", "TITAN_AUDIO_STATE_VERSION=2"),
     "game_fast": ("game", "GAME_SPEED=2"),
-    "game_schema": ("game", "TITAN_GAME_STATE_VERSION=6"),
+    "game_schema": ("game", "TITAN_GAME_STATE_VERSION=7"),
     "physics_fast": ("physics", "PHYSICS_SCALE=10"),
     "physics_schema": ("physics", "TITAN_PHYSICS_STATE_VERSION=2"),
 }

@@ -90,10 +90,15 @@ static int check_extraction(void) {
     CHECK(!e.too_fast);
   }
   CHECK(e.docked && f.phase == RECOVERED && flight_score(&f) == 850);
+  CHECK(f.dock_time == 0);
+  float x = f.ship.x;
+  steps(&f, (GameInput){.turn=1, .thrust=1}, GAME_HZ/2);
+  CHECK(f.dock_time > 0 && f.dock_time < DOCK_ALIGN && f.ship.x == x);
+  steps(&f, (GameInput){0}, GAME_HZ);
   e = flight_update(&f, &(GameInput){0}, dt);
-  CHECK(!e.docked && flight_score(&f) == 850);
+  CHECK(!e.docked && flight_score(&f) == 850 && f.dock_time == DOCK_RESULTS);
   steps(&f, (GameInput){.advance=1}, 1);
-  CHECK(f.sector == 2 && flight_score(&f) == 850 && f.cargo == 0);
+  CHECK(f.sector == 2 && flight_score(&f) == 850 && f.cargo == 0 && !f.dock_time);
   f.hull = 0;
   f.cargo = QUOTA + 2;
   steps(&f, (GameInput){.turn=1}, 1);

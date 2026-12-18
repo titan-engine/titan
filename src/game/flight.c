@@ -257,6 +257,10 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
   if (f->phase == PAUSED)
     return events;
   f->time += dt;
+  // Extraction is already secured. Only the presentation advances; Enter
+  // can still start the next sector immediately, even during capture.
+  if (f->phase == RECOVERED && f->seed)
+    f->dock_time = fminf(DOCK_RESULTS, f->dock_time + dt);
   for (int i = 0; i < SPARKS; i++)
     if (f->sparks[i].life > 0)
       move_particle(&f->sparks[i], dt);

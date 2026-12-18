@@ -105,24 +105,34 @@ static void jet(float x, float y, float dx, float dy, float power) {
   glEnd();
 }
 
+static float ease(float t) {
+  t = fminf(1, fmaxf(0, t));
+  return t*t*(3 - 2*t);
+}
+
 static void ship(const Flight *f) {
-  unsigned paint = f->shield > 0 && sinf(26*f->shield) > 0 ? 0xff6655 : WHITE;
+  // Draw from the actual capture pose, leaving the recorded contact intact.
+  float align = ease(f->dock_time / DOCK_ALIGN);
+  float x = f->ship.x + (DOCK_X - f->ship.x)*align, y = f->ship.y*(1-align);
+  float turn = align > 0 ? remainderf(TAU/2 - f->heading, TAU) : 0;
+  unsigned paint = f->phase != RECOVERED && f->shield > 0 && sinf(26*f->shield) > 0 ? 0xff6655 : WHITE;
   glPushMatrix();
-  glTranslatef(f->ship.x, f->ship.y, 0);
-  glRotatef(f->heading * (360 / TAU) - 90, 0, 0, 1);
+  glTranslatef(x, y, -1.4f*align);
+  glRotatef((f->heading + turn*align) * (360 / TAU) - 90, 0, 0, 1);
+  glScalef(1 - 0.1f*align, 1 - 0.1f*align, 1);
   glRotatef(-f->bank * 28, 0, 1, 0);
   glDisable(GL_LIGHTING);
   glDepthMask(GL_FALSE);
   glBlendFunc(GL_SRC_ALPHA, GL_ONE);
-  for (int side = -1; side <= 1; side += 2) {
+  for (int side = -1; side <= 1 && align < 1; side += 2) {
     float x = side*0.43f;
     // Matched side jets translate the hull, opposing pairs turn it.
     jet(side*0.21f, 0.46f, side, 0, fminf(1, side*(f->brake_right + f->yaw_jet)));
     jet(side*0.76f, -0.46f, side, 0, fminf(1, side*(f->brake_right - f->yaw_jet)));
     jet(x, 0.26f, 0, 1, f->brake_forward);
     float drive = f->thrust + fmaxf(0, -f->brake_forward);
-    float plume = 0.08f + drive * (1.05f + 0.14f*sinf(f->time*80));
-    draw_glow(x, -0.78f, 0.33f + plume*0.35f, 0x1defff, 0.28f + drive*0.45f);
+    float plume = (1-align)*(0.08f + drive * (1.05f + 0.14f*sinf(f->time*80)));
+    draw_glow(x, -0.78f, 0.33f + plume*0.35f, 0x1defff, (1-align)*(0.28f + drive*0.45f));
     hull(x, -0.68f, -0.68f-plume, 0.08f, 0.13f, 0.005f, 0.01f, ICE);
   }
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -234,7 +244,7 @@ static void effects(const Flight *f) {
     glVertex2f(p->x-p->vx*0.05f,p->y-p->vy*0.05f);
   }
   glEnd();
-  if (f->shield > 0 || f->pickup > 0)
+  if (f->phase != RECOVERED && (f->shield > 0 || f->pickup > 0))
     draw_glow(f->ship.x, f->ship.y, 1.7f, f->shield > 0 ? 0xff3434 : GOLD,
               f->pickup + 0.3f*f->shield);
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -276,6 +286,16 @@ static void hud(const Flight *f) {
   draw_text(4.05f,9.0f,0.049f,GOLD,goal);
   snprintf(goal,sizeof(goal),"CORES %d / %d", f->cargo, QUOTA);
   draw_text(9.3f,9.52f,0.073f,f->cargo >= QUOTA ? 0x47ffc5 : GOLD,goal);
+  if (f->phase == RECOVERED && f->seed && f->dock_time < DOCK_RESULTS) {
+    int locked = f->dock_time >= DOCK_LOCK;
+    draw_text_centered(0,-8.97f,0.07f,ICE,locked ? "CLAMPS ENGAGED" : "DOCKING");
+    if (locked) {
+      float pulse = (f->dock_time-DOCK_LOCK)/(DOCK_RESULTS-DOCK_LOCK);
+      for (int side = -1; side <= 1; side += 2)
+        draw_glow(DOCK_X+0.55f,side*0.72f,1.05f,0x68ffd1,0.72f*(1-pulse));
+    }
+    return;
+  }
   if (f->phase == FLYING && f->cargo >= QUOTA)
     approach(f);
   else
@@ -290,6 +310,10 @@ static void hud(const Flight *f) {
   } else if (f->phase != FLYING) {
     draw_tint(0x040918, 0.6f);
     draw_rect(-16,-8.4f,32,16.8f);
+    // Leave the latched ship visible beside the results.
+    glPushMatrix();
+    if (f->phase == RECOVERED)
+      glTranslatef(2.6f,0,0);
     draw_tint(0x07111f,0.87f);
     draw_rect(-11.6f,-2.36f,23.2f,4.72f);
     const char *title = "HULL LOST", *action = "R  RETRY SECTOR    N  NEW RUN";
@@ -314,6 +338,7 @@ static void hud(const Flight *f) {
     }
     draw_text_centered(0,-0.08f,0.062f,GOLD,goal);
     draw_text_centered(0,-1.28f,0.07f,WHITE,action);
+    glPopMatrix();
   }
 }
 
@@ -341,8 +366,10 @@ void flight_draw(const Flight *f, int width, int height) {
   glEnable(GL_COLOR_MATERIAL);
   glLightfv(GL_LIGHT0, GL_POSITION, sun);
   glLightModelfv(GL_LIGHT_MODEL_AMBIENT, fill);
-  if (f->seed)
-    mothership_draw(DOCK_X, 0, f->time, f->cargo >= QUOTA);
+  if (f->seed) {
+    float closure = ease((f->dock_time - DOCK_ALIGN)/(DOCK_LOCK - DOCK_ALIGN));
+    mothership_draw(DOCK_X, 0, f->time, f->cargo >= QUOTA, closure);
+  }
   // Loose cores and tractor lines pass above the deck, below the ship.
   glDisable(GL_LIGHTING);
   glDepthMask(GL_FALSE);

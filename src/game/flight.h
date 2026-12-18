@@ -11,6 +11,9 @@
 #define DOCK_X (-11.45f)
 #define DOCK_RADIUS 0.90f
 #define DOCK_SPEED 2.0f
+#define DOCK_ALIGN 0.65f
+#define DOCK_LOCK 0.95f
+#define DOCK_RESULTS 1.4f
 // The carrier's shield keeps solid rocks out of the landing area.
 #define CARRIER_FRONT_CM (-940)
 #define CARRIER_FRONT (CARRIER_FRONT_CM / 100.0f)
@@ -35,7 +38,7 @@ typedef struct {
   float heading, yaw_rate, bank, thrust;
   // Signed exhaust in ship-local axes, plus the torque from the yaw jets.
   float brake_right, brake_forward, yaw_jet;
-  float cooldown, shield, time, pickup;
+  float cooldown, shield, time, pickup, dock_time;
   int hull, cargo, next_spark;
   uint32_t seed, effects_rng;
   int sector, rock_count;
