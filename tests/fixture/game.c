@@ -41,10 +41,6 @@ static int save_counter(const Game *game, void *snapshot) {
   *(uint64_t *)snapshot = game->ticks;
   return 1;
 }
-
-const GameMigrationV1 titan_game_migration_v1 = {
-  COUNTER_V1, COUNTER_V2, sizeof(uint64_t), save_counter, NULL
-};
 #else
 #ifdef FIXTURE_FAIL_ALLOC
 static void *fail_allocate(size_t size) {
@@ -64,15 +60,25 @@ static Game *restore_counter(const void *snapshot, const TitanAllocator *allocat
   return game;
 }
 
-const GameMigrationV1 titan_game_migration_v1 = {
+#endif
+
+int titan_game_get_migration_v1(size_t size, GameMigrationV1 *out) {
+  if (size != sizeof(*out) || !out)
+    return 0;
+  out->snapshot_size = sizeof(uint64_t);
+  out->from = COUNTER_V1;
 #ifdef FIXTURE_WRONG_PAIR
-  0xF000,
+  out->from = 0xF000;
+#endif
+#if TITAN_GAME_STATE_VERSION == COUNTER_V1
+  out->to = COUNTER_V2;
+  out->save = save_counter;
 #else
-  COUNTER_V1,
+  out->to = TITAN_GAME_STATE_VERSION;
+  out->restore = restore_counter;
 #endif
-  TITAN_GAME_STATE_VERSION, sizeof(uint64_t), NULL, restore_counter
-};
-#endif
+  return 1;
+}
 #endif
 
 uint64_t game_tick(Game *game, uint64_t step) {

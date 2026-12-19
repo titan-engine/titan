@@ -61,23 +61,27 @@ typedef struct {
 } EngineState;
 
 #ifdef TITAN_HOT
+static int migration_offer(const Image *image, uint64_t from, uint64_t to, GameMigrationV1 *out) {
+  GameMigrationQueryV1 *query = (GameMigrationQueryV1 *)dlsym(image->handle, "titan_game_get_migration_v1");
+  return query && query(sizeof(*out), out) && out->from == from && out->to == to;
+}
+
 static int migrate_game(EngineState *state, const Modules *pending) {
   const Modules *live = &state->modules;
   uint64_t from = live->game.state_version, to = pending->game.state_version;
-  const GameMigrationV1 *old = dlsym(live->game_image.handle, "titan_game_migration_v1");
-  const GameMigrationV1 *next = dlsym(pending->game_image.handle, "titan_game_migration_v1");
-  if (!from || !to || !old || !next || !old->save || !next->restore ||
-      old->from != from || old->to != to || next->from != from || next->to != to ||
-      !old->snapshot_size || old->snapshot_size != next->snapshot_size) {
+  GameMigrationV1 old = {0}, next = {0};
+  if (!from || !to || !migration_offer(&live->game_image, from, to, &old) ||
+      !migration_offer(&pending->game_image, from, to, &next) || !old.save || !next.restore ||
+      !old.snapshot_size || old.snapshot_size != next.snapshot_size) {
     fprintf(stderr, "game: incompatible state version (%" PRIu64 " -> %" PRIu64 ").\n", from, to);
     return 0;
   }
 
   const TitanAllocator allocator = {malloc, free};
-  void *snapshot = allocator.allocate(old->snapshot_size);
+  void *snapshot = allocator.allocate(old.snapshot_size);
   Game *replacement = NULL;
-  if (snapshot && old->save(state->game, snapshot))
-    replacement = next->restore(snapshot, &allocator);
+  if (snapshot && old.save(state->game, snapshot))
+    replacement = next.restore(snapshot, &allocator);
   allocator.release(snapshot);
   if (!replacement) {
     fprintf(stderr, "game: migration failed.\n");

@@ -16,6 +16,9 @@ typedef struct {
   Game *(*restore)(const void *snapshot, const TitanAllocator *allocator);
 } GameMigrationV1;
 
-extern const GameMigrationV1 titan_game_migration_v1;
+// Fill a caller-owned table at runtime, like the generated module queries.
+// Avoid static function-pointer relocations in shared images on TinyCC/ARM64.
+typedef int GameMigrationQueryV1(size_t size, GameMigrationV1 *out);
+extern GameMigrationQueryV1 titan_game_get_migration_v1;
 
 #endif
