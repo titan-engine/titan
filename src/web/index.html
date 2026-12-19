@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Titan</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 0; background: #060c19; color: white; font: 16px monospace; }
+  canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+  #menu:not([hidden]) { position: fixed; inset: 0; display: grid; place-content: center;
+    justify-items: center; gap: 1em; background: #040918aa; }
+  button { padding: .8em 1.4em; border: 0; color: #07111f; background: #74f7ec;
+    font: bold 1.3em monospace; cursor: pointer; }
+</style>
+<canvas id="canvas" tabindex="0"></canvas>
+<div id="menu"><span id="message">Loading Titan…</span><button hidden></button></div>
+<script src="titan.js"></script>
+<script>
+const canvas = document.querySelector('canvas');
+const menu = document.querySelector('#menu');
+const message = document.querySelector('#message');
+const play = document.querySelector('button');
+
+function fail(error) {
+  console.error(error);
+  menu.hidden = false;
+  play.hidden = true;
+  message.textContent = 'Could not start Titan. Check WebGL and reload over HTTP.';
+}
+
+async function run() {
+  const game = await createTitan({canvas, onAbort: fail});
+  const title = game._web_init();
+  if (!title) throw Error('WebGL unavailable');
+  document.title = game.UTF8ToString(title);
+  canvas.setAttribute('aria-label', document.title);
+  play.textContent = 'Play ' + document.title;
+  message.textContent = 'M sound · P pause · Q quit';
+  play.hidden = false;
+
+  // Create/resume only inside a gesture. A missing output device is not fatal.
+  const rate = game._web_audio_rate();
+  let audio, output, muted = false, next = 0;
+  function activate() {
+    if (muted || !window.AudioContext) return;
+    try {
+      audio ??= new AudioContext();
+      if (audio.state === 'suspended') audio.resume().catch(console.warn);
+    } catch (error) { console.warn(error); }
+  }
+  function silence() {
+    output?.disconnect();
+    output = null;
+    next = 0;
+    game._web_silence();
+  }
+  function queue(elapsed) {
+    // Keep 50 ms queued at normal refresh rates, more on slow displays.
+    const ahead = Math.min(0.15, Math.max(0.05, elapsed * 1.5));
+    const now = audio.currentTime;
+    next = Math.max(now, next);
+    const frames = Math.round((now + ahead - next) * rate);
+    if (frames < 512) return;
+    const ptr = game._web_mix(frames);
+    if (!ptr) return;
+    if (!output) {
+      output = audio.createGain();
+      output.connect(audio.destination);
+    }
+    const buffer = audio.createBuffer(2, frames, rate);
+    for (let channel = 0; channel < 2; channel++) {
+      const samples = buffer.getChannelData(channel);
+      for (let i = 0; i < frames; i++) samples[i] = game.HEAPF32[ptr / 4 + 2*i + channel];
+    }
+    const source = audio.createBufferSource();
+    source.buffer = buffer;
+    source.connect(output);
+    source.start(next);
+    next += buffer.duration;
+  }
+
+  let last, mouse, redraw;
+  function reset() {
+    menu.hidden = false;
+    silence();
+    last = mouse = null;
+    redraw = true;
+    const seed = Number(new URLSearchParams(location.search).get('seed'));
+    const fixed = Number.isInteger(seed) && seed > 0 && seed <= 0xffffffff;
+    if (!game._web_reset(fixed ? seed : 1 + Math.floor(Math.random() * 0xffffffff)))
+      throw Error('Game allocation failed');
+    play.focus();
+  }
+  play.onclick = () => {
+    menu.hidden = true;
+    canvas.focus();
+    activate();
+  };
+  function blur() {
+    if (!menu.hidden) return;
+    game._web_blur();
+    last = mouse = null;
+    redraw = true;
+    silence();
+  }
+  canvas.onblur = window.onblur = blur;
+  document.onvisibilitychange = () => { if (document.hidden) blur(); };
+  canvas.onkeydown = canvas.onkeyup = e => {
+    const down = e.type === 'keydown';
+    if (!menu.hidden || (down && (e.ctrlKey || e.metaKey || e.altKey))) return;
+    const key = e.key.toLowerCase();
+    if (down && !e.repeat) {
+      if (key === 'q') return reset();
+      if (key === 'm') {
+        muted = !muted;
+        silence();
+      }
+      activate();
+    }
+    if (e.repeat && down) return e.preventDefault();
+    if (game.ccall('web_key', 'number', ['string', 'string', 'number'], [e.code, key, +down]))
+      e.preventDefault();
+  };
+  canvas.onmousemove = e => { mouse = e; };
+  canvas.onmousedown = e => {
+    canvas.focus();
+    activate();
+    mouse = e;
+    if (e.button === 0) game._web_fire(1);
+  };
+  canvas.onmouseup = e => { if (e.button === 0) game._web_fire(0); };
+  canvas.onmouseleave = () => { mouse = null; game._web_fire(0); };
+
+  canvas.onwebglcontextlost = () => {
+    silence();
+    fail(Error('WebGL context lost'));
+  };
+  function frame(now) {
+    if (play.hidden) return;
+    const width = Math.max(1, Math.round(innerWidth * devicePixelRatio));
+    const height = Math.max(1, Math.round(innerHeight * devicePixelRatio));
+    const focused = menu.hidden && document.activeElement === canvas && document.hasFocus();
+    // Repaint the stationary launch/blur screen only on a change or resize.
+    if (!focused && !redraw && width === canvas.width && height === canvas.height) {
+      requestAnimationFrame(frame);
+      return;
+    }
+    redraw = false;
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    const pointer = focused && mouse;
+    const x = pointer ? Math.floor(mouse.clientX * width / innerWidth) : -1;
+    const y = pointer ? Math.floor(mouse.clientY * height / innerHeight) : -1;
+    const sound = focused && !muted && audio?.state === 'running';
+    const elapsed = last == null ? 0 : (now - last) / 1000;
+    last = focused ? now : null;
+    const drawn = game._web_frame(elapsed, width, height, x, y, +sound);
+    canvas.style.cursor = drawn ? 'none' : 'default';
+    if (sound) queue(elapsed);
+    requestAnimationFrame(frame);
+  }
+  reset();
+  requestAnimationFrame(frame);
+}
+run().catch(fail);
+</script>
+</html>

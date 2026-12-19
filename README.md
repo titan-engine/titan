@@ -39,6 +39,21 @@ Drift Salvage is the default. To name it explicitly, use `ninja drift-static`, `
 
 On Wayland, Titan marks both games as `game` before showing the window. Desktops can use this hint to keep touchpad aiming active while movement keys are held. `./configure.py` enables it when `pkg-config`, `wayland-scanner`, the Wayland client development files and `content-type-v1.xml` are available (Ubuntu: `pkg-config libwayland-dev libwayland-bin wayland-protocols`). Check for `Wayland game hint: enabled` and restart the game after rebuilding. `--no-wayland` omits the hint without disabling SDL's Wayland backend. X11 and compositors without this protocol still work.
 
+## Play in a browser (optional)
+
+Activate the [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html) (`source /path/to/emsdk/emsdk_env.sh`, tested with 7.0.5). From the repository root:
+
+```sh
+python3 -m misc.web          # or: python3 -m misc.web drift  (or dungeon)
+python3 -m http.server 8000 --bind 127.0.0.1 --directory build/web
+```
+
+Open [Drift Salvage](http://127.0.0.1:8000/drift/) or [Ember Vault](http://127.0.0.1:8000/dungeon/) in a desktop browser with WebGL. Use HTTP, not `file://`: the page fetches `titan.wasm` next to `titan.js`. The first build downloads and caches Emscripten's Regal port for the games' OpenGL drawing calls. No native build, SDL installation or changes to `build.ninja` are needed.
+
+Click **Play** to focus the canvas and enable Web Audio. Use the controls below; **Q** returns to the launch screen. Losing focus releases held controls and pauses active play. Click back into the canvas and press **P** or **Esc** to resume. Try [seed 86](http://127.0.0.1:8000/drift/?seed=86) with **W + Space** to fire at a violet asteroid.
+
+These are standalone play builds of the C games, not hot builds. Profiling, recording and replay remain native-only. See the [browser smoke test](tests/web.md) for verification.
+
 ## Play Drift Salvage
 
 ```sh
