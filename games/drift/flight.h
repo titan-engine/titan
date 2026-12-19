@@ -26,6 +26,8 @@ enum { SECTORS = 5, ROCKS = 14, ROCK_SLOTS = ROCKS * 4, SHOTS = 24, SPARKS = 192
 enum RockKind { STONE, LARGE, RICH, FRAGMENT };
 #define FRAGMENT_GRACE 0.35f
 enum Phase { READY, FLYING, PAUSED, LOST, RECOVERED };
+enum Contract { NO_CONTRACT, EXPRESS, INTACT, EVERY_CORE };
+enum { CONTRACT_BONUS = 400, EXPRESS_LIMIT = 60 * GAME_HZ };
 // Number keys and replay IDs. Installed equipment uses one bit per ID.
 enum Upgrade { NONE, ARMOR, TRACTOR, CANNON, JETS, UPGRADE_COUNT };
 
@@ -33,6 +35,7 @@ typedef struct {
   int turn, thrust, brake, fire;
   int pause, restart, focus_lost, new_run, advance;
   int upgrade; // Number key pressed this step (1-4), zero otherwise.
+  int contract; // Toggle the offer before launch.
 } GameInput;
 
 typedef struct {
@@ -56,6 +59,8 @@ typedef struct {
   int hull, cargo, rich_cargo, next_spark;
   uint32_t seed, effects_rng;
   int sector, rock_count;
+  enum Contract contract;
+  int accepted, express_ticks, core_count; // Original deposits, not fragments.
   int previous_score; // Bank on sector entry, after purchases.
   unsigned upgrades;
   int selected; // Pending choice at the carrier. Enter commits it.
@@ -84,10 +89,6 @@ static inline int flight_haul(const Flight *f) {
   return base + f->rich_cargo * RICH_BONUS;
 }
 
-static inline int flight_score(const Flight *f) {
-  return f->previous_score + (f->phase == RECOVERED ? flight_haul(f) : 0);
-}
-
 static inline int upgrade_price(int id) {
   static const int prices[UPGRADE_COUNT] = {[ARMOR]=1000, [TRACTOR]=600, [CANNON]=850, [JETS]=600};
   return prices[id];
@@ -97,12 +98,31 @@ static inline int installed(const Flight *f, int id) {
   return (f->upgrades >> (id-1)) & 1u;
 }
 
-static inline int can_buy(const Flight *f, int id) {
-  return id > NONE && id < UPGRADE_COUNT && !installed(f, id) && upgrade_price(id) <= flight_score(f);
-}
-
 static inline int hull_capacity(const Flight *f) {
   return HULL + installed(f, ARMOR);
+}
+
+static inline int contract_met(const Flight *f) {
+  switch (f->contract) {
+  case EXPRESS: return f->express_ticks <= EXPRESS_LIMIT;
+  case INTACT: return f->hull == hull_capacity(f);
+  case EVERY_CORE: return f->cargo == f->core_count;
+  default: return 0;
+  }
+}
+
+// Like cargo, the award is derived from the frozen docking result, never
+// added to the entry balance. Retry discards both; advance carries both.
+static inline int contract_bonus(const Flight *f) {
+  return f->phase == RECOVERED && f->accepted && contract_met(f) ? CONTRACT_BONUS : 0;
+}
+
+static inline int flight_score(const Flight *f) {
+  return f->previous_score + (f->phase == RECOVERED ? flight_haul(f) + contract_bonus(f) : 0);
+}
+
+static inline int can_buy(const Flight *f, int id) {
+  return id > NONE && id < UPGRADE_COUNT && !installed(f, id) && upgrade_price(id) <= flight_score(f);
 }
 
 static inline Vec2 body_pos(const Body2D *body) {

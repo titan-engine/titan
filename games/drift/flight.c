@@ -92,6 +92,12 @@ void flight_start(Flight *f, uint32_t seed, int sector) {
   f->effects_rng = 2027;
   if (seed) {
     generate_belt(f);
+    f->core_count = f->rock_count;
+    // Rotate through all three offers from a seed-specific starting point.
+    // Map the mixed seed into three buckets without touching either RNG.
+    uint32_t mix = seed * 0x9e3779b9u;
+    int first = (int)(((uint64_t)mix * 3) >> 32);
+    f->contract = EXPRESS + (first + sector - 1) % 3;
   } else {
     f->rock_count = sizeof(classic)/sizeof(classic[0]);
     for (int i = 0; i < f->rock_count; i++) {
@@ -319,11 +325,16 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
   for (int i = 0; i < SPARKS; i++)
     if (f->sparks[i].life > 0)
       move_particle(&f->sparks[i], dt);
+  if (f->phase == READY && f->contract && input->contract)
+    f->accepted = !f->accepted;
   if (f->phase == READY && (input->thrust || input->fire || input->turn))
     f->phase = FLYING;
   if (f->phase != FLYING)
     return events;
 
+  // Count the launch and docking ticks, not the ready screen or pauses.
+  if (f->accepted && f->contract == EXPRESS && f->express_ticks <= EXPRESS_LIMIT)
+    f->express_ticks++;
   int was_on_pad = on_pad(&f->ship);
   int had_quota = f->cargo >= QUOTA;
   pilot(f, input, dt, &events);

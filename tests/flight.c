@@ -243,6 +243,103 @@ static int check_extraction(void) {
   return 0;
 }
 
+static int check_contracts(void) {
+  const float dt = 1.0f / GAME_HZ;
+  Flight f;
+  flight_start(&f, 0, 1);
+  steps(&f, (GameInput){.contract=1}, 1);
+  CHECK(!f.contract && !f.accepted);
+
+  // The offer is optional and locks on launch. Count only active ticks.
+  flight_start(&f, 2, 1);
+  CHECK(f.contract == EXPRESS && !f.accepted);
+  steps(&f, (GameInput){.contract=1}, 2);
+  CHECK(!f.accepted);
+  steps(&f, (GameInput){.contract=1}, 1);
+  steps(&f, (GameInput){0}, GAME_HZ);
+  CHECK(f.accepted && f.phase == READY && !f.express_ticks);
+  steps(&f, (GameInput){.fire=1}, 1);
+  steps(&f, (GameInput){.focus_lost=1}, 1);
+  steps(&f, (GameInput){.contract=1}, 1);
+  CHECK(f.phase == PAUSED && f.express_ticks == 1 && f.accepted);
+  steps(&f, (GameInput){.pause=1, .contract=1}, 1);
+  CHECK(f.express_ticks == 2 && f.accepted);
+  f.cargo = QUOTA;
+  f.ship.x = DOCK_X;
+  f.ship.y = 0;
+  f.express_ticks = EXPRESS_LIMIT - 1;
+  CHECK(!flight_score(&f) && !contract_bonus(&f));
+  Flight late = f;
+  late.ship.vx = 4;
+  steps(&late, (GameInput){0}, 1);
+  CHECK(late.phase == FLYING && !flight_score(&late));
+  late.ship.vx = 0;
+  steps(&late, (GameInput){0}, 1);
+  CHECK(late.phase == RECOVERED && flight_score(&late) == 600 && !contract_bonus(&late));
+
+  // The last tick qualifies. Neither the animation nor retry can farm points.
+  FlightEvents e = flight_update(&f, &(GameInput){0}, dt);
+  CHECK(e.docked && contract_bonus(&f) == 400 && flight_score(&f) == 1000);
+  for (int i = 0; i < 2*GAME_HZ; i++) {
+    e = flight_update(&f, &(GameInput){0}, dt);
+    CHECK(!e.docked && flight_score(&f) == 1000 && f.express_ticks == EXPRESS_LIMIT);
+  }
+  steps(&f, (GameInput){.upgrade=ARMOR}, 1);
+  CHECK(f.selected == ARMOR);
+  steps(&f, (GameInput){.restart=1}, 1);
+  CHECK(f.contract == EXPRESS && !f.accepted && !f.express_ticks && !flight_score(&f) && !f.selected);
+  f.cargo = QUOTA;
+  f.ship.x = DOCK_X;
+  f.ship.y = 0;
+  steps(&f, (GameInput){.contract=1, .fire=1}, 1);
+  CHECK(flight_score(&f) == 1000);
+  steps(&f, (GameInput){.advance=1}, 1); // Skip the clamps.
+  CHECK(f.contract == INTACT && !f.accepted && flight_score(&f) == 1000);
+
+  // A contact under shield is fine. Losing even the extra armor point isn't.
+  f.upgrades = 1u << (ARMOR-1);
+  steps(&f, (GameInput){.restart=1}, 1);
+  f.rocks[0].body = f.ship;
+  f.shield = 1;
+  e = flight_update(&f, &(GameInput){.contract=1, .turn=1}, dt);
+  CHECK(e.collisions && !e.damage && f.hull == HULL+1 && contract_met(&f));
+  f.cargo = QUOTA;
+  f.ship.x = DOCK_X;
+  f.ship.y = 0;
+  Flight damaged = f;
+  damaged.hull--;
+  steps(&damaged, (GameInput){0}, 1);
+  steps(&f, (GameInput){0}, 1);
+  CHECK(flight_score(&damaged) == 1600 && flight_score(&f) == 2000);
+  steps(&f, (GameInput){.restart=1}, 1);
+  CHECK(flight_score(&f) == 1000 && !f.accepted && f.hull == HULL+1);
+
+  // Fragments add slots but not goals. The final pickup may coincide with docking.
+  flight_start(&f, 3, 1);
+  CHECK(f.contract == EVERY_CORE && f.core_count == 8);
+  steps(&f, (GameInput){.contract=1, .fire=1}, 1);
+  f.rocks[f.rock_count++] = (Rock){.kind=FRAGMENT, .hp=-1};
+  f.cargo = f.core_count - 1;
+  f.ship.x = DOCK_X;
+  f.ship.y = 0;
+  Flight early = f;
+  steps(&early, (GameInput){0}, 1);
+  CHECK(early.phase == RECOVERED && !contract_bonus(&early) && flight_score(&early) == 850);
+  f.rocks[0] = (Rock){.kind=RICH, .body=f.ship};
+  e = flight_update(&f, &(GameInput){0}, dt);
+  CHECK(e.docked && e.pickups && flight_haul(&f) == 1300 && flight_score(&f) == 1700);
+  steps(&f, (GameInput){0}, 2*GAME_HZ);
+  steps(&f, (GameInput){.upgrade=ARMOR, .advance=1}, 1);
+  CHECK(installed(&f, ARMOR) && flight_score(&f) == 700 && !f.accepted);
+  steps(&f, (GameInput){.contract=1}, 1);
+  f.hull = 0;
+  steps(&f, (GameInput){.turn=1}, 1);
+  CHECK(f.phase == LOST && !contract_bonus(&f) && flight_score(&f) == 700);
+  steps(&f, (GameInput){.new_run=1}, 1);
+  CHECK(!f.accepted && !flight_score(&f));
+  return 0;
+}
+
 static int check_upgrades(void) {
   Flight f;
   flight_start(&f, 42, 1);
@@ -329,6 +426,7 @@ static int check_input(void) {
   input_key(&input, TK_W, TK_Z, 1);
   input_key(&input, TK_LEFT, TK_LEFT, 1);
   input_key(&input, TK_E, TK_P, 1);
+  input_key(&input, TK_C, TK_C, 1);
   input_key(&input, TK_SPACE, TK_SPACE, 1);
   input_key(&input, TK_SPACE, TK_SPACE, 0);
   TitanButton *left = &input.mouse[MOUSE_LEFT];
@@ -337,11 +435,11 @@ static int check_input(void) {
   CHECK(left->pressed && left->released && !left->held);
   CHECK(input.keys[TK_SPACE].pressed && input.keys[TK_SPACE].released && !input.keys[TK_SPACE].held);
   GameInput c = flight_controls(&input);
-  CHECK(c.thrust && c.turn == 1 && c.pause && c.fire);
+  CHECK(c.thrust && c.turn == 1 && c.pause && c.fire && c.contract);
   input_consumed(&input);
   input_key(&input, TK_E, TK_P, 1); // No second press without a release.
   c = flight_controls(&input);
-  CHECK(c.thrust && c.turn == 1 && !c.pause && !c.fire);
+  CHECK(c.thrust && c.turn == 1 && !c.pause && !c.fire && !c.contract);
   CHECK(!input.keys[TK_W].pressed && !input.keys[TK_SPACE].released && !left->pressed && !left->released);
 
   input_key(&input, TK_D, TK_D, 1);
@@ -429,7 +527,7 @@ static int check_controls(void) {
 
 int main(void) {
   if (check_math() || check_boundaries() || check_input() || check_controls() || check_sectors() ||
-      check_extraction() || check_fractures() || check_upgrades())
+      check_extraction() || check_fractures() || check_upgrades() || check_contracts())
     return 1;
   Flight f;
   flight_start(&f, 0, 1);

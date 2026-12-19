@@ -12,15 +12,21 @@ void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, Fl
   // libraries. Store both phase and wall labels inline instead.
   static const char phases[][sizeof("recovered")] = {"ready", "flying", "paused", "lost", "recovered"};
   static const char kinds[][sizeof("fragment")] = {"stone", "large", "rich", "fragment"};
+  static const char contracts[][sizeof("every_core")] = {"none", "express", "intact", "every_core"};
   FILE *out = trace->file;
   fprintf(out, "{\"tick\":%" PRIu64 ",\"input\":{\"turn\":%d,\"thrust\":%d,\"brake\":%d,\"fire\":%d,"
                "\"pause\":%d,\"restart\":%d,\"focus_lost\":%d",
           trace->tick, input->turn, input->thrust, input->brake, input->fire,
           input->pause, input->restart, input->focus_lost);
   if (f->seed) {
-    fprintf(out, ",\"new_run\":%d,\"advance\":%d,\"upgrade\":%d},\"seed\":%" PRIu32 ",\"sector\":%d,"
+    fprintf(out, ",\"new_run\":%d,\"advance\":%d,\"upgrade\":%d,\"contract\":%d},\"seed\":%" PRIu32 ",\"sector\":%d,"
                  "\"upgrades\":%u,\"selected\":%d,",
-            input->new_run, input->advance, input->upgrade, f->seed, f->sector, f->upgrades, f->selected);
+            input->new_run, input->advance, input->upgrade, input->contract,
+            f->seed, f->sector, f->upgrades, f->selected);
+    fprintf(out, "\"contract\":{\"kind\":\"%s\",\"accepted\":%s,\"bonus\":%d,\"target\":%d,\"progress\":%d},",
+            contracts[f->contract], f->accepted ? "true" : "false", contract_bonus(f),
+            f->contract == EXPRESS ? EXPRESS_LIMIT : f->contract == INTACT ? hull_capacity(f) : f->core_count,
+            f->contract == EXPRESS ? f->express_ticks : f->contract == INTACT ? f->hull : f->cargo);
     fprintf(out, "\"dock\":{\"x\":%.9g,\"radius\":%.9g,\"speed_limit\":%.9g,\"open\":%s},"
                  "\"haul\":%d,\"bank\":%d,", DOCK_X, DOCK_RADIUS, DOCK_SPEED,
             f->cargo >= QUOTA ? "true" : "false", flight_haul(f), flight_score(f));
@@ -91,8 +97,15 @@ void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, Fl
   }
   if (events.too_fast)
     fprintf(out, "%s{\"kind\":\"too_fast\",\"speed\":%.9g}", sep, events.approach_speed);
-  else if (events.docked)
+  else if (events.docked) {
+    int bonus = contract_bonus(f);
+    if (bonus) {
+      fprintf(out, "%s{\"kind\":\"contract_bonus\",\"contract\":\"%s\",\"points\":%d}",
+              sep, contracts[f->contract], bonus);
+      sep = ",";
+    }
     fprintf(out, "%s{\"kind\":\"docked\",\"speed\":%.9g,\"points\":%d,\"bank\":%d}",
-            sep, events.approach_speed, flight_haul(f), flight_score(f));
+            sep, events.approach_speed, flight_haul(f) + bonus, flight_score(f));
+  }
   fputs("]}\n", out);
 }
