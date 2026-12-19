@@ -95,6 +95,14 @@ int main(void) {
   for (int i = 0; i < 20; i++)
     energy(audio);
   CHECK(energy(audio).x < 1e-10f);
+  room_step(&room, &(RoomInput){.toggle_boss=1});
+  const RoomEvents crown[] = {{.locked=1}, {.shattered=1}, {.shattered=1, .opened=1}};
+  for (size_t i = 0; i < sizeof(crown)/sizeof(*crown); i++) {
+    audio_reset(audio);
+    dungeon_sound(audio, &room, crown[i]);
+    Vec2 e = energy(audio);
+    CHECK(e.x > 0 && e.y > 0 && isfinite(e.x+e.y));
+  }
   audio_destroy(audio, &allocator);
   return 0;
 }

@@ -105,6 +105,20 @@ ninja dungeon-dynamic
 
 Clear all six enemies, then walk north through the open door. Use the pillars for cover. Move with **WASD**, aim the in-game crosshair with the **mouse**, and tap or hold the **left button** to fire. **Esc** or **P** pauses and resumes. Losing focus pauses automatically; release the mouse button before firing again. **R** retries the room, even while paused. **M** toggles sound and **Q** quits.
 
+### Optional boss: the Cinder Crown
+
+Press **B** at any time to start the boss fight instead of the six-enemy room. **R** retries the current encounter; **B** switches back to a fresh classic room. Release the trigger after switching or retrying. No previous clear or special seed is required.
+
+Aim for the brass face, keep your distance and watch the three segments of its 108 HP bar. A rising tone and shrinking rings mark the windup. Once the warning appears, the attack no longer tracks you.
+
+- **I — Fan:** strafe across the five dashed paths, or put a pillar between you and the bolts.
+- **II — Brand:** move north or south out of the three purple circles before the inner rings close. The blast hits once, even behind cover.
+- **III — Eclipse:** leave the gold circle, then keep moving to dodge the seven-bolt fan.
+
+Breaking a segment cancels the attack and clears hostile bolts. Shatter the final segment to claim the crown, then leave through the north door to win.
+
+### Dungeon recordings
+
 Record a room in any build, then replay headlessly from the fixed layout:
 
 ```sh
@@ -113,7 +127,7 @@ Record a room in any build, then replay headlessly from the fixed layout:
 ./replay.py run build/vault.jsonl build/rerun.jsonl    # defaults to build/dungeon/hot/titan
 ```
 
-Dungeon v1 uses trace **1001**, without a seed. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
+Dungeon writes trace **1007**, without a seed. Classic **1001** traces still replay from the original room with `toggle_boss` off. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, pause, retry, encounter switch and focus loss. Boss rows add HP, phase and cooldown; `lock` and `shatter` mark attack warnings and segment breaks. Restart older hot builds once for the new room state. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
 
 ## Engine profiler
 

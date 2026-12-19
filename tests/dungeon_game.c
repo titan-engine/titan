@@ -40,7 +40,7 @@ int main(int argc, char **argv) {
   Game *game = game_create(&allocator, 42);
   CHECK(game && audio && !game->paused && !game->room.tick);
   uint32_t seed = 42;
-  CHECK(game_trace_format(game, &seed) == 1001 && !seed);
+  CHECK(game_trace_format(game, &seed) == 1007 && !seed);
   CHECK(!game_replay_step(game, "", 1.f / GAME_HZ, NULL));
   CHECK(!game_replay_step(game, "D1 1 1 1 1 0 0 0 NaN", 1.f / GAME_HZ, &trace));
   CHECK(!game->paused && !game->room.tick && !trace.tick);
@@ -114,6 +114,30 @@ int main(int argc, char **argv) {
   step(game, &input, NULL);
   CHECK(!r->cooldown && r->aim.x == aim.x && r->aim.y == aim.y);
 
+  input_key(&input, TK_S, TK_NONE, 0);
+  input_key(&input, TK_D, TK_NONE, 0);
+  tap(&input, TK_B);
+  step(game, &input, audio);
+  CHECK(!r->tick && r->enemies[0].kind == ROOM_CROWN && r->enemies[0].hp == CROWN_HEALTH);
+  input_pointer(&input, 700, 300, 1400, 1200, 1400, 1200, 1);
+  step(game, &input, audio);
+  CHECK(!r->cooldown); // Switch, like retry, requires a fresh click.
+  tap(&input, TK_ESCAPE);
+  step(game, &input, audio);
+  CHECK(game->paused && r->tick == 1);
+  tap(&input, TK_P);
+  step(game, &input, audio);
+  input_button(left, 0);
+  input_button(left, 1);
+  for (int i = 0; i < ROOM_HZ; i++)
+    step(game, &input, audio);
+  CHECK(r->enemies[0].hp < CROWN_HEALTH);
+  tap(&input, TK_R);
+  step(game, &input, audio);
+  CHECK(!game->paused && !r->tick && r->enemies[0].kind == ROOM_CROWN);
+  tap(&input, TK_B);
+  step(game, &input, audio);
+  CHECK(!r->tick && r->enemies[0].kind == ROOM_HOUND);
   game_destroy(game, &allocator);
   audio_destroy(audio, &allocator);
   if (!trace.file)
