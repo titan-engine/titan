@@ -39,6 +39,33 @@ Drift Salvage is the default. To name it explicitly, use `ninja drift-static`, `
 
 On Wayland, Titan marks both games as `game` before showing the window. Desktops can use this hint to keep touchpad aiming active while movement keys are held. `./configure.py` enables it when `pkg-config`, `wayland-scanner`, the Wayland client development files and `content-type-v1.xml` are available (Ubuntu: `pkg-config libwayland-dev libwayland-bin wayland-protocols`). Check for `Wayland game hint: enabled` and restart the game after rebuilding. `--no-wayland` omits the hint without disabling SDL's Wayland backend. X11 and compositors without this protocol still work.
 
+## Display settings (both games)
+
+Start with `--play`. The default is a resizable 1280×800 window with VSync requested. On a Mac keyboard you may need **Fn** with the function keys.
+
+| Key | Action |
+| --- | --- |
+| F9 | Cycle window sizes that fit the current display. In fullscreen, choose the size to restore. You can also drag a window edge for a custom size. |
+| F10 | Toggle VSync. The driver or compositor may override the request. |
+| F11 | Toggle desktop fullscreen without changing the monitor's resolution or refresh rate. |
+
+The brief status strip shows the window size in logical units, the reported VSync state and the current drawable resolution in pixels. On Retina or a scaled desktop these sizes can differ. Drawing and pointer aiming use the live drawable, not the saved size. Fullscreen follows the desktop; F9 never changes its resolution.
+
+Quit with **Q** or close the window to save changes. Static, dynamic and hot builds share preferences for the same game. Hot reload keeps the live settings; restart once when upgrading from a pre-display-settings engine. Headless runs and replays never touch preferences.
+
+To reset, remove `display.cfg` with the game closed. SDL's usual paths are:
+
+- Linux: `$XDG_DATA_HOME/Titan/<game>/display.cfg` (defaults to `~/.local/share/Titan/<game>/display.cfg`)
+- macOS: `~/Library/Application Support/Titan/<game>/display.cfg`
+
+Use `drift` or `dungeon` for `<game>`. For an exact size, edit the three lines below (including the final newline). Width must be 320–8192 and height 200–8192; startup limits them to the usable display area. Titan replaces the file atomically. If the file is malformed or unreadable, Titan warns and uses defaults without overwriting it.
+
+```ini
+window=1280x800
+fullscreen=0
+vsync=1
+```
+
 ## Play Drift Salvage
 
 ```sh

@@ -266,6 +266,9 @@ for mode, exe in by_mode.items():
         check_baseline(Path("build", game).resolve() / mode / "titan", game)
     subprocess.run([exe.parent / "test/memory"], check=True, timeout=5)
 print("virtual memory and arenas: OK")
+with tempfile.TemporaryDirectory() as directory:
+    subprocess.run([by_mode["static"].parent / "test/display"], cwd=directory, check=True, timeout=5)
+print("display preferences and window sizes: OK")
 subprocess.run([by_mode["static"].parent / "test/instances"], check=True, timeout=5)
 print("independent game instances and allocation cleanup: OK")
 # The flight sweep simulates 5,000 sectors, including under debug sanitizers.

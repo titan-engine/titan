@@ -35,7 +35,10 @@ def play(work, video, *, dungeon=False):
     hot = work / ("build/dungeon/hot" if dungeon else "build/hot")
     libraries = {p.stem.removeprefix("libtitan_"): p for p in hot.glob("libtitan_*.so")}
     probe = "./cursor.so" if dungeon else "./probe.so"
-    env = dict(os.environ, LD_PRELOAD=probe, SDL_VIDEODRIVER=video, SDL_AUDIODRIVER="dummy")
+    data = work / "preferences"
+    env = dict(os.environ, LD_PRELOAD=probe, SDL_VIDEODRIVER=video, SDL_AUDIODRIVER="dummy",
+               XDG_DATA_HOME=str(data))
+    prefs = data / "Titan/drift/display.cfg"
     command = [hot / "titan", "--play"]
     bad = {"audio": work / "build/hot/test/audio_schema.so"}
     if dungeon:
@@ -43,6 +46,8 @@ def play(work, video, *, dungeon=False):
         # The second engine must not go live until we repair the audio image.
         bad["engine"] = libraries["engine"]
     else:
+        prefs.parent.mkdir(parents=True)
+        prefs.write_text("window=1280x800\nfullscreen=0\nvsync=0\n")
         command.extend(["--record", "run.jsonl", "--seed", "42"])
         swaps = [libraries]
     shutil.copy(libraries["audio"], work / "good.so")
@@ -89,7 +94,11 @@ def play(work, video, *, dungeon=False):
         if messages.count("Reload rejected") != 1 or "audio: incompatible" not in messages:
             sys.exit("Expected exactly one incompatible audio rejection")
 
+    if prefs.read_text() != "window=800x500\nfullscreen=1\nvsync=1\n":
+        sys.exit("Unexpected Drift display settings after quit")
     if dungeon:
+        if not (data / "Titan/dungeon").is_dir():
+            sys.exit("Expected separate Dungeon preferences")
         print("Dungeon crosshair, pause, pointer focus, movement, audio, reload and rollback: OK")
     else:
         check_recording(work / "run.jsonl", set(libraries))

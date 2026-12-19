@@ -47,8 +47,9 @@ STATIC_TESTS = {
 def modules_for(game):
     # The engine always imports "game". Select its provider at build time.
     return {
-        "engine": Module(("src/engine/engine.c", "src/engine/window.c", "src/engine/profile.c"),
-                         deps=("game", "audio"), api="src/engine/engine.h", libs=("SDL2", "GL")),
+        "engine": Module(("src/engine/engine.c", "src/engine/window.c", "src/engine/display.c",
+                          "src/engine/profile.c"),
+                         deps=("game", "audio"), api="src/engine/engine.h", libs=("SDL2", "GL", "m")),
         "game": game,
         "audio": Module(("src/audio/audio.c",), api="src/audio/audio.h", libs=("m",)),
         "physics": Module(("src/physics/physics.c",), api="src/physics/physics.h", libs=("m",)),
@@ -229,6 +230,8 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland
             flags.append("-fPIC")
         sources = list(module.sources)
         headers = []
+        if name == "engine":
+            flags.append(f'-DTITAN_GAME_ID="{game}"')
         if name == "main" and wayland:
             flags += ["-DTITAN_WAYLAND", "-Ibuild/wayland", *wayland.cflags]
             sources += ["src/bootstrap/wayland.c", "build/wayland/content-type-v1.c"]
@@ -325,6 +328,9 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland
     if game != DEFAULT_GAME:
         return
     w.build(mode, "phony", f"{game}-{mode}")
+    if mode == "static":
+        display = compile_objects("test", Module(("tests/display.c", "src/engine/display.c")))
+        link(f"{out}/test/display", display, ())
     memory = compile_objects("test", Module(("tests/memory.c", "src/memory.c")))
     link(f"{out}/test/memory", memory, ())
     if mode == "hot":
@@ -404,7 +410,7 @@ def main():
         fixtures = [*(f"fixture-{mode}" for mode in MODES), *(f"dungeon-{mode}" for mode in MODES),
                     *(f"{output_dir(game, 'static')}/test/{test}"
                       for game, tests in STATIC_TESTS.items() for test in tests),
-                    *(f"build/{mode}/test/memory" for mode in MODES),
+                    "build/static/test/display", *(f"build/{mode}/test/memory" for mode in MODES),
                     *(f"build/hot/test/{v}{LIB_SUFFIX}" for v in TEST_IMAGES)]
         w.build("check", "smoke", exes, implicit=["misc/check_build.py", "misc/test_bindings.py",
                                                  "watch.py", "misc/test_watch.py", "replay.py", "misc/replay.html",

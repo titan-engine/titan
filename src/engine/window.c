@@ -1,4 +1,7 @@
+#define _POSIX_C_SOURCE 200809L
 #include "window.h"
+#include "display.h"
+#include "src/draw.h"
 #include "input_state.h"
 
 // SDL's umbrella header otherwise includes GCC's x86 intrinsic headers,
@@ -19,6 +22,10 @@ struct Window {
   const WindowHint *hint;
   void *content;
   SDL_GLContext context;
+  DisplaySettings display;
+  char preferences[PATH_MAX];
+  int changed;
+  Uint64 notice_until;
   Uint64 last;
   double accumulator;
   TitanInput input;
@@ -27,6 +34,121 @@ struct Window {
   AudioMixer *mixer;
   int muted;
 };
+
+static SDL_Rect usable_bounds(int screen) {
+  SDL_Rect bounds;
+  if (SDL_GetDisplayUsableBounds(screen, &bounds) < 0 || bounds.w <= 0 || bounds.h <= 0)
+    return (SDL_Rect){0, 0, 1280, 800};
+  return bounds;
+}
+
+static void load_display(Window *window) {
+  char *dir = SDL_GetPrefPath("Titan", TITAN_GAME_ID);
+  int length = dir ? snprintf(window->preferences, sizeof(window->preferences), "%sdisplay.cfg", dir) : -1;
+  SDL_free(dir);
+  if (length < 0 || (size_t)length >= sizeof(window->preferences) || window->preferences[0] != '/')
+    window->preferences[0] = 0;
+  if (!display_load(&window->display, window->preferences)) {
+    fprintf(stderr, "Display preferences invalid or unavailable; using defaults without saving. %s\n",
+            window->preferences);
+    window->preferences[0] = 0;
+  }
+  SDL_Rect bounds = usable_bounds(0);
+  display_fit(&window->display, bounds.w, bounds.h);
+}
+
+static int set_vsync(int enabled) {
+  if (SDL_GL_SetSwapInterval(enabled) < 0) {
+    fprintf(stderr, "Cannot set VSync: %s\n", SDL_GetError());
+    return 0;
+  }
+  return 1;
+}
+
+// Keep the GL context and desktop mode. In particular, never feed a fullscreen
+// resize event back into the dimensions used to restore the window.
+static int set_fullscreen(Window *window, int enabled) {
+  if (SDL_SetWindowFullscreen(window->handle, enabled ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) < 0) {
+    fprintf(stderr, "Cannot change fullscreen: %s\n", SDL_GetError());
+    return 0;
+  }
+  window->display.fullscreen = enabled;
+  if (!enabled)
+    SDL_SetWindowSize(window->handle, window->display.width, window->display.height);
+  set_vsync(window->display.vsync);
+  return 1;
+}
+
+static void remember_size(Window *window) {
+  if (window->display.fullscreen || (SDL_GetWindowFlags(window->handle) &
+      (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED)))
+    return;
+  int w, h;
+  SDL_GetWindowSize(window->handle, &w, &h);
+  DisplaySettings *s = &window->display;
+  if (display_size_valid(w, h) && (w != s->width || h != s->height)) {
+    s->width = w;
+    s->height = h;
+    window->changed = 1;
+  }
+}
+
+static void display_key(Window *window, SDL_Keycode key) {
+  DisplaySettings *s = &window->display;
+  if (key == SDLK_F9) {
+    SDL_Rect bounds = usable_bounds(SDL_GetWindowDisplayIndex(window->handle));
+    display_next_size(s, bounds.w, bounds.h);
+    if (!s->fullscreen) {
+      SDL_RestoreWindow(window->handle);
+      SDL_SetWindowSize(window->handle, s->width, s->height);
+    }
+    window->changed = 1;
+  } else if (key == SDLK_F10) {
+    int enabled = !SDL_GL_GetSwapInterval();
+    if (set_vsync(enabled)) {
+      s->vsync = enabled;
+      window->changed = 1;
+    }
+  } else {
+    remember_size(window);
+    if (set_fullscreen(window, !s->fullscreen))
+      window->changed = 1;
+  }
+  window->notice_until = SDL_GetPerformanceCounter() + 3 * SDL_GetPerformanceFrequency();
+}
+
+static void display_notice(const DisplaySettings *s, int w, int h) {
+  glPushAttrib(GL_ENABLE_BIT | GL_TRANSFORM_BIT | GL_VIEWPORT_BIT | GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT);
+  glDisable(GL_LIGHTING);
+  glDisable(GL_DEPTH_TEST);
+  glEnable(GL_BLEND);
+  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  glMatrixMode(GL_PROJECTION);
+  glPushMatrix();
+  glMatrixMode(GL_MODELVIEW);
+  glPushMatrix();
+  draw_ortho(w, h, 1280, 800, -1, 1);
+  glTranslatef(0, -h / (2 * viewport_scale(w, h, 1280, 800)) + 110, 0);
+
+  char size[32], pixels[32];
+  snprintf(size, sizeof(size), "%d X %d", s->width, s->height);
+  snprintf(pixels, sizeof(pixels), "%d X %d PX", w, h);
+  draw_tint(0x06121f, 0.96f);
+  draw_rect(-350, -32, 700, 64);
+  draw_tint(0x5de9f4, 1);
+  draw_rect(-350, -32, 4, 64);
+  draw_text(-322, 20, 2, 0x5de9f4, "F9 WINDOW");
+  draw_text(-322, -6, 2, 0xe7f4ff, size);
+  draw_text(-96, 20, 2, 0x5de9f4, "F10 VSYNC");
+  draw_text(-96, -6, 2, 0xe7f4ff, SDL_GL_GetSwapInterval() ? "ON" : "OFF");
+  draw_text(96, 20, 2, 0x5de9f4, s->fullscreen ? "F11 FULLSCREEN" : "F11 WINDOWED");
+  draw_text(96, -6, 2, 0xe7f4ff, pixels);
+
+  glPopMatrix();
+  glMatrixMode(GL_PROJECTION);
+  glPopMatrix();
+  glPopAttrib();
+}
 
 static void open_audio(Window *window) {
   const TitanAllocator allocator = {malloc, free};
@@ -68,6 +190,8 @@ static void queue_audio(Window *window, Uint32 queued) {
 }
 
 void window_close(Window *window) {
+  if (window->changed && window->preferences[0] && !display_save(&window->display, window->preferences))
+    fprintf(stderr, "Cannot save display preferences: %s\n", window->preferences);
   if (window->device) {
     const TitanAllocator allocator = {malloc, free};
     SDL_CloseAudioDevice(window->device);
@@ -83,12 +207,25 @@ void window_close(Window *window) {
   free(window);
 }
 
+static SDL_Window *create_window(const DisplaySettings *s, Uint32 flags) {
+  // Request the initial mode at creation: Cocoa may undo a switch between
+  // showing a new window and its first present.
+  if (s->fullscreen)
+    flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+  return SDL_CreateWindow(game_title(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                          s->width, s->height, flags);
+}
+
 Window *window_open(const WindowHint *hint) {
   Window *window = calloc(1, sizeof(*window));
   if (!window)
     return NULL;
   if (SDL_Init(SDL_INIT_VIDEO) < 0)
     goto fail;
+  load_display(window);
+#ifdef __APPLE__
+  SDL_SetHint(SDL_HINT_VIDEO_MAC_FULLSCREEN_SPACES, "0");
+#endif
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
   SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
@@ -96,10 +233,15 @@ Window *window_open(const WindowHint *hint) {
   Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
   if (hint->attach && !SDL_strcmp(SDL_GetCurrentVideoDriver(), "wayland"))
     flags |= SDL_WINDOW_HIDDEN;
-  window->handle = SDL_CreateWindow(game_title(), SDL_WINDOWPOS_CENTERED,
-                                    SDL_WINDOWPOS_CENTERED, 1280, 800, flags);
+  window->handle = create_window(&window->display, flags);
+  if (!window->handle && window->display.fullscreen) {
+    fprintf(stderr, "Cannot start fullscreen, trying windowed: %s\n", SDL_GetError());
+    window->display.fullscreen = 0;
+    window->handle = create_window(&window->display, flags);
+  }
   if (!window->handle)
     goto fail;
+  SDL_SetWindowMinimumSize(window->handle, 320, 200);
   if (flags & SDL_WINDOW_HIDDEN) {
     window->hint = hint;
     window->content = hint->attach(window->handle);
@@ -108,7 +250,7 @@ Window *window_open(const WindowHint *hint) {
   window->context = SDL_GL_CreateContext(window->handle);
   if (!window->context)
     goto fail;
-  SDL_GL_SetSwapInterval(1);
+  set_vsync(window->display.vsync);
   open_audio(window);
   window->last = SDL_GetPerformanceCounter();
   return window;
@@ -178,7 +320,9 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
     if (event.type == SDL_QUIT)
       return 0;
     if (event.type == SDL_WINDOWEVENT) {
-      if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+      if (event.window.event == SDL_WINDOWEVENT_RESIZED) {
+        remember_size(window);
+      } else if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
         window->unfocused = 1;
         input_focus_lost(input);
       } else if (event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
@@ -203,6 +347,11 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
     } else if (event.type == SDL_KEYDOWN && !event.key.repeat) {
       switch (event.key.keysym.sym) {
       case SDLK_q: return 0;
+      case SDLK_F9:
+      case SDLK_F10:
+      case SDLK_F11:
+        display_key(window, event.key.keysym.sym);
+        continue;
 #ifndef NDEBUG
       case SDLK_F1: profile->visible = !profile->visible; continue;
 #endif
@@ -274,6 +423,8 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
     if (profile->visible)
       profile_draw(profile, w, h, window->device != 0, window->muted);
 #endif
+    if (now < window->notice_until)
+      display_notice(&window->display, w, h);
     PROFILE_START(profile);
     SDL_GL_SwapWindow(window->handle);
     PROFILE_STOP(profile, swap);

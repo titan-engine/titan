@@ -35,6 +35,67 @@ static void key(SDL_Scancode code, SDL_Keycode symbol, int down) {
   check(SDL_PushEvent(&event) == 1, SDL_GetError());
 }
 
+// Offscreen GL has neither a real desktop nor a reliable swap interval.
+// Model those two requests without resizing the backing surface or touching
+// the desktop, even when running this probe on a Wayland test compositor.
+static int fullscreen, interval = -1, restored;
+
+int SDL_GetDisplayUsableBounds(int screen, SDL_Rect *bounds) {
+  (void)screen;
+  *bounds = (SDL_Rect){0, 0, 1280, 800};
+  return 0;
+}
+
+int SDL_GL_SetSwapInterval(int value) {
+  interval = value;
+  return 0;
+}
+
+int SDL_GL_GetSwapInterval(void) {
+  return interval;
+}
+
+int SDL_SetWindowFullscreen(SDL_Window *window, Uint32 flags) {
+  (void)window;
+  check(flags == (fullscreen ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP), "expected desktop toggle");
+  fullscreen = !fullscreen;
+  SDL_Event resize = {.window = {.type = SDL_WINDOWEVENT, .event = SDL_WINDOWEVENT_RESIZED}};
+  check(SDL_PushEvent(&resize) == 1, SDL_GetError());
+  return 0;
+}
+
+void SDL_GetWindowSize(SDL_Window *window, int *w, int *h) {
+  if (fullscreen) {
+    if (w) *w = 640;
+    if (h) *h = 400;
+  } else {
+    NEXT(SDL_GetWindowSize)(window, w, h);
+  }
+}
+
+void SDL_SetWindowSize(SDL_Window *window, int w, int h) {
+  check(!fullscreen && w == 1280 && h == 800, "lost windowed size");
+  restored++;
+  NEXT(SDL_SetWindowSize)(window, w, h);
+}
+
+static void check_display(void) {
+  check(fullscreen == ((frame > 5 && frame <= 13) || frame > 21), "fullscreen across reload");
+  check(restored == (frame > 13), "window restoration across reload");
+  check(interval == (frame > 21), "unexpected VSync preference");
+  if (frame == 5 || frame == 13 || frame == 21) {
+    key(SDL_SCANCODE_F11, SDLK_F11, 1);
+    SDL_Event repeat = {.key = {.type = SDL_KEYDOWN, .repeat = 1,
+                                 .keysym = {.scancode = SDL_SCANCODE_F11, .sym = SDLK_F11}}};
+    check(SDL_PushEvent(&repeat) == 1, SDL_GetError());
+    key(SDL_SCANCODE_F11, SDLK_F11, 0);
+  }
+  if (frame == 21) {
+    key(SDL_SCANCODE_F10, SDLK_F10, 1);
+    key(SDL_SCANCODE_F9, SDLK_F9, 1);
+  }
+}
+
 SDL_AudioDeviceID SDL_OpenAudioDevice(const char *name, int capture, const SDL_AudioSpec *want,
                                       SDL_AudioSpec *got, int flags) {
   check(!output && !capture && want->format == AUDIO_F32SYS && !flags, "expected one float output");
@@ -93,6 +154,7 @@ void SDL_GL_SwapWindow(SDL_Window *window) {
         "lost or replaced GL context");
   // Resolve through SDL so the probe doesn't keep the game's GL library loaded.
   GLenum (*get_error)(void) = SDL_GL_GetProcAddress("glGetError");
+  check_display();
   check_profile(window);
   check(get_error && get_error() == GL_NO_ERROR, "OpenGL error drawing frame");
   NEXT(SDL_GL_SwapWindow)(window);
