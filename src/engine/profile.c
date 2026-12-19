@@ -4,6 +4,7 @@
 #include "src/audio/audio.h"
 #include "src/draw.h"
 #include <SDL2/SDL_timer.h>
+#include <inttypes.h>
 #include <stdio.h>
 
 double profile_ms(void) {
@@ -12,7 +13,7 @@ double profile_ms(void) {
 
 // The start-to-start interval belongs to the previous frame, including swap,
 // recording flushes, delays and reloads. Never average in a partial frame.
-void profile_frame(Profile *p, double elapsed, double accepted) {
+void profile_frame(Profile *p, double elapsed, double dropped) {
   if (p->running) {
     p->current.elapsed = elapsed * 1000;
     p->history[p->next] = p->current;
@@ -22,8 +23,7 @@ void profile_frame(Profile *p, double elapsed, double accepted) {
   }
   p->current = (FrameTiming){0};
   p->running = 1;
-  p->dropped_ms += (elapsed - accepted) * 1000;
-  p->steps = 0;
+  p->dropped_ms += dropped * 1000;
 }
 
 enum { WHITE = 0xe7f4ff, DIM = 0x9bb7ce, CYAN = 0x5de9f4, GOLD = 0xffc460, RED = 0xff726e };
@@ -40,7 +40,7 @@ static void metric(int x, int y, const char *label, double value, const char *fo
   right(x+166, y, WHITE, text);
 }
 
-void profile_draw(const Profile *p, int width, int height, int audio, int muted) {
+static void draw_panel(const Profile *p, int audio, int muted) {
 #ifdef TITAN_HOT
   const char *mode = "HOT";
   unsigned accent = p->rejected ? RED : p->attempts ? 0x54f3b4 : CYAN;
@@ -54,23 +54,6 @@ void profile_draw(const Profile *p, int width, int height, int audio, int muted)
   unsigned accent = CYAN;
   int height_px = 252;
 #endif
-  glPushAttrib(GL_ENABLE_BIT | GL_TRANSFORM_BIT | GL_VIEWPORT_BIT | GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT);
-  glDisable(GL_LIGHTING);
-  glDisable(GL_DEPTH_TEST);
-  glEnable(GL_BLEND);
-  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-  glViewport(0, 0, width, height);
-  glMatrixMode(GL_PROJECTION);
-  glPushMatrix();
-  glLoadIdentity();
-  float scale = width/1280.0f < height/800.0f ? width/1280.0f : height/800.0f;
-  if (scale < 1 && width >= 820 && height >= 420)
-    scale = 1;
-  glOrtho(0, width/scale, -height/scale, 0, -1, 1);
-  glMatrixMode(GL_MODELVIEW);
-  glPushMatrix();
-  glLoadIdentity();
-  glTranslatef(width/scale-408, -76, 0);
   draw_tint(0x06121f, 0.94f);
   draw_rect(0, 0, 392, -height_px);
   draw_tint(accent, 1);
@@ -116,10 +99,10 @@ void profile_draw(const Profile *p, int width, int height, int audio, int muted)
     metric(210, 202, "DROP", p->dropped_ms, "%.0f MS");
   else
     metric(210, 202, "DROP", p->dropped_ms/1000, "%.1f S");
-  if (audio && !muted)
+  if (audio && !muted && !p->frozen)
     metric(16, 228, "QUEUE", 1000.0*p->queued/AUDIO_RATE, "%.0f MS");
   else
-    draw_text(16, -228, 2, DIM, audio ? "MUTED" : "NO AUDIO");
+    draw_text(16, -228, 2, DIM, !audio ? "NO AUDIO" : muted ? "MUTED" : "SILENT");
   metric(210, 228, "EMPTY", p->empty, "%.0f");
 #ifdef TITAN_HOT
   draw_tint(0x274159, 1);
@@ -133,6 +116,42 @@ void profile_draw(const Profile *p, int width, int height, int audio, int muted)
   snprintf(text, sizeof(text), "REJECT %u", p->failures);
   right(376, 316, p->failures ? RED : DIM, text);
 #endif
+}
+
+static void draw_clock(const Profile *p, uint64_t tick) {
+  unsigned accent = p->frozen ? GOLD : CYAN;
+  char text[48];
+  snprintf(text, sizeof(text), "%s  TICK %" PRIu64, p->slow ? "0.25X" : "1X", tick);
+  draw_tint(0x06121f, 0.94f);
+  draw_rect(16, -76, 144 + draw_text_width(2, text), -38);
+  draw_tint(accent, 1);
+  draw_rect(16, -76, 4, -38);
+  draw_text(32, -88, 2, accent, p->frozen ? "FROZEN" : p->slow ? "SLOW" : "LIVE");
+  draw_text(144, -88, 2, WHITE, text);
+}
+
+void profile_draw(const Profile *p, int width, int height, int audio, int muted, uint64_t tick) {
+  glPushAttrib(GL_ENABLE_BIT | GL_TRANSFORM_BIT | GL_VIEWPORT_BIT | GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT);
+  glDisable(GL_LIGHTING);
+  glDisable(GL_DEPTH_TEST);
+  glEnable(GL_BLEND);
+  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  glViewport(0, 0, width, height);
+  glMatrixMode(GL_PROJECTION);
+  glPushMatrix();
+  glLoadIdentity();
+  float scale = width/1280.0f < height/800.0f ? width/1280.0f : height/800.0f;
+  if (scale < 1 && width >= 820 && height >= 420)
+    scale = 1;
+  glOrtho(0, width/scale, -height/scale, 0, -1, 1);
+  glMatrixMode(GL_MODELVIEW);
+  glPushMatrix();
+  glLoadIdentity();
+  draw_clock(p, tick);
+  if (p->visible) {
+    glTranslatef(width/scale-408, -76, 0);
+    draw_panel(p, audio, muted);
+  }
   glPopMatrix();
   glMatrixMode(GL_PROJECTION);
   glPopMatrix();
