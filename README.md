@@ -48,6 +48,8 @@ On Wayland, Titan marks both games as `game` before showing the window. Desktops
 
 Break asteroids with the ship's guns and fly near the glowing cores to pull them aboard. Six cores open the mothership's bay on the left. **Brake with S and fly into the green ring at 2.0 units/s or less** to dock automatically. Any heading works. A fast pass gives a warning, not a penalty. On capture the carrier aligns your ship and closes its clamps. Your haul is already safe, so you can press **Enter** to skip straight to the next sector. A run has five sectors. Each starts with a fresh ship and adds one asteroid to the previous count, with a faster range of drift speeds.
 
+Near the open bay, the **cyan arrow** points along your drift, not your nose. A longer arrow means faster drift. If you're too fast, the **gold diamond** marks where you'd stop by holding **S** now. It accounts for maneuvering jets, assumes a clear path and disappears if you'd hit a wall first. Watch the speed beside the bay: orange **S BRAKE** means slow down; green **SPEED OK** means you can coast through the ring. You don't need to stop completely.
+
 The first six cores are worth 100 points each. Each extra core is worth 250. Watch the mineral seams:
 
 - **Orange** asteroids break into two fast fragments and a normal core.

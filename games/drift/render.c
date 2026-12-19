@@ -306,15 +306,90 @@ static void effects(const Flight *f) {
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
 
+static void drift_arrow(float length, float alpha) {
+  // A dark backing keeps the vector distinct from the bay chevrons.
+  draw_tint(0x07111f,0.8f*alpha);
+  draw_rect(0,-0.055f,length-0.08f,0.11f);
+  glBegin(GL_TRIANGLES);
+  glVertex2f(length+0.07f,0);
+  glVertex2f(length-0.39f,0.26f); glVertex2f(length-0.39f,-0.26f);
+  glEnd();
+  draw_tint(ICE,0.75f*alpha);
+  draw_rect(0,-0.021f,length-0.09f,0.042f);
+  draw_tint(ICE,alpha);
+  glBegin(GL_QUADS);
+  for (int side = -1; side <= 1; side += 2) {
+    glVertex2f(length,0); glVertex2f(length-0.24f,side*0.17f);
+    glVertex2f(length-0.34f,side*0.17f); glVertex2f(length-0.10f,0);
+  }
+  glEnd();
+}
+
+static void stop_marker(Vec2 p) {
+  // At cruise the stop is only about one nose length away. Keep the
+  // diamond readable even when it's over the hull or the deck lights.
+  glBegin(GL_QUADS);
+  draw_tint(0x07111f,0.9f);
+  draw_diamond_quad(p.x,p.y,0.26f,0.26f);
+  draw_tint(GOLD,1);
+  draw_diamond_quad(p.x,p.y,0.21f,0.21f);
+  draw_tint(0x07111f,1);
+  draw_diamond_quad(p.x,p.y,0.11f,0.11f);
+  glEnd();
+}
+
+static void drift_guide(const Flight *f, float speed) {
+  if (speed < 0.1f)
+    return;
+  const Body2D *s = &f->ship;
+  Vec2 p = body_pos(s), dir = v2(s->vx/speed,s->vy/speed);
+  // Don't project through a wall. The shaft starts outside the hull.
+  float room = 4;
+  if (dir.x != 0)
+    room = fminf(room,(copysignf(FIELD_X-s->radius,dir.x)-p.x)/dir.x);
+  if (dir.y != 0)
+    room = fminf(room,(copysignf(FIELD_Y-s->radius,dir.y)-p.y)/dir.y);
+  float tip = fminf(room,1.55f + 0.21f*speed);
+  if (tip > 1.5f) {
+    draw_push_facing(v2_add_scaled(p,dir,1.13f),dir);
+    drift_arrow(tip-1.13f,smooth01(speed));
+    glPopMatrix();
+  }
+  if (speed > DOCK_SPEED) {
+    float stop = flight_brake_distance(f,speed);
+    if (stop <= room)
+      stop_marker(v2_add_scaled(p,dir,stop));
+  }
+}
+
 static void approach(const Flight *f) {
   float speed = hypotf(f->ship.vx, f->ship.vy);
   int fast = speed > DOCK_SPEED;
   unsigned mint = 0x47ffc5, color = fast ? 0xff9254 : mint;
   draw_text(-15.45f,-8.99f,0.06f,mint,"DOCK IN GREEN RING");
-  draw_text(-6.42f,-8.99f,0.06f,color,fast ? "HOLD S TO BRAKE" : "SPEED OK");
   char label[40];
-  snprintf(label,sizeof(label),"SPEED %.1f / %.1f",ceilf(speed*10)/10,DOCK_SPEED);
-  draw_text(0.65f,-8.99f,0.06f,color,label);
+  float shown = ceilf(speed*10)/10;
+  if (v2_in_circle(body_pos(&f->ship),v2(DOCK_X,0),7.5f)) {
+    drift_guide(f,speed);
+    // Put the readout on the opposite side for approaches from below.
+    float x = DOCK_X-0.75f, y = f->ship.y < -1.5f ? 3.55f : -3.55f;
+    draw_tint(0x07111f,0.92f);
+    draw_rect(x-3.2f,y-0.39f,6.4f,0.78f);
+    draw_text(x-2.95f,y+0.175f,0.05f,color,fast ? "S  BRAKE" : "SPEED OK");
+    snprintf(label,sizeof(label),"%.1f/%.1f",shown,DOCK_SPEED);
+    draw_text(x+2.95f-draw_text_width(0.05f,label),y+0.175f,0.05f,color,label);
+    glPushMatrix();
+    glTranslatef(-6.42f,-9.20f,0);
+    drift_arrow(1.05f,1);
+    glPopMatrix();
+    draw_text(-4.95f,-8.99f,0.06f,ICE,"DRIFT");
+    stop_marker(v2(-0.15f,-9.20f));
+    draw_text(0.4f,-8.99f,0.06f,GOLD,"BRAKE STOP");
+  } else {
+    draw_text(-6.42f,-8.99f,0.06f,WHITE,"S BRAKE");
+    snprintf(label,sizeof(label),"SPEED %.1f / %.1f",shown,DOCK_SPEED);
+    draw_text(0.65f,-8.99f,0.06f,color,label);
+  }
   snprintf(label,sizeof(label),"EXTRA CORE  %d PTS",EXTRA_POINTS);
   draw_text(8.65f,-9.02f,0.052f,GOLD,label);
 }
@@ -403,7 +478,7 @@ static void hud(const Flight *f) {
     }
     return;
   }
-  if (f->phase == FLYING && f->cargo >= QUOTA)
+  if (f->phase == FLYING && f->seed && f->cargo >= QUOTA)
     approach(f);
   else if (f->phase == RECOVERED)
     draw_text_centered(0,-9.01f,0.055f,0xb6ccda,"R  RETRY SECTOR     N  NEW RUN     Q  QUIT");

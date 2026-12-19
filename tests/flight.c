@@ -368,6 +368,37 @@ static int check_input(void) {
   return 0;
 }
 
+static int check_brake_prediction(void) {
+  // Compare the guide to actual 120 Hz flight, including the last partial
+  // impulse. Neither the nose nor a spooled engine should affect the stop.
+  const float speeds[] = {0, 0.1f, DOCK_SPEED, 2.01f, 5, 8.7f, 12};
+  for (unsigned i = 0; i < sizeof(speeds)/sizeof(speeds[0]); i++) {
+    float standard = 0;
+    for (int jets = 0; jets <= 1; jets++) {
+      Flight f;
+      flight_start(&f, 42, 1);
+      f.phase = FLYING;
+      f.rock_count = 0;
+      f.cargo = QUOTA;
+      f.upgrades = jets << (JETS-1);
+      f.thrust = 1;
+      f.ship = (Body2D){-6,1,-0.8f*speeds[i],-0.6f*speeds[i],0.48f};
+      float distance = flight_brake_distance(&f, hypotf(f.ship.vx,f.ship.vy));
+      if (!jets)
+        standard = distance;
+      else if (standard > 0)
+        CHECK(distance < standard);
+      if (speeds[i] <= 0.1f)
+        CHECK(distance == 0);
+      Vec2 stop = v2_add_scaled(body_pos(&f.ship),v2(-0.8f,-0.6f),distance);
+      steps(&f, (GameInput){.brake=1, .turn=1}, GAME_HZ);
+      CHECK(f.ship.vx == 0 && f.ship.vy == 0);
+      CHECK(v2_len(v2_sub(body_pos(&f.ship),stop)) < 0.00002f);
+    }
+  }
+  return 0;
+}
+
 static int check_controls(void) {
   Flight f;
   flight_start(&f, 42, 1);
@@ -429,7 +460,7 @@ static int check_controls(void) {
 
 int main(void) {
   if (check_math() || check_boundaries() || check_input() || check_controls() || check_sectors() ||
-      check_extraction() || check_fractures() || check_upgrades())
+      check_extraction() || check_fractures() || check_upgrades() || check_brake_prediction())
     return 1;
   Flight f;
   flight_start(&f, 0, 1);

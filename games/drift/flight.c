@@ -131,6 +131,18 @@ static void steer(Flight *f, int turn, float dt) {
   f->bank = lerpf(f->bank, f->yaw_rate / TURN_RATE, 1 - expf(-15 * dt));
 }
 
+static float brake_force(const Flight *f) {
+  return BRAKE_FORCE * (installed(f, JETS) ? 1.2f : 1);
+}
+
+float flight_brake_distance(const Flight *f, float speed) {
+  // S cuts thrust and replaces coast drag. Each tick brakes BEFORE moving,
+  // so sum the post-impulse speeds, omitting the final clamped zero.
+  float dt = 1.0f / GAME_HZ, impulse = brake_force(f) * dt;
+  float ticks = floorf(speed / impulse);
+  return dt * ticks * (speed - 0.5f * (ticks + 1) * impulse);
+}
+
 static void propel(Flight *f, const GameInput *input, Vec2 nose, float dt) {
   Body2D *s = &f->ship;
   Vec2 velocity = v2(s->vx, s->vy);
@@ -142,7 +154,7 @@ static void propel(Flight *f, const GameInput *input, Vec2 nose, float dt) {
     f->thrust = 0;
     float speed = v2_len(velocity);
     if (speed > 0) {
-      float impulse = BRAKE_FORCE * (installed(f, JETS) ? 1.2f : 1) * dt;
+      float impulse = brake_force(f) * dt;
       float scale = 1 / fmaxf(speed, impulse);
       f->brake_forward = forward * scale;
       f->brake_right = v2_cross(velocity, nose) * scale;
