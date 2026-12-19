@@ -2,6 +2,7 @@
 #define TITAN_DUNGEON_ROOM_H
 
 #include "src/titan_math.h"
+#include <stdint.h>
 
 // World origin at room center, +Y north. The door spans +/- ROOM_DOOR_X
 // on the north wall. All timers count down in simulation ticks.
@@ -14,10 +15,9 @@
 #define ROOM_SHOT_RADIUS 0.12f
 
 enum {
-  ROOM_HZ = 120, ROOM_HEALTH = 4, ROOM_PILLARS = 2, ROOM_ENEMIES = 6, ROOM_SHOTS = 40,
+  ROOM_HZ = 120, ROOM_HEALTH = 4, ROOM_MAX_PILLARS = 4, ROOM_ENEMIES = 6, ROOM_SHOTS = 44,
   ROOM_FIRE_TICKS = 15, ROOM_INVULNERABLE_TICKS = 96, ROOM_WINDUP_TICKS = 48
 };
-extern const Vec2 room_pillars[ROOM_PILLARS];
 
 typedef struct {
   Vec2 move; // World-space stick, length clamped to one.
@@ -44,6 +44,9 @@ typedef struct {
 typedef struct {
   enum RoomPhase phase;
   unsigned tick;
+  uint32_t seed; // Zero selects the classic room.
+  int pillar_count;
+  Vec2 pillars[ROOM_MAX_PILLARS];
   Vec2 player, aim;
   int hp, invulnerable, cooldown;
   RoomEnemy enemies[ROOM_ENEMIES];
@@ -56,6 +59,8 @@ typedef struct {
 } RoomEvents;
 
 void room_start(Room *room);
+void room_start_seeded(Room *room, uint32_t seed);
+int room_shot_blocked(const Room *room, Vec2 pos);
 RoomEvents room_step(Room *room, const RoomInput *input); // Exactly 1/ROOM_HZ second.
 
 #endif

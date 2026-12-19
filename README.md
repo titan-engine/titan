@@ -97,7 +97,8 @@ The thruster sound follows actual engine and maneuvering jet output. Guns, hits,
 ## Play Dungeon: Ember Vault
 
 ```sh
-./watch.py --play dungeon   # build, play and hot-reload on save
+./watch.py --play dungeon             # classic room, hot-reload on save
+./watch.py --play dungeon --seed 42   # a reproducible encounter
 # Or build and run directly:
 ninja dungeon-dynamic
 ./build/dungeon/dynamic/titan --play
@@ -105,15 +106,17 @@ ninja dungeon-dynamic
 
 Clear all six enemies, then walk north through the open door. Use the pillars for cover. Move with **WASD**, aim the in-game crosshair with the **mouse**, and tap or hold the **left button** to fire. **Esc** or **P** pauses and resumes. Losing focus pauses automatically; release the mouse button before firing again. **R** retries the room, even while paused. **M** toggles sound and **Q** quits.
 
-Record a room in any build, then replay headlessly from the fixed layout:
+Without `--seed` you get the original room. Pass `--seed 1` through `--seed 4294967295` to the watcher or the executable to vary the player start, cover (two to four pillars), enemy positions and mix (one to three sentries, the rest hounds). The HUD shows the seed. **R** restores the same encounter. Enemies start at least seven units away, and the lane straight north from spawn is always open once the fight is over.
+
+Record either kind of room in any build, then replay headlessly:
 
 ```sh
-./watch.py --play dungeon --record build/vault.jsonl   # Q to finish
+./watch.py --play dungeon --seed 42 --record build/vault.jsonl   # Q to finish
 ./replay.py events build/vault.jsonl
 ./replay.py run build/vault.jsonl build/rerun.jsonl    # defaults to build/dungeon/hot/titan
 ```
 
-Dungeon v1 uses trace **1001**, without a seed. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
+Classic rooms still use trace **1001** without a seed. Seeded encounters use **1004** with the seed in the header. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only the optional starting seed and controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
 
 ## Engine profiler
 
@@ -209,7 +212,9 @@ ninja check
 
 Keep each game's sources and private headers in its own directory, like [Drift](games/drift/) and [Dungeon](games/dungeon/). To add a game, implement [the shared game API](src/game/game.h) and add a `Module` to `GAMES` in [configure.py](configure.py) with `api=GAME_API`, its sources, direct Titan dependencies (`deps`) and system libraries (`libs`). This registers the Ninja targets and watcher name. `ninja check` also builds a [test-only counter](tests/fixture/game.c) in all three modes to check selection and hot manifest isolation. It isn't a playable game.
 
-Recording and replay are opt-in. Before opening a recording or emitting replay output, Titan asks the new game for `game_trace_format`: return a positive output version and set the header seed (zero to omit it). Return zero from both `game_trace_format` and `game_replay_step` to reject `--record` and `--replay`, as the fixture does. Restart running hot builds when moving to this API.
+Implement `game_default_seed()` to choose the starting seed for live play without `--seed` (zero for classic Dungeon, a fresh nonzero seed for Drift). Replay without `--seed` always passes zero to `game_create`. Restart running hot builds when moving to this API.
+
+Recording and replay are opt-in. Before opening a recording or emitting replay output, Titan asks the new game for `game_trace_format`: return a positive output version and set the header seed (zero to omit it). Return zero from both `game_trace_format` and `game_replay_step` to reject `--record` and `--replay`, as the fixture does.
 
 Titan owns the JSONL stream, header, build markers and 120 Hz clock. The game writes one row per recorded step at the supplied `GameTrace.tick`, without advancing it. `game_replay_step` receives one line of consumed controls from stdin (up to 62 bytes before the required newline, passed without LF). Validate before stepping; return zero on invalid input or one after applying and recording the step. Drift keeps those controls private and shares its update between live input and replay. [replay.py](replay.py) is its trace reader, not a universal game input format.
 

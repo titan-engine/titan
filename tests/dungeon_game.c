@@ -37,9 +37,15 @@ int main(int argc, char **argv) {
     trace.file = stdout;
   const TitanAllocator allocator = {malloc, free};
   AudioMixer *audio = audio_create(&allocator);
-  Game *game = game_create(&allocator, 42);
+  CHECK(game_default_seed() == 0);
+  Game *seeded = game_create(&allocator, UINT32_MAX);
+  uint32_t seed = 0;
+  CHECK(seeded && game_trace_format(seeded, &seed) == 1004 && seed == UINT32_MAX);
+  CHECK(!game_replay_step(seeded, "D1 0 0 0 0 0 0 0 0", 1.f / GAME_HZ, NULL));
+  CHECK(!seeded->room.tick);
+  game_destroy(seeded, &allocator);
+  Game *game = game_create(&allocator, game_default_seed());
   CHECK(game && audio && !game->paused && !game->room.tick);
-  uint32_t seed = 42;
   CHECK(game_trace_format(game, &seed) == 1001 && !seed);
   CHECK(!game_replay_step(game, "", 1.f / GAME_HZ, NULL));
   CHECK(!game_replay_step(game, "D1 1 1 1 1 0 0 0 NaN", 1.f / GAME_HZ, &trace));

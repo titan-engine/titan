@@ -9,6 +9,10 @@ const char *game_title(void) {
   return "Counter";
 }
 
+uint32_t game_default_seed(void) {
+  return 0;
+}
+
 Game *game_create(const TitanAllocator *allocator, uint32_t seed) {
   (void)seed;
   Game *game = allocator->allocate(sizeof(*game));

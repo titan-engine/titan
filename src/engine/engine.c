@@ -7,7 +7,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <unistd.h>
 
 #ifdef TITAN_HOT
@@ -172,7 +171,7 @@ static void shutdown_engine(EngineState *state) {
   free(state);
 }
 
-static EngineState *start_engine(uint32_t seed, int engine_fd) {
+static EngineState *start_engine(int play, uint32_t seed, int engine_fd) {
   EngineState *state = calloc(1, sizeof(*state));
   if (!state)
     return NULL;
@@ -190,6 +189,8 @@ static EngineState *start_engine(uint32_t seed, int engine_fd) {
   (void)engine_fd;
 #endif
   const TitanAllocator allocator = {malloc, free};
+  if (play && !seed)
+    seed = game_default_seed();
   state->game = game_create(&allocator, seed);
   if (!state->game) {
     shutdown_engine(state);
@@ -240,15 +241,7 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv,
       fprintf(stderr, "Usage: %s [--play [--record FILE] [--seed 1..4294967295] | --replay [--seed N]]\n", argv[0]);
       return ENGINE_ERROR;
     }
-    // Supply a fresh seed only for live play. Games interpret zero on replay.
-    if (play && !seed) {
-      struct timespec now = {0};
-      clock_gettime(CLOCK_REALTIME, &now);
-      seed = (uint32_t)now.tv_sec ^ (uint32_t)now.tv_nsec;
-      if (!seed)
-        seed = 1;
-    }
-    state = start_engine(seed, engine_fd);
+    state = start_engine(play, seed, engine_fd);
     if (!state) {
       fprintf(stderr, "Engine startup failed.\n");
       return ENGINE_ERROR;
