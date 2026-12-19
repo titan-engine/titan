@@ -44,7 +44,7 @@ def build(game):
     return subprocess.call(["ninja", f"{game}-hot"], stdin=subprocess.DEVNULL) == 0
 
 
-def watch(run, play=False, record=None, seed=None, game=DEFAULT_GAME):
+def watch(run, play=False, record=None, seed=None, game=DEFAULT_GAME, *, audio_queue_frames=None, catch_up_ms=None):
     engine = None
     previous = None
     pending = False
@@ -67,6 +67,10 @@ def watch(run, play=False, record=None, seed=None, game=DEFAULT_GAME):
                         command += ["--record", record]
                     if seed is not None:
                         command += ["--seed", str(seed)]
+                    if audio_queue_frames is not None:
+                        command += ["--audio-queue-frames", str(audio_queue_frames)]
+                    if catch_up_ms is not None:
+                        command += ["--catch-up-ms", str(catch_up_ms)]
                     engine = subprocess.Popen(command)
             time.sleep(POLL_SECONDS)
         return engine.returncode
@@ -84,7 +88,15 @@ def parse_args(argv=None):
     mode.add_argument("--play", action="store_true", help="start the game and rebuild while playing")
     parser.add_argument("--record", type=Path, metavar="FILE", help="save fixed steps to a new file with --play")
     parser.add_argument("--seed", type=int, help="reproduce a run with --play (1..4294967295)")
+    parser.add_argument("--audio-queue-frames", type=int, metavar="N",
+                        help="live audio target in 48 kHz stereo frames (512..8192, default 2048)")
+    parser.add_argument("--catch-up-ms", type=int, metavar="N",
+                        help="maximum elapsed milliseconds to simulate per frame (10..250, default 100)")
     args = parser.parse_args(argv)
+    if args.audio_queue_frames is not None and (not args.play or not 512 <= args.audio_queue_frames <= 8192):
+        parser.error("--audio-queue-frames requires --play and a number from 512 to 8192")
+    if args.catch_up_ms is not None and (not args.play or not 10 <= args.catch_up_ms <= 250):
+        parser.error("--catch-up-ms requires --play and a number from 10 to 250")
     if args.seed is not None and (not args.play or not 1 <= args.seed <= 0xffffffff):
         parser.error("--seed requires --play and a number from 1 to 4294967295")
     if args.record and not args.play:
@@ -98,7 +110,8 @@ if __name__ == "__main__":
     os.chdir(ROOT)
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
-        sys.exit(watch(args.run or args.play, args.play, record, args.seed, args.game))
+        sys.exit(watch(args.run or args.play, args.play, record, args.seed, args.game,
+                       audio_queue_frames=args.audio_queue_frames, catch_up_ms=args.catch_up_ms))
     except KeyboardInterrupt:
         sys.exit(130)
     except OSError as exc:

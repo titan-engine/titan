@@ -26,7 +26,7 @@ Between sectors one through four, selecting a part only previews its cost. Advan
 
 The engine opens the SDL output device only for windowed play. It owns an opaque `AudioMixer *` created by the independently reloadable audio module. Gameplay translates per-step flight events into sounds, borrowing the mixer for that update. Tone parameters are copied; oscillators, envelopes and noise state survive swaps without pointing into any image.
 
-Mix on the main thread and queue 48 kHz float stereo to SDL. The playback thread only sees copied samples, never a Titan callback. Compatible reloads don't reopen the device or restart voices. A 2048-frame queue covers about 43 ms; longer stalls can still underrun. A missing audio device isn't fatal.
+Mix on the main thread and queue 48 kHz float stereo to SDL. The playback thread only sees copied samples, never a Titan callback. Compatible reloads don't reopen the device or restart voices. The default 2048-frame queue covers about 43 ms; longer stalls can still underrun. A missing audio device isn't fatal.
 
 ## Development profiler
 

@@ -143,6 +143,25 @@ class ReplayTests(unittest.TestCase):
                         self.assertEqual(result.stdout, "")
                         self.assertFalse(path.exists())
 
+    def test_live_limits(self):
+        # The fixture rejects recording after argument parsing but before opening SDL.
+        exe = "build/fixture/static/titan"
+        for option, low, high in (("--audio-queue-frames", 512, 8192), ("--catch-up-ms", 10, 250)):
+            for value in (str(low), str(high)):
+                result = subprocess.run([exe, "--play", option, value, "--record", "unused"],
+                                        capture_output=True, text=True, timeout=5)
+                self.assertIn("does not support recording", result.stderr)
+            valid = [option, str(low)]
+            invalid = [valid, ["--replay", *valid], ["--play", option], ["--play", *valid, *valid]]
+            for value in (str(low - 1), str(high + 1), "-1", "1.5", f"{low}x", "9" * 40):
+                invalid.append(["--play", option, value])
+            for args in invalid:
+                with self.subTest(args=args):
+                    result = subprocess.run([exe, *args], input="", capture_output=True, text=True, timeout=5)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Usage:", result.stderr)
+                    self.assertEqual(result.stdout, "")
+
     def test_invalid_native_input(self):
         classic = "0 0 0 0 0 0 0"
         seeded = classic + " 0 0"

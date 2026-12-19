@@ -55,6 +55,19 @@ class WatchTests(unittest.TestCase):
             self.assertEqual(call.call_args.args[0], ["ninja", "dungeon-hot"])
             launch.assert_called_once_with(["build/dungeon/hot/titan", "--play", "--seed", "42"])
 
+    def test_live_limits(self):
+        for option, low, high in (("--audio-queue-frames", 512, 8192), ("--catch-up-ms", 10, 250)):
+            for args in ([option, str(low)], ["--run", option, str(high)],
+                         ["--play", option, str(low - 1)], ["--play", option, str(high + 1)]):
+                with self.subTest(args=args), patch.object(watch.sys, "stderr", io.StringIO()), self.assertRaises(SystemExit):
+                    watch.parse_args(args)
+        with patch.object(watch.time, "sleep"), patch.object(watch, "build", return_value=True), \
+             patch.object(watch.subprocess, "Popen") as launch, patch.object(watch.sys, "stderr", io.StringIO()):
+            options = ["--play", "--audio-queue-frames", "8192", "--catch-up-ms", "10"]
+            args = watch.parse_args(options)
+            watch.watch(True, args.play, audio_queue_frames=args.audio_queue_frames, catch_up_ms=args.catch_up_ms)
+            launch.assert_called_once_with(["build/hot/titan", *options])
+
     def test_coalescing_failure_and_save_during_build(self):
         # Each sample is one poll. The second build fails; an unchanged
         # snapshot must not retry it. A save during the third needs a fourth.
