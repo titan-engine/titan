@@ -3,8 +3,10 @@
 
 import argparse
 import json
+import math
 import subprocess
 import sys
+from itertools import zip_longest
 from pathlib import Path
 
 
@@ -32,9 +34,9 @@ def records(path):
         if type(header.get("trace")) is not int or header["trace"] not in TRACE_FIELDS or header.get("hz") != 120:
             raise ValueError(f"{path}: expected Drift v1–3 or Dungeon 1001 at 120 Hz")
         dungeon = header["trace"] == DUNGEON
-        if dungeon and "seed" in header:
-            raise ValueError(f"{path}: Dungeon traces have no seed")
         seeded = header["trace"] in (2, 3)
+        if not seeded and "seed" in header:
+            raise ValueError(f"{path}: trace {header['trace']} has no seed")
         if seeded and (type(header.get("seed")) is not int or not 1 <= header["seed"] <= 0xffffffff):
             raise ValueError(f"{path}: invalid run seed")
         fields = set(TRACE_FIELDS[header["trace"]])
@@ -101,6 +103,83 @@ def run(args, header, rows):
         subprocess.run(command, input=data.encode(), stdout=out, check=True)
 
 
+def check_compatible(left, right):
+    if (left["trace"] == DUNGEON) != (right["trace"] == DUNGEON):
+        raise ValueError(f"tick 0: different games (trace {left['trace']} vs {right['trace']})")
+    a, b = left.get("seed", "classic"), right.get("seed", "classic")
+    if a != b:
+        raise ValueError(f"tick 0: different initial seeds: {a} vs {b}")
+
+
+MISSING = object()
+
+
+def step_field(header, row, key):
+    # Pre-shipyard v2 had no upgrade key, installed equipment or selection.
+    if header["trace"] == 2:
+        if key == "input":
+            return {"upgrade": 0, **row["input"]}
+        if key in ("upgrades", "selected"):
+            return row.get(key, 0)
+    return row.get(key, MISSING)
+
+
+def float_telemetry(path):
+    # Native %.9g can write a float as an integer. Rock slot 3 is integer HP.
+    if path[0] == "rocks":
+        return len(path) == 3 and path[2] in (0, 1, 2, 5)
+    if path[0] == "dock":
+        return len(path) == 2 and path[1] in ("x", "radius", "speed_limit")
+    return path[0] in ("x", "y", "vx", "vy", "heading", "yaw_rate", "thrust", "shield", "field", "radius", "aim")
+
+
+def difference(left, right, tolerance, path):
+    if isinstance(left, dict) and isinstance(right, dict):
+        # Report an event kind change before differences in its payload.
+        for key in sorted(left.keys() | right.keys(), key=lambda k: (k != "kind", k)):
+            mismatch = difference(left.get(key, MISSING), right.get(key, MISSING), tolerance, (*path, key))
+            if mismatch:
+                return mismatch
+        return None
+    if isinstance(left, list) and isinstance(right, list):
+        for i, (a, b) in enumerate(zip_longest(left, right, fillvalue=MISSING)):
+            mismatch = difference(a, b, tolerance, (*path, i))
+            if mismatch:
+                return mismatch
+        return None
+    if type(left) in (float, int) and type(right) in (float, int):
+        if left == right or (float_telemetry(path) and abs(left - right) <= tolerance):
+            return None
+    elif type(left) is type(right) and left == right:
+        return None
+
+    def show(value):
+        return "<missing>" if value is MISSING else json.dumps(value, sort_keys=True)
+
+    field = path[0] + "".join(f"[{k}]" if isinstance(k, int) else f".{k}" for k in path[1:])
+    return f"{field}: {show(left)} != {show(right)}"
+
+
+def diff(args, header, rows):
+    other = records(args.other)
+    second = next(other)
+    check_compatible(header, second)
+
+    pairs = zip_longest((r for r in rows if "input" in r), (r for r in other if "input" in r))
+    for tick, (a, b) in enumerate(pairs, 1):
+        if a is None or b is None:
+            print(f"tick {tick}: step: {'present' if a else '<end>'} != {'present' if b else '<end>'}")
+            return 1
+        telemetry = (a.keys() | b.keys()) - {"tick", "input", "events"}
+        for key in ("input", "events", *sorted(telemetry)):
+            mismatch = difference(step_field(header, a, key), step_field(second, b, key), args.tolerance, (key,))
+            if mismatch:
+                print(f"tick {tick}: {mismatch}")
+                return 1
+    print(f"match: {tick} steps")
+    return 0
+
+
 def timeline(path):
     rows = records(path)
     header = next(rows)
@@ -115,10 +194,10 @@ def view(args):
     runs = [timeline(args.trace)]
     if args.compare:
         runs.append(timeline(args.compare))
-        # A v2 source replayed on a v3 build has an explicit idle upgrade key.
+        check_compatible(*runs)
         first, second = (run["steps"] for run in runs)
         if len(first) != len(second) or any(
-                {"upgrade": 0, **a["input"]} != {"upgrade": 0, **b["input"]}
+                step_field(runs[0], a, "input") != step_field(runs[1], b, "input")
                 for a, b in zip(first, second)):
             raise ValueError("cannot overlay runs with different inputs or lengths")
     template = (ROOT / "misc/replay.html").read_text()
@@ -133,25 +212,33 @@ def main():
     simulate = commands.add_parser("run", help="replay inputs into a new trace")
     extract = commands.add_parser("events", help="emit timed events as JSON lines")
     render = commands.add_parser("view", help="write a standalone Drift Salvage HTML scrubber")
-    for command in (simulate, extract, render):
+    compare = commands.add_parser("diff", help="report the first differing step in two traces")
+    for command in (simulate, extract, render, compare):
         command.add_argument("trace", type=Path)
     simulate.add_argument("output", type=Path)
     simulate.add_argument("--exe", type=Path, help="override the recorded game's hot executable")
     render.add_argument("output", type=Path)
     render.add_argument("--compare", type=Path, help="overlay another run of the same inputs")
+    compare.add_argument("other", type=Path)
+    compare.add_argument("--tolerance", "--atol", type=float, default=0,
+                         help="absolute tolerance for floating-point telemetry (default: 0)")
     args = parser.parse_args()
+    if args.command == "diff" and (not math.isfinite(args.tolerance) or args.tolerance < 0):
+        compare.error("tolerance must be finite and nonnegative")
     if args.command == "view":
         return view(args)
     rows = records(args.trace)
     header = next(rows)
     if args.command == "run":
         return run(args, header, rows)
+    if args.command == "diff":
+        return diff(args, header, rows)
     for event in events(rows):
         print(json.dumps({**event, "seconds": event["tick"] / header["hz"]}))
 
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main())
     except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.CalledProcessError) as exc:
         sys.exit(f"replay: {exc}")

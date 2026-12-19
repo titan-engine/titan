@@ -20,6 +20,80 @@ def simulate(inputs, mode="hot", seed=None):
     return [json.loads(line) for line in result.stdout.splitlines()]
 
 
+class DiffTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.left, self.right, self.html = (Path(tmp.name)/name for name in ("left", "right", "view.html"))
+
+    def compare(self, left, right, *args, status=1):
+        for path, rows in ((self.left, left), (self.right, right)):
+            path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        result = subprocess.run([sys.executable, "replay.py", "diff", self.left, self.right, *args],
+                                text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+        return (result.stdout + result.stderr).strip()
+
+    def test_first_step_not_build_or_source(self):
+        header, first, second, third = simulate("0 0 0 0 0 0 0\n" * 3, "static")
+        observed = [{**header, "source": "observed", "mode": "hot"}, {"tick": 0, "build": {"game": "a"}},
+                    first, {"tick": 1, "build": {"game": "b"}}, second, third]
+        replayed = [header, first, second, third]
+        self.assertEqual(self.compare(observed, replayed, status=0), "match: 3 steps")
+        self.assertEqual(self.compare(observed, replayed[:-1]), "tick 3: step: present != <end>")
+        replayed[2] = {**second, "x": 1.25}
+        replayed[3] = {**third, "input": {**third["input"], "fire": 1}}
+        self.assertEqual(self.compare(observed, replayed), "tick 2: x: 0 != 1.25")
+        self.assertEqual(self.compare(observed, replayed, "--tolerance", "2"), "tick 3: input.fire: 0 != 1")
+
+    def test_dungeon_aim_and_events(self):
+        header, row = simulate("D1 0 0 0 0 0 0 0 1\n", "dungeon/static")
+        row["events"] = [{"kind": "hit", "enemy": 0}, {"kind": "hurt"}]
+        changed = {**row, "aim": [0.00001, 1]}
+        self.assertEqual(self.compare([header, row], [header, changed]), "tick 1: aim[0]: 0 != 1e-05")
+        self.compare([header, row], [header, changed], "--atol", "1e-5", status=0)
+        changed["events"] = row["events"][::-1]
+        self.assertEqual(self.compare([header, row], [header, changed], "--atol", "1"),
+                         'tick 1: events[0].kind: "hit" != "hurt"')
+        changed["input"] = {**row["input"], "aim_x": 0.00001}
+        self.assertEqual(self.compare([header, row], [header, changed], "--atol", "1"),
+                         "tick 1: input.aim_x: 0.0 != 1e-05")
+
+    def test_nested_telemetry_and_exact_event_payload(self):
+        header, row = simulate("0 0 0 0 0 0 0 0 0\n", "static", seed=7)
+        row["rocks"] = [[1, 2, 0.5, 3]]
+        row["events"] = [{"kind": "too_fast", "speed": 5.25}]
+        for change, expected in [
+            ({"rocks": [[1, 2, 1.75, 3]]}, "rocks[0][2]: 0.5 != 1.75"),
+            ({"rocks": [[1.25, 2, 0.5, 2]]}, "rocks[0][3]: 3 != 2"),
+            ({"events": [{"kind": "too_fast", "speed": 5.26}]}, "events[0].speed: 5.25 != 5.26"),
+            ({"events": []}, 'events[0]: {"kind": "too_fast", "speed": 5.25} != <missing>'),
+            ({"seed": 8}, "seed: 7 != 8"),
+            ({"dock": {**row["dock"], "open": 0}}, "dock.open: false != 0"),
+            ({"extra": None}, "extra: <missing> != null"),
+        ]:
+            with self.subTest(expected=expected):
+                result = self.compare([header, row], [header, {**row, **change}], "--atol", "1")
+                self.assertEqual(result, f"tick 1: {expected}")
+
+    def test_compatibility_and_validation(self):
+        seeded = simulate("0 0 0 0 0 0 0 0 0\n", "static", seed=7)
+        classic = simulate("0 0 0 0 0 0 0\n", "static")
+        dungeon = simulate("D1 0 0 0 0 0 0 0 0\n", "dungeon/static")
+        self.assertIn("different games", self.compare(classic, dungeon))
+        self.assertIn("different initial seeds", self.compare(classic, seeded))
+        for value in ("-1", "inf", "nan"):
+            with self.subTest(value=value):
+                self.assertIn("finite and nonnegative", self.compare(seeded, seeded, "--atol", value, status=2))
+        other = [{**seeded[0], "seed": 8}, seeded[1]]
+        self.assertIn("different initial seeds: 7 vs 8", self.compare(seeded, other))
+        view = subprocess.run([sys.executable, "replay.py", "view", self.left, self.html, "--compare", self.right],
+                              text=True, capture_output=True, timeout=5)
+        self.assertNotEqual(view.returncode, 0)
+        self.assertIn("different initial seeds", view.stderr)
+        self.assertFalse(self.html.exists())
+
+
 class DungeonReplayTests(unittest.TestCase):
     def test_live_round_trip(self):
         # Real live controls (including a high-DPI pointer, catch-up, focus
@@ -215,11 +289,13 @@ class ReplayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             src, dst, html = (Path(tmp)/name for name in ("old", "new", "view"))
             row = steps[0]
-            old = {**row, "input": {k: v for k, v in row["input"].items() if k != "upgrade"}}
+            old = {k: v for k, v in row.items() if k not in ("upgrades", "selected")}
+            old["input"] = {k: v for k, v in row["input"].items() if k != "upgrade"}
             src.write_text(json.dumps({**header, "trace": 2}) + "\n" + json.dumps(old) + "\n")
             cli = [sys.executable, "replay.py"]
             subprocess.run([*cli, "run", src, dst], check=True, timeout=5)
             self.assertEqual(list(replay.records(dst)), [header, build, row])
+            subprocess.check_output([*cli, "diff", src, dst], timeout=5)
             subprocess.run([*cli, "view", src, html, "--compare", dst], check=True, timeout=5)
             row["input"]["upgrade"] = 5
             src.write_text(json.dumps(header) + "\n" + json.dumps(row) + "\n")

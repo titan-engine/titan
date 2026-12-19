@@ -111,6 +111,7 @@ Record a room in any build, then replay headlessly from the fixed layout:
 ./watch.py --play dungeon --record build/vault.jsonl   # Q to finish
 ./replay.py events build/vault.jsonl
 ./replay.py run build/vault.jsonl build/rerun.jsonl    # defaults to build/dungeon/hot/titan
+./replay.py diff build/vault.jsonl build/rerun.jsonl --tolerance 1e-6
 ```
 
 Dungeon v1 uses trace **1001**, without a seed. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
@@ -136,12 +137,17 @@ python3 -m misc.flight_report build/flight.jsonl     # one row per launched atte
 # After editing the simulation:
 ninja hot
 ./replay.py run build/flight.jsonl build/after.jsonl
+./replay.py diff build/flight.jsonl build/after.jsonl
 ./replay.py view build/flight.jsonl build/compare.html --compare build/after.jsonl
 ```
 
+For **either game**, `diff` compares saved steps without running Titan. It ignores build markers, mode and source. A match exits 0; a mismatch exits 1 and prints the first differing step, field and values in file order, e.g. `tick 42: rocks[2][0]: 1.5 != 1.75`. A shorter trace differs at the first missing step. Step N includes the controls consumed at N−1, then the ordered events and telemetry at N.
+
+Comparison is exact by default. `--tolerance 1e-6` (alias `--atol`) allows that much absolute error in floating-point telemetry, including normalized aim and rock positions. Controls (including world-space aim), events (including speeds), counters and flags always compare exactly. `diff` and `view --compare` require the same game and initial seed. Classic Drift v1 compares only with v1; v2 and v3 can compare with the v2 upgrade key, installed upgrades and selection treated as zero when absent.
+
 `misc.flight_report` reads one or more recordings without rerunning the simulation. It separates observed flights from replays and reports active time (excluding pauses), outcome, cargo, remaining hull, damage from fragments versus other rocks, haul, bank and installed upgrades. A dash means the recording lacks that field.
 
-Open the HTML file locally. Jump to an input change, ignition, gunshot, rock hit or destruction, fracture, wall bounce, ship/rock contact, hull loss, pickup, mineral bonus, bay opening, fast approach, docking, upgrade purchase or build change. Scrub or step one tick at a time. Solid and dashed trails show the second before and after the selected tick. The two colors compare runs with identical inputs. No server, network or Python packages required. Use new output paths; the tools refuse to overwrite files. Short captures work best (roughly 5 MB/minute per run; the HTML loads all steps).
+Open the HTML file locally. Jump to an input change, ignition, gunshot, rock hit or destruction, fracture, wall bounce, ship/rock contact, hull loss, pickup, mineral bonus, bay opening, fast approach, docking, upgrade purchase or build change. Scrub or step one tick at a time. Solid and dashed trails show the second before and after the selected tick. The two colors compare runs with the same initial seed, inputs and length. No server, network or Python packages required. Use new output paths; the tools refuse to overwrite files. Short captures work best (roughly 5 MB/minute per run; the HTML loads all steps).
 
 `--play --record FILE` works directly on all three Drift Salvage executables. It records **consumed game controls**, not keystrokes or video. Trace v3 starts with the initial seed and source (`observed` or `replay`). Each step row contains the controls (including new run, advance and the upgrade key), current seed and sector, ship state, phase, rocks (`[x,y,radius,hp]` by slot, optionally followed by `large`, `rich` or `fragment` and remaining fragment grace in seconds) and events. New traces also show the docking target, speed limit, haul, bank, pending selection and installed upgrades. V2 traces replay with the upgrade key idle, applying today's sector layout and extraction rules to the original inputs. V1 recordings still use the original hand-placed field and finish at six cores. `tick` counts completed 120 Hz steps, including idle, pause and restart. Input in row N applied at N−1; events and telemetry are at N. `events` reports both on that clock, in ticks and seconds. With the tuning from `b9c2a11`, the scripted test in [misc/test_replay.py](misc/test_replay.py) releases thrust at 144, bounces at 168 and loses hull at 210. This is a test case, not a player recording.
 
