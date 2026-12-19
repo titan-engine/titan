@@ -17,7 +17,7 @@ const char *game_title(void) {
   return "Drift Salvage";
 }
 
-Game *game_create(const TitanAllocator *allocator, uint32_t seed) {
+Game *game_create(const TitanAllocator *allocator, GameStart start) {
   Game *game = allocator->allocate(sizeof(*game));
   if (!game)
     return NULL;
@@ -26,7 +26,10 @@ Game *game_create(const TitanAllocator *allocator, uint32_t seed) {
     allocator->release(game);
     return NULL;
   }
-  flight_start(&game->flight, seed, 1);
+  if (start.daily_date)
+    flight_start_daily(&game->flight, start.daily_date);
+  else
+    flight_start(&game->flight, start.seed, 1);
   return game;
 }
 

@@ -103,6 +103,13 @@ void flight_start(Flight *f, uint32_t seed, int sector) {
     f->rocks[i].hp = 1 + (int)(f->rocks[i].body.radius * 2);
 }
 
+void flight_start_daily(Flight *f, uint32_t date) {
+  // Multiplication by an odd number permutes the uint32_t values. Unique
+  // nonzero YYYYMMDD dates stay distinct and never select classic seed 0.
+  flight_start(f, date * 0x9e3779b9u, 1);
+  f->daily_date = date;
+}
+
 static void burst(Flight *f, float x, float y, int count) {
   for (int i = 0; i < count; i++) {
     float a = random_unit(&f->effects_rng) * TITAN_TAU;
@@ -299,7 +306,9 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
       bank -= upgrade_price(f->selected);
       upgrades |= 1u << (f->selected-1);
     }
+    uint32_t daily_date = f->daily_date;
     flight_start(f, f->seed, f->sector + advance);
+    f->daily_date = daily_date;
     f->previous_score = bank;
     f->upgrades = upgrades;
     f->hull = hull_capacity(f);

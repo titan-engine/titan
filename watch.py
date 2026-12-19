@@ -2,6 +2,7 @@
 """Build Titan's hot target on save, optionally running the engine alongside it."""
 
 import argparse
+import datetime
 import os
 import signal
 import subprocess
@@ -44,7 +45,7 @@ def build(game):
     return subprocess.call(["ninja", f"{game}-hot"], stdin=subprocess.DEVNULL) == 0
 
 
-def watch(run, play=False, record=None, seed=None, game=DEFAULT_GAME):
+def watch(run, play=False, record=None, seed=None, game=DEFAULT_GAME, daily=None):
     engine = None
     previous = None
     pending = False
@@ -67,6 +68,8 @@ def watch(run, play=False, record=None, seed=None, game=DEFAULT_GAME):
                         command += ["--record", record]
                     if seed is not None:
                         command += ["--seed", str(seed)]
+                    if daily is not None:
+                        command += ["--daily"] if daily is True else ["--daily", daily]
                     engine = subprocess.Popen(command)
             time.sleep(POLL_SECONDS)
         return engine.returncode
@@ -76,6 +79,15 @@ def watch(run, play=False, record=None, seed=None, game=DEFAULT_GAME):
             engine.wait()
 
 
+def daily_date(text):
+    try:
+        if datetime.date.fromisoformat(text).isoformat() == text:
+            return text
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("expected a valid UTC date (YYYY-MM-DD)")
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("game", nargs="?", choices=GAMES, default=DEFAULT_GAME, help="game to build (default: %(default)s)")
@@ -83,10 +95,15 @@ def parse_args(argv=None):
     mode.add_argument("--run", action="store_true", help="start the headless counter and watch until it exits")
     mode.add_argument("--play", action="store_true", help="start the game and rebuild while playing")
     parser.add_argument("--record", type=Path, metavar="FILE", help="save fixed steps to a new file with --play")
-    parser.add_argument("--seed", type=int, help="reproduce a run with --play (1..4294967295)")
+    field = parser.add_mutually_exclusive_group()
+    field.add_argument("--seed", type=int, help="reproduce a run with --play (1..4294967295)")
+    field.add_argument("--daily", nargs="?", const=True, type=daily_date, metavar="YYYY-MM-DD",
+                       help="play Drift's daily challenge (default: today in UTC)")
     args = parser.parse_args(argv)
     if args.seed is not None and (not args.play or not 1 <= args.seed <= 0xffffffff):
         parser.error("--seed requires --play and a number from 1 to 4294967295")
+    if args.daily is not None and (not args.play or args.game != "drift"):
+        parser.error("--daily requires --play with Drift Salvage")
     if args.record and not args.play:
         parser.error("--record requires --play")
     return args
@@ -98,7 +115,7 @@ if __name__ == "__main__":
     os.chdir(ROOT)
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
-        sys.exit(watch(args.run or args.play, args.play, record, args.seed, args.game))
+        sys.exit(watch(args.run or args.play, args.play, record, args.seed, args.game, args.daily))
     except KeyboardInterrupt:
         sys.exit(130)
     except OSError as exc:

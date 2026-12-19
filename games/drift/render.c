@@ -369,9 +369,16 @@ static void hud(const Flight *f) {
   draw_tint(0x07111f, 0.9f);
   draw_rect(-16,8.48f,32,1.52f);
   draw_rect(-16,-10,32,1.52f);
-  draw_text(-15.45f,9.52f,0.075f,WHITE,"DRIFT");
-  draw_text(-12.42f,9.52f,0.075f,ICE,"SALVAGE");
   char sector[32];
+  if (f->daily_date) {
+    unsigned date = f->daily_date;
+    snprintf(sector,sizeof(sector),"%04u-%02u-%02u UTC",date/10000,date/100%100,date%100);
+    draw_text(-15.45f,9.62f,0.064f,ICE,"DAILY CHALLENGE");
+    draw_text(-15.45f,8.99f,0.052f,WHITE,sector);
+  } else {
+    draw_text(-15.45f,9.52f,0.075f,WHITE,"DRIFT");
+    draw_text(-12.42f,9.52f,0.075f,ICE,"SALVAGE");
+  }
   snprintf(sector, sizeof(sector), "SECTOR %d / %d", f->sector, SECTORS);
   draw_text(-7.8f,9.5f,0.049f,0xa0b9cf,sector);
   snprintf(sector, sizeof(sector), "SEED %u", (unsigned)f->seed);
@@ -406,9 +413,12 @@ static void hud(const Flight *f) {
   if (f->phase == FLYING && f->cargo >= QUOTA)
     approach(f);
   else if (f->phase == RECOVERED)
-    draw_text_centered(0,-9.01f,0.055f,0xb6ccda,"R  RETRY SECTOR     N  NEW RUN     Q  QUIT");
+    draw_text_centered(0,-9.01f,0.055f,0xb6ccda, f->daily_date ?
+                       "R  RETRY SECTOR     N  LEAVE DAILY     Q  QUIT" :
+                       "R  RETRY SECTOR     N  NEW RUN     Q  QUIT");
   else
-    draw_text_centered(0,-9.01f,0.05f,0xb6ccda,
+    draw_text_centered(0,-9.01f,0.05f,0xb6ccda, f->daily_date ?
+                       "A D TURN  W THRUST  S BRAKE  SPACE FIRE  R RETRY SECTOR  N LEAVE DAILY  ESC PAUSE  Q QUIT" :
                        "A D TURN   W THRUST   S BRAKE   SPACE FIRE   R RETRY   N NEW RUN   ESC PAUSE   Q QUIT");
   if (f->phase == READY) {
     draw_tint(0x07111f,0.88f);
@@ -432,10 +442,12 @@ static void hud(const Flight *f) {
     }
     draw_tint(0x07111f,0.87f);
     draw_rect(-11.6f,-2.36f,23.2f,4.72f);
-    const char *title = "HULL LOST", *action = "R  RETRY SECTOR    N  NEW RUN";
+    const char *title = "HULL LOST";
+    char action[64];
+    snprintf(action,sizeof(action),"%sR  RETRY SECTOR    N  %s",
+             f->phase == PAUSED ? "ESC  RESUME    " : "", f->daily_date ? "LEAVE DAILY" : "NEW RUN");
     if (f->phase == PAUSED) {
       title = "PAUSED";
-      action = "ESC  RESUME    R  RETRY SECTOR    N  NEW RUN";
     } else if (f->phase == RECOVERED) {
       title = "ALL SECTORS CLEARED";
     }

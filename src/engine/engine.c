@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "engine.h"
+#include "daily.h"
 #include "window.h"
 #include "src/game/game.h"
 
@@ -172,7 +173,7 @@ static void shutdown_engine(EngineState *state) {
   free(state);
 }
 
-static EngineState *start_engine(uint32_t seed, int engine_fd) {
+static EngineState *start_engine(GameStart start, int engine_fd) {
   EngineState *state = calloc(1, sizeof(*state));
   if (!state)
     return NULL;
@@ -190,7 +191,7 @@ static EngineState *start_engine(uint32_t seed, int engine_fd) {
   (void)engine_fd;
 #endif
   const TitanAllocator allocator = {malloc, free};
-  state->game = game_create(&allocator, seed);
+  state->game = game_create(&allocator, start);
   if (!state->game) {
     shutdown_engine(state);
     return NULL;
@@ -220,37 +221,49 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv,
     int play = argc >= 2 && !strcmp(argv[1], "--play");
     int simulate = argc >= 2 && !strcmp(argv[1], "--replay");
     const char *record = NULL;
-    uint32_t seed = 0;
+    GameStart start = {0};
     int arg = play || simulate ? 2 : 1;
-    while (arg + 1 < argc) {
-      const char *option = argv[arg], *value = argv[arg+1];
-      if (play && !record && !strcmp(option, "--record")) {
+    while (arg < argc) {
+      const char *option = argv[arg];
+      const char *value = arg + 1 < argc ? argv[arg+1] : NULL;
+      if (value && !strncmp(value, "--", 2))
+        value = NULL;
+      int unseeded = !start.seed && !start.daily_date;
+      if (play && !record && !strcmp(option, "--record") && value) {
         record = value;
-      } else if ((play || simulate) && !seed && !strcmp(option, "--seed")) {
+      } else if ((play || simulate) && unseeded && !strcmp(option, "--seed") && value) {
         unsigned long long parsed = strtoull(value, NULL, 10);
         if (!parsed || parsed > UINT32_MAX || value[strspn(value, "0123456789")])
           break;
-        seed = (uint32_t)parsed;
+        start.seed = (uint32_t)parsed;
+      } else if (play && unseeded && !strcmp(option, "--daily")) {
+        start.daily_date = value ? daily_parse(value) : daily_utc(time(NULL));
+        if (!start.daily_date) {
+          fputs(value ? "Expected a valid UTC date (YYYY-MM-DD) for --daily.\n" :
+                        "Could not read the current UTC date.\n", stderr);
+          return ENGINE_ERROR;
+        }
       } else {
         break;
       }
-      arg += 2;
+      arg += value ? 2 : 1;
     }
     if (arg != argc) {
-      fprintf(stderr, "Usage: %s [--play [--record FILE] [--seed 1..4294967295] | --replay [--seed N]]\n", argv[0]);
+      fprintf(stderr, "Usage: %s [--play [--record FILE] [--seed 1..4294967295 | --daily [YYYY-MM-DD]]"
+                      " | --replay [--seed N]]\n", argv[0]);
       return ENGINE_ERROR;
     }
     // Supply a fresh seed only for live play. Games interpret zero on replay.
-    if (play && !seed) {
+    if (play && !start.seed && !start.daily_date) {
       struct timespec now = {0};
       clock_gettime(CLOCK_REALTIME, &now);
-      seed = (uint32_t)now.tv_sec ^ (uint32_t)now.tv_nsec;
-      if (!seed)
-        seed = 1;
+      start.seed = (uint32_t)now.tv_sec ^ (uint32_t)now.tv_nsec;
+      if (!start.seed)
+        start.seed = 1;
     }
-    state = start_engine(seed, engine_fd);
+    state = start_engine(start, engine_fd);
     if (!state) {
-      fprintf(stderr, "Engine startup failed.\n");
+      fputs(start.daily_date ? "Could not start daily challenge for this game.\n" : "Engine startup failed.\n", stderr);
       return ENGINE_ERROR;
     }
     int version = 0;

@@ -55,6 +55,19 @@ class WatchTests(unittest.TestCase):
             self.assertEqual(call.call_args.args[0], ["ninja", "dungeon-hot"])
             launch.assert_called_once_with(["build/dungeon/hot/titan", "--play", "--seed", "42"])
 
+    def test_daily(self):
+        for date in ([], ["2024-02-29"]):
+            with patch.object(watch, "build", return_value=True), patch.object(watch.time, "sleep"), \
+                 patch.object(watch.subprocess, "Popen") as launch, patch.object(watch.sys, "stderr", io.StringIO()):
+                args = watch.parse_args(["--play", "drift", "--daily", *date, "--record", "daily.jsonl"])
+                watch.watch(True, args.play, record=args.record, daily=args.daily)
+                launch.assert_called_once_with(["build/hot/titan", "--play", "--record", Path("daily.jsonl"),
+                                                "--daily", *date])
+        for options in (["--daily"], ["--play", "dungeon", "--daily"], ["--play", "--seed", "1", "--daily"],
+                        ["--play", "--daily", "2024-2-29"], ["--play", "--daily", "2023-02-29"]):
+            with patch.object(watch.sys, "stderr", io.StringIO()), self.assertRaises(SystemExit):
+                watch.parse_args(options)
+
     def test_coalescing_failure_and_save_during_build(self):
         # Each sample is one poll. The second build fails; an unchanged
         # snapshot must not retry it. A save during the third needs a fourth.

@@ -56,7 +56,7 @@ The first six cores are worth 100 points each. Each extra core is worth 250. Wat
 
 Try `./watch.py --play --seed 86` and hold **W + Space** to break a violet asteroid straight ahead. Your **haul** is at risk until you dock: lose your hull and you lose the haul, but your **bank** from previous sectors stays safe. Retrying a completed sector replaces that sector's payout. Starting a new run resets the bank.
 
-Each launch picks a new run seed, shown below the sector number. To play the same sequence of fields again, use `./watch.py --play --seed 42` or `./build/hot/titan --play --seed 42`, substituting any seed from 1 to 4294967295. The seed and sector determine the layout, not how you flew the previous sector.
+By default each launch picks a new run seed, shown below the sector number. To play the same sequence of fields again, use `./watch.py --play --seed 42` or `./build/hot/titan --play --seed 42`, substituting any seed from 1 to 4294967295. The seed and sector determine the layout, not how you flew the previous sector.
 
 | Controls | Action |
 | --- | --- |
@@ -76,6 +76,20 @@ Each launch picks a new run seed, shown below the sector number. To play the sam
 Let go of thrust to coast. The ship keeps drifting even as you turn; releasing the turn key fires counter-thrusters to steady the nose. Hold **S** to brake in the direction opposite your drift, regardless of where you're aiming. Braking takes priority over thrust.
 
 Try changing `ENGINE_FORCE`, `TURN_ACCEL`, `COUNTER_TORQUE`, `COAST_DRAG` or `BRAKE_FORCE` in [flight.c](games/drift/flight.c) while playing. [window.c](src/engine/window.c) keeps the SDL window, OpenGL context and 120 Hz simulation clock alive across swaps. [render.c](games/drift/render.c) draws the prototype with the immediate-mode OpenGL helpers in [draw.h](src/draw.h).
+
+### Offline daily challenge
+
+```sh
+./watch.py --play --daily                              # today in UTC
+./watch.py --play --daily 2024-02-29                   # play a shared date
+./build/hot/titan --play --daily 2024-02-29 --record build/daily.jsonl
+```
+
+Clear all five sectors with the highest final **bank**. Share the UTC date shown in the HUD and use the same game build to compare fields and scores. No network, account or leaderboard is involved. `--daily` reads the computer's UTC clock once at launch; midnight won't change a run. An explicit `YYYY-MM-DD` bypasses the clock.
+
+**R** retries the same sector as often as you like, restoring its starting bank and equipment. **Enter** after docking continues the challenge. **N** leaves the daily for a normal run with a new seed. To start that daily over from sector one, relaunch with its date.
+
+Drift maps the decimal `YYYYMMDD` number to `(YYYYMMDD * 0x9e3779b9) mod 2^32`. For example, `2024-02-29` gives seed `1974559997`. All three Drift builds accept `--daily` instead of `--seed` with `--play`. Recordings store the normal numeric seed, so `replay.py run` needs no date. Using `--seed 1974559997` plays the same fields without the daily label.
 
 ### Shipyard
 
@@ -209,7 +223,9 @@ ninja check
 
 Keep each game's sources and private headers in its own directory, like [Drift](games/drift/) and [Dungeon](games/dungeon/). To add a game, implement [the shared game API](src/game/game.h) and add a `Module` to `GAMES` in [configure.py](configure.py) with `api=GAME_API`, its sources, direct Titan dependencies (`deps`) and system libraries (`libs`). This registers the Ninja targets and watcher name. `ninja check` also builds a [test-only counter](tests/fixture/game.c) in all three modes to check selection and hot manifest isolation. It isn't a playable game.
 
-Recording and replay are opt-in. Before opening a recording or emitting replay output, Titan asks the new game for `game_trace_format`: return a positive output version and set the header seed (zero to omit it). Return zero from both `game_trace_format` and `game_replay_step` to reject `--record` and `--replay`, as the fixture does. Restart running hot builds when moving to this API.
+`game_create` takes a `GameStart` with either a seed or a nonzero UTC `daily_date` (`YYYYMMDD`). Games without daily challenges return `NULL` for a daily request. Restart running hot builds when moving to this signature.
+
+Recording and replay are opt-in. Before opening a recording or emitting replay output, Titan asks the new game for `game_trace_format`: return a positive output version and set the header seed (zero to omit it). Return zero from both `game_trace_format` and `game_replay_step` to reject `--record` and `--replay`, as the fixture does.
 
 Titan owns the JSONL stream, header, build markers and 120 Hz clock. The game writes one row per recorded step at the supplied `GameTrace.tick`, without advancing it. `game_replay_step` receives one line of consumed controls from stdin (up to 62 bytes before the required newline, passed without LF). Validate before stepping; return zero on invalid input or one after applying and recording the step. Drift keeps those controls private and shares its update between live input and replay. [replay.py](replay.py) is its trace reader, not a universal game input format.
 
