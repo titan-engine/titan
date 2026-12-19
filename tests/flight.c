@@ -81,6 +81,7 @@ static int check_sectors(void) {
     for (int sector = 1; sector <= SECTORS; sector++) {
       CHECK(f.phase == READY && f.seed == seed && f.sector == sector);
       CHECK(f.hull == HULL && f.cargo == 0);
+      CHECK(f.scavenger.hp == (sector >= 3 ? 2 : 0));
       CHECK(flight_score(&f) == (sector-1)*QUOTA*CORE_POINTS);
       CHECK(f.rock_count >= QUOTA && f.rock_count <= ROCKS);
       int rich = 0;
@@ -108,6 +109,7 @@ static int check_sectors(void) {
       CHECK(f.hull == HULL);
       steps(&f, (GameInput){.restart=1}, 1);
       CHECK(f.rock_count == initial.rock_count && !memcmp(f.rocks, initial.rocks, sizeof(f.rocks)));
+      CHECK(f.scavenger.pos.x == initial.scavenger.pos.x && f.scavenger.pos.y == initial.scavenger.pos.y);
       f.cargo = QUOTA;
       f.ship.x = DOCK_X;
       f.ship.y = 0;
@@ -177,6 +179,93 @@ static int check_fractures(void) {
   CHECK(f.phase == RECOVERED && flight_score(&f) == 1050);
   steps(&f, (GameInput){.restart=1}, 1);
   CHECK(!f.rich_cargo && !flight_haul(&f) && f.rock_count == ROCKS);
+  return 0;
+}
+
+static int check_scavenger(void) {
+  const float dt = 1.0f / GAME_HZ;
+  Flight f;
+  flight_start(&f, 67, 2);
+  f.phase = RECOVERED;
+  steps(&f, (GameInput){.advance=1, .solo=1}, 1);
+  CHECK(f.sector == 3 && !f.scavenger.hp);
+  steps(&f, (GameInput){.restart=1, .solo=1}, 1);
+  CHECK(!f.scavenger.hp);
+
+  // A real firing lane in sector three. Hold still after the first burst:
+  // the skiff should cross the field, snare the rich core and flee with it.
+  flight_start(&f, 67, 3);
+  Scavenger *s = &f.scavenger;
+  CHECK(s->hp == 2 && s->target == -1 && s->cargo == -1);
+  float x = s->pos.x;
+  steps(&f, (GameInput){0}, GAME_HZ);
+  CHECK(s->pos.x == x);
+  FlightEvents e = {0};
+  for (int i = 0; i < 6*GAME_HZ && !e.snared; i++)
+    e = flight_update(&f, &(GameInput){.fire=i<100 && s->target<0}, dt);
+  int id = s->target;
+  CHECK(id >= 0 && e.snared == (UINT64_C(1) << id));
+  Rock *r = &f.rocks[id];
+  CHECK(r->hp == 0 && r->kind == RICH);
+  steps(&f, (GameInput){0}, GAME_HZ);
+  CHECK(s->lock >= 0.99f && s->cargo < 0 && s->target == id);
+  float lock = s->lock;
+  steps(&f, (GameInput){.focus_lost=1}, GAME_HZ);
+  CHECK(f.phase == PAUSED && s->lock == lock);
+
+  // Even the last frame of a lock can be interrupted by the upgraded tractor.
+  Flight save = f;
+  f.upgrades = 1u << (TRACTOR-1);
+  f.ship.x = r->body.x;
+  f.ship.y = r->body.y-4;
+  s->lock = SNARE_TIME-dt/2;
+  e = flight_update(&f, &(GameInput){.pause=1}, dt);
+  CHECK(!e.stolen && !s->lock && s->target != id && r->hp == 0);
+  f = save;
+  for (int i = 0; i < GAME_HZ && s->cargo < 0; i++)
+    e = flight_update(&f, &(GameInput){.pause=i==0}, dt);
+  CHECK(e.stolen == (UINT64_C(1) << id) && s->cargo == id && s->target < 0);
+  CHECK(!f.cargo && r->hp < 0 && !flight_haul(&f));
+  // Remove other hazards to isolate the pursuit. No timeout or despawn.
+  for (int i = 0; i < f.rock_count; i++)
+    f.rocks[i].hp = -1;
+  steps(&f, (GameInput){0}, GAME_HZ*20);
+  CHECK(s->cargo == id && s->pos.x > 11 && fabsf(s->pos.y) < FIELD_Y);
+  f.shots[0] = (Particle){.x=s->pos.x, .y=s->pos.y, .life=1};
+  e = flight_update(&f, &(GameInput){0}, dt);
+  CHECK(e.scavenger_hit && e.dropped == (UINT64_C(1) << id) && !f.shots[0].life);
+  CHECK(s->hp == 1 && s->stun > 0 && s->cargo < 0 && !r->hp && !f.cargo);
+  f.shots[0] = (Particle){.x=s->pos.x, .y=s->pos.y, .life=1};
+  e = flight_update(&f, &(GameInput){0}, dt);
+  CHECK(e.scavenger_hit && !s->hp && !e.dropped);
+  steps(&f, (GameInput){0}, GAME_HZ);
+  CHECK(f.cargo == 0 && !flight_haul(&f));
+  f.ship.x = r->body.x;
+  f.ship.y = r->body.y;
+  e = flight_update(&f, &(GameInput){0}, dt);
+  CHECK(e.pickups == (UINT64_C(1) << id) && f.cargo == 1 && f.rich_cargo == 1);
+  CHECK(flight_haul(&f) == CORE_POINTS + RICH_BONUS);
+
+  // Synthetic tight belt: even a fragment on top of a loose sixth core
+  // cannot make that core surplus. An intact seventh rock can.
+  flight_start(&f, 42, SECTORS);
+  f.phase = FLYING;
+  f.rock_count = 2;
+  f.cargo = QUOTA-1;
+  f.rocks[0] = (Rock){.body={s->pos.x-1, s->pos.y, 0, 0, 0.26f}};
+  f.rocks[1] = (Rock){.body=f.rocks[0].body, .kind=FRAGMENT, .hp=1};
+  steps(&f, (GameInput){0}, 1);
+  CHECK(s->target < 0 && s->cargo < 0);
+  f.rocks[1].kind = STONE;
+  e = flight_update(&f, &(GameInput){0}, dt);
+  CHECK(e.snared == 1 && s->target == 0);
+  f.shots[0] = (Particle){.x=s->pos.x, .y=s->pos.y, .life=1};
+  e = flight_update(&f, &(GameInput){0}, dt);
+  CHECK(e.scavenger_hit && !e.stolen && s->target < 0 && !s->lock);
+  steps(&f, (GameInput){0}, GAME_HZ*4);
+  CHECK(s->lock > 0 && !s->stun);
+  steps(&f, (GameInput){.new_run=1}, 1);
+  CHECK(!s->hp && !f.cargo && f.sector == 1);
   return 0;
 }
 
@@ -429,7 +518,7 @@ static int check_controls(void) {
 
 int main(void) {
   if (check_math() || check_boundaries() || check_input() || check_controls() || check_sectors() ||
-      check_extraction() || check_fractures() || check_upgrades())
+      check_extraction() || check_fractures() || check_upgrades() || check_scavenger())
     return 1;
   Flight f;
   flight_start(&f, 0, 1);

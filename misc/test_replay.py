@@ -190,7 +190,7 @@ class ReplayTests(unittest.TestCase):
         inputs = idle + burn * 45 + retry + new + burn * 10 + retry
         seed = 4294967295
         header, build, *steps = simulate(inputs, seed=seed)
-        self.assertEqual((header["trace"], header["seed"]), (3, seed))
+        self.assertEqual((header["trace"], header["seed"]), (6, seed))
         self.assertFalse(steps[0]["dock"]["open"])
         self.assertGreater(steps[0]["dock"]["speed_limit"], 0)
         self.assertEqual((steps[0]["haul"], steps[0]["bank"]), (0, 0))
@@ -215,12 +215,18 @@ class ReplayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             src, dst, html = (Path(tmp)/name for name in ("old", "new", "view"))
             row = steps[0]
-            old = {**row, "input": {k: v for k, v in row["input"].items() if k != "upgrade"}}
-            src.write_text(json.dumps({**header, "trace": 2}) + "\n" + json.dumps(old) + "\n")
             cli = [sys.executable, "replay.py"]
-            subprocess.run([*cli, "run", src, dst], check=True, timeout=5)
-            self.assertEqual(list(replay.records(dst)), [header, build, row])
-            subprocess.run([*cli, "view", src, html, "--compare", dst], check=True, timeout=5)
+            self.assertEqual(row["input"]["solo"], 1)
+            for version in (2, 3):
+                fields = replay.TRACE_FIELDS[version]
+                old = {**row, "input": {k: row["input"][k] for k in fields}}
+                src.write_text(json.dumps({**header, "trace": version}) + "\n" + json.dumps(old) + "\n")
+                subprocess.run([*cli, "run", src, dst], check=True, timeout=5)
+                self.assertEqual(list(replay.records(dst)), [header, build, row])
+                subprocess.run([*cli, "view", src, html, "--compare", dst], check=True, timeout=5)
+                dst.unlink()
+                html.unlink()
+            self.assertEqual(simulate(inputs.splitlines()[0] + " 0\n", seed=42)[-1]["input"]["solo"], 0)
             row["input"]["upgrade"] = 5
             src.write_text(json.dumps(header) + "\n" + json.dumps(row) + "\n")
             with self.assertRaisesRegex(ValueError, "invalid input"):

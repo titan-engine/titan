@@ -18,9 +18,14 @@ void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, Fl
           trace->tick, input->turn, input->thrust, input->brake, input->fire,
           input->pause, input->restart, input->focus_lost);
   if (f->seed) {
-    fprintf(out, ",\"new_run\":%d,\"advance\":%d,\"upgrade\":%d},\"seed\":%" PRIu32 ",\"sector\":%d,"
+    fprintf(out, ",\"new_run\":%d,\"advance\":%d,\"upgrade\":%d,\"solo\":%d},\"seed\":%" PRIu32 ",\"sector\":%d,"
                  "\"upgrades\":%u,\"selected\":%d,",
-            input->new_run, input->advance, input->upgrade, f->seed, f->sector, f->upgrades, f->selected);
+            input->new_run, input->advance, input->upgrade, input->solo, f->seed, f->sector, f->upgrades, f->selected);
+    const Scavenger *s = &f->scavenger;
+    if (s->hp)
+      fprintf(out, "\"scavenger\":{\"x\":%.9g,\"y\":%.9g,\"heading\":%.9g,\"hp\":%d,\"target\":%d,"
+                   "\"cargo\":%d,\"lock\":%.9g,\"stun\":%.9g},",
+              s->pos.x, s->pos.y, s->heading, s->hp, s->target, s->cargo, s->lock, s->stun);
     fprintf(out, "\"dock\":{\"x\":%.9g,\"radius\":%.9g,\"speed_limit\":%.9g,\"open\":%s},"
                  "\"haul\":%d,\"bank\":%d,", DOCK_X, DOCK_RADIUS, DOCK_SPEED,
             f->cargo >= QUOTA ? "true" : "false", flight_haul(f), flight_score(f));
@@ -65,6 +70,10 @@ void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, Fl
       sep = ",";
     }
   }
+  if (events.scavenger_hit) {
+    fprintf(out, "%s{\"kind\":\"scavenger_hit\",\"hp\":%d}", sep, f->scavenger.hp);
+    sep = ",";
+  }
   for (int i = 0; i < f->rock_count; i++) {
     uint64_t bit = UINT64_C(1) << i;
     enum RockKind kind = f->rocks[i].kind;
@@ -80,6 +89,11 @@ void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, Fl
               events.pickups & bit ? "pickup" : "collision", i);
       if ((events.pickups & bit) && kind == RICH)
         fprintf(out, ",{\"kind\":\"mineral_bonus\",\"rock\":%d,\"points\":%d}", i, RICH_BONUS);
+      sep = ",";
+    }
+    if ((events.snared | events.stolen | events.dropped) & bit) {
+      const char *action = events.snared & bit ? "snare" : events.stolen & bit ? "stolen" : "dropped";
+      fprintf(out, "%s{\"kind\":\"%s\",\"rock\":%d}", sep, action, i);
       sep = ",";
     }
     if (events.damage & bit)

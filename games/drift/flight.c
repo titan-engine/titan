@@ -92,6 +92,8 @@ void flight_start(Flight *f, uint32_t seed, int sector) {
   f->effects_rng = 2027;
   if (seed) {
     generate_belt(f);
+    if (sector >= 3)
+      scavenger_start(f);
   } else {
     f->rock_count = sizeof(classic)/sizeof(classic[0]);
     for (int i = 0; i < f->rock_count; i++) {
@@ -300,6 +302,8 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
       upgrades |= 1u << (f->selected-1);
     }
     flight_start(f, f->seed, f->sector + advance);
+    if (input->solo)
+      f->scavenger = (Scavenger){0};
     f->previous_score = bank;
     f->upgrades = upgrades;
     f->hull = hull_capacity(f);
@@ -374,6 +378,12 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
       f->shield = 1.6f;
       burst(f, f->ship.x, f->ship.y, 26);
     }
+  }
+  // Resolve pickups and shots against rocks first. Never steal through a tractor.
+  if (f->scavenger.hp && f->hull > 0) {
+    scavenger_update(f, &events, dt);
+    if (events.scavenger_hit)
+      burst(f, f->scavenger.pos.x, f->scavenger.pos.y, f->scavenger.hp ? 14 : 42);
   }
   if (f->hull == 0) {
     f->phase = LOST;

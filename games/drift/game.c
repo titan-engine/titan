@@ -82,21 +82,24 @@ void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer 
 
 int game_trace_format(const Game *game, uint32_t *seed) {
   *seed = game->flight.seed;
-  return *seed ? 3 : 1;
+  return *seed ? 6 : 1;
 }
 
 int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
   GameInput input = {0};
   int *fields[] = {&input.turn, &input.thrust, &input.brake, &input.fire, &input.pause,
-                   &input.restart, &input.focus_lost, &input.new_run, &input.advance, &input.upgrade};
-  // V1 uses the original field. Seeded V2 rows omit V3's final upgrade key.
-  int count = game->flight.seed ? 10 : 7;
+                   &input.restart, &input.focus_lost, &input.new_run, &input.advance, &input.upgrade,
+                   &input.solo};
+  // V1 uses the original field. Seeded V2/V3 launches had no scavengers.
+  int count = game->flight.seed ? 11 : 7;
   const char *space = " \t\r\v\f";
   line += strspn(line, space);
   for (int i = 0; i < count; i++) {
     int *field = fields[i];
-    if (!*line && field == &input.upgrade)
+    if (!*line && (field == &input.upgrade || field == &input.solo)) {
+      input.solo = 1;
       break;
+    }
     char *end;
     long value = strtol(line, &end, 10);
     if (end == line || (*end && !strchr(space, *end)) ||
