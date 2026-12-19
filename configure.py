@@ -37,7 +37,8 @@ GAMES = {
                       defines=("TITAN_GAME_STATE_VERSION=0xD001",)),
 }
 # Exercise a different implementation and import graph without offering it for play.
-FIXTURE = Module(("tests/fixture/game.c",), deps=("audio",), api=GAME_API)
+FIXTURE = Module(("tests/fixture/game.c",), deps=("audio",), api=GAME_API,
+                 defines=("TITAN_GAME_STATE_VERSION=0xF001",))
 STATIC_TESTS = {
     "drift": ("instances", "flight", "audio"),
     "dungeon": ("dungeon", "dungeon_presentation", "dungeon_game"),
@@ -70,6 +71,17 @@ TEST_IMAGES = {
     "game_schema": ("game", "TITAN_GAME_STATE_VERSION=9"),
     "physics_fast": ("physics", "PHYSICS_SCALE=10"),
     "physics_schema": ("physics", "TITAN_PHYSICS_STATE_VERSION=2"),
+}
+HOT_TESTS = {
+    DEFAULT_GAME: TEST_IMAGES,
+    "fixture": {
+        "step": TEST_IMAGES["step"],
+        "audio_schema": TEST_IMAGES["audio_schema"],
+        "counter_v2": ("game", "TITAN_GAME_STATE_VERSION=0xF002"),
+        "counter_oom": ("game", "TITAN_GAME_STATE_VERSION=0xF002", "FIXTURE_FAIL_ALLOC"),
+        "counter_unapproved": ("game", "TITAN_GAME_STATE_VERSION=0xF003"),
+        "counter_wrong_pair": ("game", "TITAN_GAME_STATE_VERSION=0xF002", "FIXTURE_WRONG_PAIR"),
+    },
 }
 MODES = ("static", "dynamic", "hot")
 
@@ -221,8 +233,8 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland
         defines = {d.partition("=")[0]: d for d in module.defines}
         objdir = f"{out}/obj/{name}"
         if variant:
-            override = TEST_IMAGES[variant][1]
-            defines[override.partition("=")[0]] = override
+            for override in HOT_TESTS[game][variant][1:]:
+                defines[override.partition("=")[0]] = override
             objdir += f"/{variant}"
         flags = cflags + [f"-D{define}" for define in defines.values()]
         if shared:
@@ -321,16 +333,17 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland
             tests = compile_objects("test", Module((f"tests/{test}.c",)))
             link(f"{out}/test/{test}", tests + parts, (), libraries(test_modules))
 
+    if mode == "hot":
+        for variant, (name, *_) in HOT_TESTS.get(game, {}).items():
+            parts = compile_objects(name, modules[name], shared=True, variant=variant)
+            link(f"{out}/test/{variant}{LIB_SUFFIX}", parts, (), shared_flags(name))
+
     # Keep the original aliases and shared infrastructure tests on Drift alone.
     if game != DEFAULT_GAME:
         return
     w.build(mode, "phony", f"{game}-{mode}")
     memory = compile_objects("test", Module(("tests/memory.c", "src/memory.c")))
     link(f"{out}/test/memory", memory, ())
-    if mode == "hot":
-        for variant, (name, _) in TEST_IMAGES.items():
-            parts = compile_objects(name, modules[name], shared=True, variant=variant)
-            link(f"{out}/test/{variant}{LIB_SUFFIX}", parts, (), shared_flags(name))
 
     settings = "debug" if debug else "release"
     if mode == "static" and lto:
@@ -405,7 +418,8 @@ def main():
                     *(f"{output_dir(game, 'static')}/test/{test}"
                       for game, tests in STATIC_TESTS.items() for test in tests),
                     *(f"build/{mode}/test/memory" for mode in MODES),
-                    *(f"build/hot/test/{v}{LIB_SUFFIX}" for v in TEST_IMAGES)]
+                    *(f"{output_dir(game, 'hot')}/test/{v}{LIB_SUFFIX}"
+                      for game, variants in HOT_TESTS.items() for v in variants)]
         w.build("check", "smoke", exes, implicit=["misc/check_build.py", "misc/test_bindings.py",
                                                  "watch.py", "misc/test_watch.py", "replay.py", "misc/replay.html",
                                                  "misc/test_replay.py", "misc/flight_report.py", "misc/test_flight_report.py",

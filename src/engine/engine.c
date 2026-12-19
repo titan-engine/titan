@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #ifdef TITAN_HOT
+#include "src/game/migration.h"
 #include "src/hot/image.h"
 #include <dlfcn.h>
 #include <errno.h>
@@ -59,6 +60,56 @@ typedef struct {
 #endif
 } EngineState;
 
+#ifdef TITAN_HOT
+static int migration_offer(const Image *image, uint64_t from, uint64_t to, GameMigrationV1 *out) {
+  GameMigrationQueryV1 *query = (GameMigrationQueryV1 *)dlsym(image->handle, "titan_game_get_migration_v1");
+  return query && query(sizeof(*out), out) && out->from == from && out->to == to;
+}
+
+static int migrate_game(EngineState *state, const Modules *pending) {
+  const Modules *live = &state->modules;
+  uint64_t from = live->game.state_version, to = pending->game.state_version;
+  GameMigrationV1 old = {0}, next = {0};
+  if (!from || !to || !migration_offer(&live->game_image, from, to, &old) ||
+      !migration_offer(&pending->game_image, from, to, &next) || !old.save || !next.restore ||
+      !old.snapshot_size || old.snapshot_size != next.snapshot_size) {
+    fprintf(stderr, "game: incompatible state version (%" PRIu64 " -> %" PRIu64 ").\n", from, to);
+    return 0;
+  }
+
+  const TitanAllocator allocator = {malloc, free};
+  void *snapshot = allocator.allocate(old.snapshot_size);
+  Game *replacement = NULL;
+  if (snapshot && old.save(state->game, snapshot))
+    replacement = next.restore(snapshot, &allocator);
+  allocator.release(snapshot);
+  if (!replacement) {
+    fprintf(stderr, "game: migration failed.\n");
+    return 0;
+  }
+
+  // Point of no return. Retire the old owner while its code AND imports
+  // are still live. Only infallible slot and image swaps follow.
+  live->game.fn_game_destroy(state->game, &allocator);
+  state->game = replacement;
+  return 1;
+}
+
+static enum ImageResult reload_modules(EngineState *state, const char *name, int manifest) {
+  Modules pending = {0};
+  Modules *live = &state->modules;
+  enum ImageResult result = modules_stage(live, &pending, name, manifest);
+  if (result == IMAGE_READY && pending.game_image.handle &&
+      pending.game.state_version != live->game.state_version && !migrate_game(state, &pending))
+    result = IMAGE_FAILED;
+  if (result == IMAGE_FAILED)
+    modules_close(&pending);
+  else if (result == IMAGE_READY)
+    modules_commit(live, &pending);
+  return result;
+}
+#endif
+
 int engine_resume(void *root, int manifest) {
   const StateHeader *header = root;
   if (!header || header->version != ENGINE_STATE_VERSION || header->size != sizeof(EngineState)) {
@@ -73,7 +124,7 @@ int engine_resume(void *root, int manifest) {
   }
   // The bootstrap has validated this engine. Check the rest of the same
   // publication before committing anything. Manual engine swaps skip this.
-  return manifest < 0 || modules_reload(&state->modules, NULL, manifest) != IMAGE_FAILED;
+  return manifest < 0 || reload_modules(state, NULL, manifest) != IMAGE_FAILED;
 #else
   (void)manifest;
   return 1;
@@ -315,7 +366,7 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv,
         *manifest = state->manifest;
         return ENGINE_RELOAD;
       }
-      enum ImageResult update = modules_reload(&state->modules, NULL, state->manifest);
+      enum ImageResult update = reload_modules(state, NULL, state->manifest);
       if (update != IMAGE_UNCHANGED)
         observe_build(state, engine_fd, update == IMAGE_READY);
       if (update == IMAGE_FAILED)
@@ -383,7 +434,7 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv,
       return ENGINE_RELOAD;
     }
 #ifdef TITAN_HOT
-    enum ImageResult reload = modules_reload(&state->modules, target, -1);
+    enum ImageResult reload = reload_modules(state, target, -1);
     if (reload == IMAGE_FAILED)
       fprintf(stderr, "Reload rejected: %s.\n", target);
     else
