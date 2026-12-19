@@ -4,6 +4,7 @@
 typedef struct Profile Profile;
 
 #ifndef NDEBUG
+#include <stdint.h>
 
 enum { PROFILE_FRAMES = 120 };
 
@@ -15,6 +16,7 @@ typedef struct {
 struct Profile {
   FrameTiming history[PROFILE_FRAMES], current;
   int visible, next, count, steps, running;
+  int frozen, slow;
   double start_ms;
   double dropped_ms;
   unsigned queued, empty;
@@ -29,8 +31,8 @@ struct Profile {
 };
 
 double profile_ms(void);
-void profile_frame(Profile *p, double elapsed, double accepted);
-void profile_draw(const Profile *p, int width, int height, int audio, int muted);
+void profile_frame(Profile *p, double elapsed, double dropped);
+void profile_draw(const Profile *p, int width, int height, int audio, int muted, uint64_t tick);
 
 // Sequential main-thread timings at module boundaries, not nested scopes.
 #define PROFILE_START(p) ((p)->start_ms = profile_ms())

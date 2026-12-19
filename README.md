@@ -71,6 +71,7 @@ Each launch picks a new run seed, shown below the sector number. To play the sam
 | Enter | Launch the next sector and buy the selected upgrade, if any |
 | M | Mute / unmute |
 | F1 | Toggle the engine profiler (debug builds) |
+| F6 / F7 / F8 | Freeze / single tick / quarter speed ([debug builds](#debug-clock)) |
 | Q | Quit |
 
 Let go of thrust to coast. The ship keeps drifting even as you turn; releasing the turn key fires counter-thrusters to steady the nose. Hold **S** to brake in the direction opposite your drift, regardless of where you're aiming. Braking takes priority over thrust.
@@ -114,6 +115,18 @@ Record a room in any build, then replay headlessly from the fixed layout:
 ```
 
 Dungeon v1 uses trace **1001**, without a seed. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
+
+## Debug clock
+
+In either game, use these keys during `--play` in a debug build (`hot` and `dynamic` by default):
+
+- **F6** freezes or resumes the engine. Rendering, input and hot reload stay live; frozen time never catches up.
+- **F7** freezes if necessary and runs exactly one 1/120-second tick per press. Holding the key does not repeat.
+- **F8** switches between normal and quarter speed. It changes how often ticks run, not their length. While frozen it selects the speed to resume at.
+
+The top-left indicator shows the clock state, selected speed and completed ticks. It appears while frozen, in slow motion or with the F1 profiler open. Freeze silences audio, including single steps, without changing your **M** setting. Slow motion keeps sound at normal pitch.
+
+This is separate from **Esc/P**. Game inputs, including pause and focus loss, still take effect on the next tick. For example, freeze, tap **P**, then press **F7**: the game pauses and the engine stays frozen. Another step counts as a paused tick. Recordings contain only consumed game inputs, one row per tick. The clock keys and frozen waits never enter replay. Release builds omit the controls and indicator. Restart an older hot build once to pick up the new engine state.
 
 ## Engine profiler
 

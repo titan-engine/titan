@@ -36,14 +36,15 @@ def play(work, video, *, dungeon=False):
     libraries = {p.stem.removeprefix("libtitan_"): p for p in hot.glob("libtitan_*.so")}
     probe = "./cursor.so" if dungeon else "./probe.so"
     env = dict(os.environ, LD_PRELOAD=probe, SDL_VIDEODRIVER=video, SDL_AUDIODRIVER="dummy")
-    command = [hot / "titan", "--play"]
+    recording = work / ("vault.jsonl" if dungeon else "run.jsonl")
+    command = [hot / "titan", "--play", "--record", recording]
     bad = {"audio": work / "build/hot/test/audio_schema.so"}
     if dungeon:
         swaps = [{"game": libraries["game"]}, {"engine": libraries["engine"]}]
         # The second engine must not go live until we repair the audio image.
         bad["engine"] = libraries["engine"]
     else:
-        command.extend(["--record", "run.jsonl", "--seed", "42"])
+        command.extend(["--seed", "42"])
         swaps = [libraries]
     shutil.copy(libraries["audio"], work / "good.so")
     with (work / "game.log").open("w+") as log, subprocess.Popen(
@@ -89,10 +90,21 @@ def play(work, video, *, dungeon=False):
         if messages.count("Reload rejected") != 1 or "audio: incompatible" not in messages:
             sys.exit("Expected exactly one incompatible audio rejection")
 
+    # The replacement libraries are copies: playback must reproduce every step,
+    # even across freezes and swaps. Only the live build markers differ.
+    replay = recording.with_suffix(".replay.jsonl")
+    subprocess.run([sys.executable, ROOT / "replay.py", "run", recording, replay, "--exe", hot / "titan"],
+                   cwd=work, check=True, timeout=15)
+    steps = [r for r in records(recording) if "input" in r]
+    if steps != [r for r in records(replay) if "input" in r]:
+        sys.exit(f"{hot}: replay diverged from live stepping")
     if dungeon:
+        lost = [r["tick"] for r in steps if r["input"]["focus_lost"]]
+        if lost != [len(steps)] or steps[-1]["phase"] != "paused":
+            sys.exit(f"Expected a single focus-loss step on refocus, got {lost} in {len(steps)} ticks")
         print("Dungeon crosshair, pause, pointer focus, movement, audio, reload and rollback: OK")
     else:
-        check_recording(work / "run.jsonl", set(libraries))
+        check_recording(recording, set(libraries))
 
 
 def check_recording(path, modules):
@@ -101,18 +113,26 @@ def check_recording(path, modules):
     if header.get("seed") != 42 or header.get("source") != "observed" or header.get("mode") != "hot":
         sys.exit(f"Unexpected recording: {header}")
     previous, changes, controls = {}, [], []
+    builds, paused = [], []
     for row in rows:
         if "build" in row:
+            builds.append(row["tick"])
             current = row["build"]
             changes.append({k for k in current if current[k] != previous.get(k)})
             previous = current
         else:
+            if row["phase"] == "paused":
+                paused.append(row["tick"])
             # Both upgrade keys stay held. Only the last press wins, once.
             if row["input"]["upgrade"] != (0 if controls else 2):
                 sys.exit(f"Unexpected upgrade input at tick {row['tick']}: {row['input']}")
             controls.append((len(changes), row["input"]["thrust"], row["input"]["fire"]))
     if changes != [modules, modules, {"audio"}]:
         sys.exit(f"Unexpected recorded build changes: {changes}")
+    # 16 normal ticks, three manual (pause, idle, resume), ten frames at
+    # quarter speed (five ticks), then eight frames at normal speed (16 ticks).
+    if builds != [0, 16, 24] or paused != [17, 18] or len(controls) != 40:
+        sys.exit(f"Unexpected debug clock: builds {builds}, paused {paused}, ticks {len(controls)}")
     # (live generation, thrust, fire): the rejection must leave generation 2 live.
     # The first Space tap crosses a zero-step frame, then fires just once.
     if controls[:2] != [(1, 1, 1), (1, 1, 0)]:

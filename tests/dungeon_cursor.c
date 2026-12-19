@@ -128,9 +128,16 @@ void SDL_GL_SwapWindow(SDL_Window *window) {
     check(command == 'r' || command == 'q', "missing test command");
     if (command == 'q') {
       lost_focus = frame;
+      push((SDL_Event){.key = {.type = SDL_KEYDOWN, .keysym.sym = SDLK_F6}});
       push((SDL_Event){.window = {.type = SDL_WINDOWEVENT, .event = SDL_WINDOWEVENT_FOCUS_LOST}});
+      // Neither advance nor resume while unfocused.
+      push((SDL_Event){.key = {.type = SDL_KEYDOWN, .keysym.sym = SDLK_F7}});
+      push((SDL_Event){.key = {.type = SDL_KEYDOWN, .keysym.sym = SDLK_F6}});
     }
-  } else if (lost_focus && frame == lost_focus + 2) {
+  } else if (lost_focus && frame == lost_focus + 1) {
+    push((SDL_Event){.window = {.type = SDL_WINDOWEVENT, .event = SDL_WINDOWEVENT_FOCUS_GAINED}});
+    push((SDL_Event){.key = {.type = SDL_KEYDOWN, .keysym.sym = SDLK_F7}});
+  } else if (lost_focus && frame == lost_focus + 3) {
     push((SDL_Event){.quit = {.type = SDL_QUIT}});
   }
   frame++;

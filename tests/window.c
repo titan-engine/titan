@@ -25,7 +25,8 @@ static void check(int ok, const char *message) {
 // The real SDL dummy audio thread still runs on wall time.
 Uint64 SDL_GetPerformanceCounter(void) {
   // Frame 1 receives a tap but takes no steps. Frame 2 catches up.
-  return frame == 1 ? 0 : frame * SDL_GetPerformanceFrequency() / 60;
+  // Leave half a tick in the accumulator so checkpoints avoid rounding boundaries.
+  return frame < 2 ? 0 : (4*frame + 1) * SDL_GetPerformanceFrequency() / 240;
 }
 
 static void key(SDL_Scancode code, SDL_Keycode symbol, int down) {
@@ -69,6 +70,10 @@ static void check_profile(SDL_Window *window) {
       SDL_GL_GetProcAddress("glReadPixels");
   unsigned char pixel[4];
   check(read_pixels != NULL, "glReadPixels unavailable");
+  if (frame == 12) {
+    read_pixels(18*scale, h - 90*scale, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+    check(pixel[0] > 220 && pixel[1] > 170 && pixel[2] < 130, "missing freeze indicator");
+  }
   read_pixels(w - 200*scale, h - 78*scale, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
   int green = pixel[0] < 120 && pixel[1] > 210 && pixel[2] > 150 && pixel[2] < 210;
   if (frame == 31)
@@ -105,6 +110,36 @@ void SDL_GL_SwapWindow(SDL_Window *window) {
     key(SDL_SCANCODE_4, SDLK_4, 1);
     key(SDL_SCANCODE_KP_2, SDLK_KP_2, 1);
   }
+  // Freeze with a pending pause tap before replacing the engine. Frame 9
+  // renders on both sides of the swap, without advancing the simulation.
+  if (frame == 8 && audible) {
+    key(SDL_SCANCODE_F6, SDLK_F6, 1);
+    key(SDL_SCANCODE_F8, SDLK_F8, 1);
+    key(SDL_SCANCODE_P, SDLK_p, 1);
+    key(SDL_SCANCODE_P, SDLK_p, 0);
+    frame++;
+    return;
+  }
+  if (frame >= 9 && frame <= 14)
+    check(SDL_GetAudioDeviceStatus(output) == SDL_AUDIO_PAUSED && !SDL_GetQueuedAudioSize(output),
+          "frozen or muted audio not paused and drained");
+  if (stage == 1) {
+    if (frame == 9 || frame == 10 || frame == 12) {
+      key(SDL_SCANCODE_F7, SDLK_F7, 1);
+      SDL_Event repeat = {.key = {.type = SDL_KEYDOWN, .repeat = 1, .keysym.sym = SDLK_F7}};
+      check(SDL_PushEvent(&repeat) == 1, SDL_GetError());
+      key(SDL_SCANCODE_F7, SDLK_F7, 0);
+    }
+    if (frame == 11)
+      key(SDL_SCANCODE_P, SDLK_p, 1);
+    // Mute while frozen, resume still muted, then restore audio.
+    if (frame == 12 || frame == 14) {
+      key(SDL_SCANCODE_M, SDLK_m, 1);
+      key(SDL_SCANCODE_M, SDLK_m, 0);
+    }
+    if (frame == 13)
+      key(SDL_SCANCODE_F6, SDLK_F6, 1);
+  }
   // Hold the clock at each checkpoint until real non-silent samples were queued.
   // Block here while the parent publishes, before Titan polls the next marker.
   if (frame < (stage + 1) * 8) {
@@ -120,6 +155,8 @@ void SDL_GL_SwapWindow(SDL_Window *window) {
       check(SDL_PushEvent(&event) == 1, SDL_GetError());
     }
     stage++;
+    if (stage == 3)
+      key(SDL_SCANCODE_F8, SDLK_F8, 1);
     if (!quitting)
       key(SDL_SCANCODE_SPACE, SDLK_SPACE, stage % 2);
     audible = 0;

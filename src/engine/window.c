@@ -171,8 +171,23 @@ static enum TitanKey key_symbol(SDL_Keycode code) {
   }
 }
 
+static AudioMixer *live_mixer(Window *window, Profile *profile) {
+#ifndef NDEBUG
+  if (profile->frozen)
+    return NULL;
+#else
+  (void)profile;
+#endif
+  return window->muted ? NULL : window->mixer;
+}
+
 int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile) {
   TitanInput *input = &window->input;
+  AudioMixer *previous = live_mixer(window, profile);
+  int steps = 0;
+#ifndef NDEBUG
+  int was_frozen = profile->frozen;
+#endif
   SDL_Event event;
   while (SDL_PollEvent(&event)) {
     if (event.type == SDL_QUIT)
@@ -205,21 +220,32 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
       case SDLK_q: return 0;
 #ifndef NDEBUG
       case SDLK_F1: profile->visible = !profile->visible; continue;
+      case SDLK_F6: profile->frozen = !profile->frozen; continue;
+      case SDLK_F7: steps++; continue;
+      case SDLK_F8: profile->slow = !profile->slow; continue;
 #endif
       case SDLK_m:
-        if (window->device) {
+        if (window->device)
           window->muted = !window->muted;
-          SDL_PauseAudioDevice(window->device, window->muted);
-          SDL_ClearQueuedAudio(window->device);
-#ifndef NDEBUG
-          profile->primed = 0;
-#endif
-          audio_reset(window->mixer);
-        }
         continue;
       }
       input_key(input, key_position(event.key.keysym.scancode), key_symbol(event.key.keysym.sym), 1);
     }
+  }
+#ifndef NDEBUG
+  // Manual steps own the frame even if F6 arrived in the same event batch.
+  if (steps)
+    profile->frozen = 1;
+#endif
+  // A frozen step must neither sustain a drone nor leave sounds for resume.
+  AudioMixer *mixer = live_mixer(window, profile);
+  if (mixer != previous) {
+    SDL_PauseAudioDevice(window->device, !mixer);
+    SDL_ClearQueuedAudio(window->device);
+    audio_reset(window->mixer);
+#ifndef NDEBUG
+    profile->primed = 0;
+#endif
   }
   int x, y, window_w, window_h, w, h;
   SDL_GetMouseState(&x, &y);
@@ -234,23 +260,32 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
   double elapsed = (double)(now - window->last) / SDL_GetPerformanceFrequency();
   window->last = now;
   double accepted = elapsed < 0.1 ? elapsed : 0.1;
-  window->accumulator += accepted;
 #ifndef NDEBUG
-  profile_frame(profile, elapsed, accepted);
+  // Keep the fractional tick, but never charge frozen time (including the
+  // interval ending on resume) to the simulation or profiler's catch-up cap.
+  int stopped = was_frozen || profile->frozen;
+  profile_frame(profile, elapsed, stopped ? 0 : elapsed - accepted);
+  if (stopped)
+    accepted = 0;
+  else if (profile->slow)
+    accepted *= 0.25;
 #endif
+  window->accumulator += accepted;
   PROFILE_START(profile);
   while (window->accumulator >= step) {
-    if (trace && trace->file)
-      trace->tick++;
-    game_update_live(game, input, (float)step, window->muted ? NULL : window->mixer, trace);
-    input_consumed(input);
     window->accumulator -= step;
+    steps++;
+  }
 #ifndef NDEBUG
-    profile->steps++;
+  profile->steps = steps;
 #endif
+  for (int i = 0; i < steps; i++) {
+    trace->tick++;
+    game_update_live(game, input, (float)step, mixer, trace);
+    input_consumed(input);
   }
   PROFILE_STOP(profile, update);
-  if (window->device && !window->muted) {
+  if (mixer) {
     Uint32 queued = SDL_GetQueuedAudioSize(window->device) / (sizeof(float) * AUDIO_CHANNELS);
 #ifndef NDEBUG
     profile->queued = queued;
@@ -271,8 +306,8 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
       cursor = SDL_DISABLE;
     PROFILE_STOP(profile, draw);
 #ifndef NDEBUG
-    if (profile->visible)
-      profile_draw(profile, w, h, window->device != 0, window->muted);
+    if (profile->visible || profile->frozen || profile->slow)
+      profile_draw(profile, w, h, window->device != 0, window->muted, trace->tick);
 #endif
     PROFILE_START(profile);
     SDL_GL_SwapWindow(window->handle);
