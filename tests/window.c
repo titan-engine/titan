@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "debug_geometry.h"
+
 #define NEXT(fn) ((__typeof__(&fn))dlsym(RTLD_NEXT, #fn))
 
 static SDL_AudioDeviceID output;
@@ -94,6 +96,8 @@ void SDL_GL_SwapWindow(SDL_Window *window) {
   // Resolve through SDL so the probe doesn't keep the game's GL library loaded.
   GLenum (*get_error)(void) = SDL_GL_GetProcAddress("glGetError");
   check_profile(window);
+  // The carrier shield's front edge is at (-9.4, 0), under the world camera.
+  check_geometry(window, frame, 0, 30, 32, 20, -9.4f, 0xffdf38);
   check(get_error && get_error() == GL_NO_ERROR, "OpenGL error drawing frame");
   NEXT(SDL_GL_SwapWindow)(window);
   check(get_error() == GL_NO_ERROR, "OpenGL error swapping buffers");

@@ -3,6 +3,7 @@
 #include "flight.h"
 #include "mothership.h"
 #include "src/draw.h"
+#include "src/debug_draw.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -462,7 +463,37 @@ static void hud(const Flight *f) {
   }
 }
 
-void flight_draw(const Flight *f, int width, int height) {
+#ifndef NDEBUG
+static void debug_body(const Body2D *b, unsigned color) {
+  debug_circle(body_pos(b), b->radius, color);
+  debug_velocity(body_pos(b), v2(b->vx, b->vy));
+}
+
+static void debug_flight(const Flight *f) {
+  debug_begin();
+  debug_box(-FIELD_X, -FIELD_Y, FIELD_X, FIELD_Y, DEBUG_BODY);
+  if (f->seed) {
+    debug_box(-FIELD_X, -CARRIER_HALF_HEIGHT, CARRIER_FRONT, CARRIER_HALF_HEIGHT, DEBUG_ZONE);
+    debug_circle(v2(DOCK_X, 0), DOCK_RADIUS, f->cargo >= QUOTA ? DEBUG_ZONE : DEBUG_HOSTILE);
+  }
+  debug_circle(body_pos(&f->ship), tractor_range(f), DEBUG_ZONE);
+  debug_circle(body_pos(&f->ship), PICKUP_RADIUS, DEBUG_ZONE);
+  debug_body(&f->ship, DEBUG_BODY);
+  for (int i = 0; i < f->rock_count; i++) {
+    const Rock *rock = &f->rocks[i];
+    if (rock->hp >= 0)
+      debug_body(&rock->body, !rock->hp ? DEBUG_ZONE : rock->grace > 0 ? DEBUG_HOSTILE : DEBUG_BODY);
+  }
+  for (int i = 0; i < SHOTS; i++) {
+    const Particle *p = &f->shots[i];
+    if (p->life > 0)
+      debug_arrow(v2(p->x, p->y), flight_shot_path(f, *p), DEBUG_PATH);
+  }
+  debug_end();
+}
+#endif
+
+void flight_draw(const Flight *f, int width, int height, int debug_draw) {
   // Fit the entire sector on any display. Tilt only the models, never the
   // simulation or aiming plane. Positive Z is closer to the camera.
   if (!draw_ortho(width, height, 32, 20, -16, 16))
@@ -501,5 +532,11 @@ void flight_draw(const Flight *f, int width, int height) {
   glDisable(GL_LIGHTING);
   glDisable(GL_DEPTH_TEST);
   effects(f);
+#ifndef NDEBUG
+  if (debug_draw)
+    debug_flight(f);
+#else
+  (void)debug_draw;
+#endif
   hud(f);
 }

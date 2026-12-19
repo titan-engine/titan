@@ -427,7 +427,27 @@ static int check_controls(void) {
   return 0;
 }
 
+#ifndef NDEBUG
+static int check_shot_path(void) {
+  Flight f = {.rock_count=2, .rocks={
+    {.body={.x=1, .radius=0.26f}, .hp=0},
+    {.body={.x=3, .radius=1}, .hp=1},
+  }};
+  Particle p = {.vx=GAME_HZ/4, .life=1};
+  CHECK(flight_shot_path(&f, p).x == 2); // Point shot, passes through the exposed core.
+  f.rocks[1].hp = -1;
+  CHECK(flight_shot_path(&f, p).x == FIELD_X);
+  p.life = 2.5f / GAME_HZ;
+  CHECK(flight_shot_path(&f, p).x == 0.5f);
+  return 0;
+}
+#endif
+
 int main(void) {
+#ifndef NDEBUG
+  if (check_shot_path())
+    return 1;
+#endif
   if (check_math() || check_boundaries() || check_input() || check_controls() || check_sectors() ||
       check_extraction() || check_fractures() || check_upgrades())
     return 1;

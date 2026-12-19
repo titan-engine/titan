@@ -49,7 +49,8 @@ int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
   return 0;
 }
 
-GameCursor game_draw(const Game *game, int width, int height, const Vec2 *pointer) {
+GameCursor game_draw(const Game *game, int width, int height, const Vec2 *pointer, int debug_draw) {
+  (void)debug_draw;
   (void)game;
   (void)width;
   (void)height;

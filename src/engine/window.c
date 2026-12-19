@@ -26,6 +26,9 @@ struct Window {
   SDL_AudioDeviceID device;
   AudioMixer *mixer;
   int muted;
+#ifndef NDEBUG
+  int debug_draw;
+#endif
 };
 
 static void open_audio(Window *window) {
@@ -205,6 +208,7 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
       case SDLK_q: return 0;
 #ifndef NDEBUG
       case SDLK_F1: profile->visible = !profile->visible; continue;
+      case SDLK_F2: window->debug_draw = !window->debug_draw; continue;
 #endif
       case SDLK_m:
         if (window->device) {
@@ -267,7 +271,12 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
     PROFILE_START(profile);
     Vec2 pixel = v2(input->mouse_x, input->mouse_y);
     const Vec2 *pointer = input->mouse_inside && !window->unfocused ? &pixel : NULL;
-    if (game_draw(game, w, h, pointer) == CURSOR_DRAWN && pointer)
+#ifndef NDEBUG
+    int debug_draw = window->debug_draw;
+#else
+    int debug_draw = 0;
+#endif
+    if (game_draw(game, w, h, pointer, debug_draw) == CURSOR_DRAWN && pointer)
       cursor = SDL_DISABLE;
     PROFILE_STOP(profile, draw);
 #ifndef NDEBUG
