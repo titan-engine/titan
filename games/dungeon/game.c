@@ -37,6 +37,41 @@ typedef struct {
   int pause, focus_lost;
 } DungeonInput;
 
+static void record_room(FILE *out, const Room *r) {
+  fprintf(out, "\"cooldown\":%d,\"invulnerable\":%d,\"door_open\":%d,\"pillars\":[",
+          r->cooldown, r->invulnerable, r->phase == ROOM_CLEAR || r->phase == ROOM_WON);
+  for (int i = 0; i < ROOM_PILLARS; i++)
+    fprintf(out, "%s[%.9g,%.9g,%.9g]", i ? "," : "", room_pillars[i].x, room_pillars[i].y, ROOM_PILLAR_RADIUS);
+
+  // Preserve enemy slots even after death so event IDs index this array.
+  fputs("],\"enemies\":[", out);
+  for (int i = 0; i < ROOM_ENEMIES; i++) {
+    const RoomEnemy *e = &r->enemies[i];
+    fprintf(out, "%s{\"kind\":\"%s\",\"x\":%.9g,\"y\":%.9g,\"hp\":%d,\"cooldown\":%d",
+            i ? "," : "", e->kind == ROOM_HOUND ? "hound" : "sentry", e->pos.x, e->pos.y, e->hp, e->cooldown);
+    if (room_winding_up(e)) {
+      fputs(",\"warning\":[", out);
+      for (int lane = -1; lane <= 1; lane++) {
+        Vec2 p = room_warning_end(e, lane);
+        fprintf(out, "%s[%.9g,%.9g]", lane == -1 ? "" : ",", p.x, p.y);
+      }
+      fputc(']', out);
+    }
+    fputc('}', out);
+  }
+
+  fputs("],\"shots\":[", out);
+  const char *sep = "";
+  for (int i = 0; i < ROOM_SHOTS; i++) {
+    const RoomShot *s = &r->shots[i];
+    if (s->life) {
+      fprintf(out, "%s[%.9g,%.9g,%d]", sep, s->pos.x, s->pos.y, s->hostile);
+      sep = ",";
+    }
+  }
+  fputs("],", out);
+}
+
 static void record(GameTrace *trace, const DungeonInput *input, const Game *game, int was_paused, RoomEvents e) {
   static const char phases[][sizeof("fight")] = {"fight", "clear", "won", "lost"};
   FILE *out = trace->file;
@@ -47,8 +82,10 @@ static void record(GameTrace *trace, const DungeonInput *input, const Game *game
                "\"restart\":%d,\"focus_lost\":%d,\"aim_x\":%.8e,\"aim_y\":%.8e},",
           trace->tick, (int)c->move.x, (int)c->move.y, c->fire, input->pause, c->restart, input->focus_lost,
           c->aim.x, c->aim.y);
-  fprintf(out, "\"phase\":\"%s\",\"room_tick\":%u,\"hp\":%d,\"x\":%.9g,\"y\":%.9g,\"aim\":[%.9g,%.9g],\"events\":[",
+  fprintf(out, "\"phase\":\"%s\",\"room_tick\":%u,\"hp\":%d,\"x\":%.9g,\"y\":%.9g,\"aim\":[%.9g,%.9g],",
           game->paused ? "paused" : phases[r->phase], r->tick, r->hp, r->player.x, r->player.y, r->aim.x, r->aim.y);
+  record_room(out, r);
+  fputs("\"events\":[", out);
   const char *sep = "";
   if (game->paused != was_paused && !e.restarted) {
     fprintf(out, "{\"kind\":\"%s\"}", game->paused ? "pause" : "resume");

@@ -110,10 +110,16 @@ Record a room in any build, then replay headlessly from the fixed layout:
 ```sh
 ./watch.py --play dungeon --record build/vault.jsonl   # Q to finish
 ./replay.py events build/vault.jsonl
+./replay.py view build/vault.jsonl build/vault.html
 ./replay.py run build/vault.jsonl build/rerun.jsonl    # defaults to build/dungeon/hot/titan
+./replay.py view build/vault.jsonl build/compare.html --compare build/rerun.jsonl
 ```
 
-Dungeon v1 uses trace **1001**, without a seed. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
+Dungeon v1 uses trace **1001**, without a seed. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The flight report is Drift-only.
+
+Open the HTML locally, without a server or network. Play, drag the slider, step one tick at a time or jump to a warning, combat event, pause, restart or build change. The map shows player aim and the last second of movement, enemy slots and HP, bolts from both sides, pillars and the north door. Dashed lines show the sentry’s three locked paths up to cover. Timers are in room ticks; the trace clock keeps going while paused. Comparison shows two synchronized maps and requires identical inputs and step counts. Use fresh output paths and short captures: the page embeds every step.
+
+New 1001 rows add `pillars` ([x, y, radius]), `door_open`, player `cooldown` and `invulnerable` timers, `enemies` by slot (including dead enemies) and active `shots` ([x, y, hostile]). During windup a sentry’s `warning` holds the three clipped endpoints. Older 1001 recordings still show the fixed layout, player, controls and events. Missing enemies, bolts and warnings are not reconstructed; compare with a fresh rerun to see them under today’s rules.
 
 ## Engine profiler
 
@@ -211,7 +217,7 @@ Keep each game's sources and private headers in its own directory, like [Drift](
 
 Recording and replay are opt-in. Before opening a recording or emitting replay output, Titan asks the new game for `game_trace_format`: return a positive output version and set the header seed (zero to omit it). Return zero from both `game_trace_format` and `game_replay_step` to reject `--record` and `--replay`, as the fixture does. Restart running hot builds when moving to this API.
 
-Titan owns the JSONL stream, header, build markers and 120 Hz clock. The game writes one row per recorded step at the supplied `GameTrace.tick`, without advancing it. `game_replay_step` receives one line of consumed controls from stdin (up to 62 bytes before the required newline, passed without LF). Validate before stepping; return zero on invalid input or one after applying and recording the step. Drift keeps those controls private and shares its update between live input and replay. [replay.py](replay.py) is its trace reader, not a universal game input format.
+Titan owns the JSONL stream, header, build markers and 120 Hz clock. The game writes one row per recorded step at the supplied `GameTrace.tick`, without advancing it. `game_replay_step` receives one line of consumed controls from stdin (up to 62 bytes before the required newline, passed without LF). Validate before stepping; return zero on invalid input or one after applying and recording the step. Drift keeps those controls private and shares its update between live input and replay. [replay.py](replay.py) reads Drift and Dungeon traces, not a universal game input format.
 
 Declare each module's sources, public header (`api`) and direct dependencies (`deps`) in `configure.py`. In the public header, include `titan.h` and mark only the functions that cross the module boundary:
 

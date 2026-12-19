@@ -55,6 +55,13 @@ typedef struct {
   int fired, hurt, opened, won, lost, restarted;
 } RoomEvents;
 
+static inline int room_winding_up(const RoomEnemy *e) {
+  return e->hp && e->kind == ROOM_SENTRY && e->cooldown <= ROOM_WINDUP_TICKS;
+}
+
+int room_shot_blocked(Vec2 pos);
+// Locked volley lanes (-1, 0, 1), clipped at cover for both live and recorded warnings.
+Vec2 room_warning_end(const RoomEnemy *sentry, int lane);
 void room_start(Room *room);
 RoomEvents room_step(Room *room, const RoomInput *input); // Exactly 1/ROOM_HZ second.
 
