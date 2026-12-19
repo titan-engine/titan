@@ -32,7 +32,7 @@ static int bind_import(const Image *image, const char *symbol, uint64_t abi, con
 
 // Bump for incompatible changes, even when sizeof(EngineState) is unchanged.
 #ifndef ENGINE_STATE_VERSION
-#define ENGINE_STATE_VERSION 12 // 10 is reserved for the incompatible test image.
+#define ENGINE_STATE_VERSION 13 // 10 is reserved for the incompatible test image.
 #endif
 
 // This prefix stays readable across all engine state versions.
@@ -143,7 +143,7 @@ static void observe_build(EngineState *state, int engine_fd, int accepted) {
 // replay.py decodes the trace. Run only its inputs, without SDL, wall time or
 // polling for new publications halfway through the comparison.
 static int replay(EngineState *state) {
-  char line[64];
+  char line[96]; // Up to four nine-digit analog components plus actions.
   while (fgets(line, sizeof(line), stdin)) {
     char *end = strchr(line, '\n');
     if (end)

@@ -34,7 +34,7 @@ GAMES = {
                     defines=("TITAN_GAME_STATE_VERSION=8",)),
     "dungeon": Module(("games/dungeon/game.c", "games/dungeon/room.c", "games/dungeon/render.c",
                        "games/dungeon/sound.c"), deps=("audio",), api=GAME_API, libs=("GL", "m"),
-                      defines=("TITAN_GAME_STATE_VERSION=0xD001",)),
+                      defines=("TITAN_GAME_STATE_VERSION=0xD010",)),
 }
 # Exercise a different implementation and import graph without offering it for play.
 FIXTURE = Module(("tests/fixture/game.c",), deps=("audio",), api=GAME_API)
@@ -47,8 +47,9 @@ STATIC_TESTS = {
 def modules_for(game):
     # The engine always imports "game". Select its provider at build time.
     return {
-        "engine": Module(("src/engine/engine.c", "src/engine/window.c", "src/engine/profile.c"),
-                         deps=("game", "audio"), api="src/engine/engine.h", libs=("SDL2", "GL")),
+        "engine": Module(("src/engine/engine.c", "src/engine/window.c", "src/engine/gamepad.c",
+                          "src/engine/profile.c"),
+                         deps=("game", "audio"), api="src/engine/engine.h", libs=("SDL2", "GL", "m")),
         "game": game,
         "audio": Module(("src/audio/audio.c",), api="src/audio/audio.h", libs=("m",)),
         "physics": Module(("src/physics/physics.c",), api="src/physics/physics.h", libs=("m",)),

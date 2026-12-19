@@ -9,7 +9,7 @@
 struct Game {
   Room room;
   uint64_t ticks; // Headless counter, independent of the playable room.
-  int paused, wait_for_release;
+  int paused, wait_for_release, wait_for_trigger, pad_aim;
 };
 
 #endif

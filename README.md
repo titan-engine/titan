@@ -77,6 +77,26 @@ Let go of thrust to coast. The ship keeps drifting even as you turn; releasing t
 
 Try changing `ENGINE_FORCE`, `TURN_ACCEL`, `COUNTER_TORQUE`, `COAST_DRAG` or `BRAKE_FORCE` in [flight.c](games/drift/flight.c) while playing. [window.c](src/engine/window.c) keeps the SDL window, OpenGL context and 120 Hz simulation clock alive across swaps. [render.c](games/drift/render.c) draws the prototype with the immediate-mode OpenGL helpers in [draw.h](src/draw.h).
 
+### Gamepads (both games)
+
+Connect an SDL2-mapped controller before launch or during play. Use the first recognized pad; extra pads wait until it disconnects. The HUD switches prompts as you use the pad or keyboard/mouse. Button names follow SDL's Xbox layout (**A** south, **B** east, **X** west, **Y** north).
+
+| Gamepad | Drift Salvage | Ember Vault |
+| --- | --- | --- |
+| Left stick | Turn left/right | Move at variable speed |
+| Right stick | — | Aim independently of movement |
+| RT | Thrust | Fire (hold to repeat) |
+| LT | Brake, overriding thrust | — |
+| RB | Fire (hold to repeat) | — |
+| Start | Pause / resume | Pause / resume |
+| X | Retry sector | Retry room |
+| Y | New run | — |
+| D-pad up/down | Cycle affordable upgrades and no purchase | — |
+| B / A | Clear selection / buy and launch (or launch without buying) | — |
+| Hold Back and press Start | Quit | Quit |
+
+Sticks have an 18% radial dead zone and triggers a 5% dead zone; the remaining travel is rescaled. Keyboard steering or movement takes priority over the stick. Focus loss or unplugging the active pad pauses play. Release buttons and triggers and center both sticks after connecting or refocusing, then press Start to resume if paused. Compatible reloads preserve the controller and pending taps; restart once when upgrading from a pre-gamepad build.
+
 ### Shipyard
 
 After docking in sectors 1–4, wait for the clamps to close to see the shipyard. Pick one affordable part, or press **Enter** without a selection to save your points. The shipyard previews the bank balance after purchase. You pay only when you launch. Pause to check installed parts.
@@ -105,6 +125,8 @@ ninja dungeon-dynamic
 
 Clear all six enemies, then walk north through the open door. Use the pillars for cover. Move with **WASD**, aim the in-game crosshair with the **mouse**, and tap or hold the **left button** to fire. **Esc** or **P** pauses and resumes. Losing focus pauses automatically; release the mouse button before firing again. **R** retries the room, even while paused. **M** toggles sound and **Q** quits.
 
+On a [gamepad](#gamepads-both-games), move with the left stick, aim with the right and shoot with **RT**. Centering the right stick keeps the last direction. Move the mouse or click to reclaim aim. The trigger must be released after pausing or retrying before it fires again.
+
 Record a room in any build, then replay headlessly from the fixed layout:
 
 ```sh
@@ -113,7 +135,7 @@ Record a room in any build, then replay headlessly from the fixed layout:
 ./replay.py run build/vault.jsonl build/rerun.jsonl    # defaults to build/dungeon/hot/titan
 ```
 
-Dungeon v1 uses trace **1001**, without a seed. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
+Dungeon uses trace **1010**, without a seed. Movement components can be fractional; older **1001** recordings still replay. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
 
 ## Engine profiler
 
@@ -143,7 +165,7 @@ ninja hot
 
 Open the HTML file locally. Jump to an input change, ignition, gunshot, rock hit or destruction, fracture, wall bounce, ship/rock contact, hull loss, pickup, mineral bonus, bay opening, fast approach, docking, upgrade purchase or build change. Scrub or step one tick at a time. Solid and dashed trails show the second before and after the selected tick. The two colors compare runs with identical inputs. No server, network or Python packages required. Use new output paths; the tools refuse to overwrite files. Short captures work best (roughly 5 MB/minute per run; the HTML loads all steps).
 
-`--play --record FILE` works directly on all three Drift Salvage executables. It records **consumed game controls**, not keystrokes or video. Trace v3 starts with the initial seed and source (`observed` or `replay`). Each step row contains the controls (including new run, advance and the upgrade key), current seed and sector, ship state, phase, rocks (`[x,y,radius,hp]` by slot, optionally followed by `large`, `rich` or `fragment` and remaining fragment grace in seconds) and events. New traces also show the docking target, speed limit, haul, bank, pending selection and installed upgrades. V2 traces replay with the upgrade key idle, applying today's sector layout and extraction rules to the original inputs. V1 recordings still use the original hand-placed field and finish at six cores. `tick` counts completed 120 Hz steps, including idle, pause and restart. Input in row N applied at N−1; events and telemetry are at N. `events` reports both on that clock, in ticks and seconds. With the tuning from `b9c2a11`, the scripted test in [misc/test_replay.py](misc/test_replay.py) releases thrust at 144, bounces at 168 and loses hull at 210. This is a test case, not a player recording.
+`--play --record FILE` works directly on all three Drift Salvage executables. It records **consumed game controls**, not keystrokes or video. Trace v10 stores fractional turn, thrust and brake values after dead zones and input mapping, not raw device data. Earlier v3 digital controls still replay. Each seeded trace starts with the initial seed and source (`observed` or `replay`). Each step row contains the controls (including new run, advance and the upgrade key), current seed and sector, ship state, phase, rocks (`[x,y,radius,hp]` by slot, optionally followed by `large`, `rich` or `fragment` and remaining fragment grace in seconds) and events. New traces also show the docking target, speed limit, haul, bank, pending selection and installed upgrades. V2 traces replay with the upgrade key idle, applying today's sector layout and extraction rules to the original inputs. V1 recordings still use the original hand-placed field and finish at six cores. `tick` counts completed 120 Hz steps, including idle, pause and restart. Input in row N applied at N−1; events and telemetry are at N. `events` reports both on that clock, in ticks and seconds. With the tuning from `b9c2a11`, the scripted test in [misc/test_replay.py](misc/test_replay.py) releases thrust at 144, bounces at 168 and loses hull at 210. This is a test case, not a player recording.
 
 `run` drives the native simulation headlessly from its normal reset, with only the initial seed and recorded inputs. It uses `build/hot/titan` by default (override with `--exe build/static/titan`) and does not reload during replay. Hot traces mark the live engine, game, physics and audio images at startup and after accepted swaps using device, inode and modification time. These markers don't archive code. A single-build replay cannot reconstruct a sequence of swaps, and different reset conditions, tuning, compilers or floating-point behavior can cause divergence. Keep the observed file as the original outcome. Restart Titan once when upgrading from a pre-shipyard build: the game state and controls changed.
 
@@ -211,7 +233,7 @@ Keep each game's sources and private headers in its own directory, like [Drift](
 
 Recording and replay are opt-in. Before opening a recording or emitting replay output, Titan asks the new game for `game_trace_format`: return a positive output version and set the header seed (zero to omit it). Return zero from both `game_trace_format` and `game_replay_step` to reject `--record` and `--replay`, as the fixture does. Restart running hot builds when moving to this API.
 
-Titan owns the JSONL stream, header, build markers and 120 Hz clock. The game writes one row per recorded step at the supplied `GameTrace.tick`, without advancing it. `game_replay_step` receives one line of consumed controls from stdin (up to 62 bytes before the required newline, passed without LF). Validate before stepping; return zero on invalid input or one after applying and recording the step. Drift keeps those controls private and shares its update between live input and replay. [replay.py](replay.py) is its trace reader, not a universal game input format.
+Titan owns the JSONL stream, header, build markers and 120 Hz clock. The game writes one row per recorded step at the supplied `GameTrace.tick`, without advancing it. `game_replay_step` receives one line of consumed controls from stdin (up to 94 bytes before the required newline, passed without LF). Validate before stepping; return zero on invalid input or one after applying and recording the step. Drift keeps those controls private and shares its update between live input and replay. [replay.py](replay.py) is its trace reader, not a universal game input format.
 
 Declare each module's sources, public header (`api`) and direct dependencies (`deps`) in `configure.py`. In the public header, include `titan.h` and mark only the functions that cross the module boundary:
 

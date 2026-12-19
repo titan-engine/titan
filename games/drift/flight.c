@@ -119,7 +119,7 @@ static void move_particle(Particle *p, float dt) {
   p->life -= dt;
 }
 
-static void steer(Flight *f, int turn, float dt) {
+static void steer(Flight *f, float turn, float dt) {
   // The pilot asks for a turn rate. Opposite jets cut rotation on release
   // or reversal, without snapping the nose to a new heading.
   float target = turn * TURN_RATE;
@@ -142,8 +142,8 @@ static void propel(Flight *f, const GameInput *input, Vec2 nose, float dt) {
     f->thrust = 0;
     float speed = v2_len(velocity);
     if (speed > 0) {
-      float impulse = BRAKE_FORCE * (installed(f, JETS) ? 1.2f : 1) * dt;
-      float scale = 1 / fmaxf(speed, impulse);
+      float impulse = input->brake * BRAKE_FORCE * (installed(f, JETS) ? 1.2f : 1) * dt;
+      float scale = input->brake / fmaxf(speed, impulse);
       f->brake_forward = forward * scale;
       f->brake_right = v2_cross(velocity, nose) * scale;
       float remaining = fmaxf(0, 1 - impulse / speed);

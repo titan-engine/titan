@@ -11,6 +11,7 @@
 #define SDL_DISABLE_PMMINTRIN_H
 #endif
 #include <SDL2/SDL.h>
+#include "gamepad.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -22,6 +23,7 @@ struct Window {
   Uint64 last;
   double accumulator;
   TitanInput input;
+  Gamepad gamepad;
   int unfocused;
   SDL_AudioDeviceID device;
   AudioMixer *mixer;
@@ -68,6 +70,7 @@ static void queue_audio(Window *window, Uint32 queued) {
 }
 
 void window_close(Window *window) {
+  gamepad_close(&window->gamepad);
   if (window->device) {
     const TitanAllocator allocator = {malloc, free};
     SDL_CloseAudioDevice(window->device);
@@ -109,6 +112,10 @@ Window *window_open(const WindowHint *hint) {
   if (!window->context)
     goto fail;
   SDL_GL_SetSwapInterval(1);
+  if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) < 0)
+    fprintf(stderr, "Gamepad unavailable: %s\n", SDL_GetError());
+  else
+    window->gamepad.scan = 1;
   open_audio(window);
   window->last = SDL_GetPerformanceCounter();
   return window;
@@ -177,6 +184,7 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
   while (SDL_PollEvent(&event)) {
     if (event.type == SDL_QUIT)
       return 0;
+    gamepad_event(&window->gamepad, input, &event);
     if (event.type == SDL_WINDOWEVENT) {
       if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
         window->unfocused = 1;
@@ -190,6 +198,12 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
     }
     if (window->unfocused)
       continue;
+    if (event.type == SDL_MOUSEMOTION && (event.motion.xrel || event.motion.yrel)) {
+      input->mouse_moved = 1;
+      input->pad.active = 0;
+    } else if (event.type == SDL_MOUSEBUTTONDOWN || (event.type == SDL_KEYDOWN && !event.key.repeat)) {
+      input->pad.active = 0;
+    }
     if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP) {
       int down = event.type == SDL_MOUSEBUTTONDOWN;
       switch (event.button.button) {
@@ -221,6 +235,9 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
       input_key(input, key_position(event.key.keysym.scancode), key_symbol(event.key.keysym.sym), 1);
     }
   }
+  gamepad_sample(&window->gamepad, input, !window->unfocused);
+  if (input->pad.buttons[PAD_BACK].held && input->pad.buttons[PAD_START].pressed)
+    return 0;
   int x, y, window_w, window_h, w, h;
   SDL_GetMouseState(&x, &y);
   SDL_GetWindowSize(window->handle, &window_w, &window_h);
@@ -267,7 +284,7 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
     PROFILE_START(profile);
     Vec2 pixel = v2(input->mouse_x, input->mouse_y);
     const Vec2 *pointer = input->mouse_inside && !window->unfocused ? &pixel : NULL;
-    if (game_draw(game, w, h, pointer) == CURSOR_DRAWN && pointer)
+    if (game_draw(game, w, h, pointer, input->pad.active) == CURSOR_DRAWN && pointer)
       cursor = SDL_DISABLE;
     PROFILE_STOP(profile, draw);
 #ifndef NDEBUG

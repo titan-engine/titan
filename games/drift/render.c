@@ -306,12 +306,12 @@ static void effects(const Flight *f) {
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
 
-static void approach(const Flight *f) {
+static void approach(const Flight *f, int pad) {
   float speed = hypotf(f->ship.vx, f->ship.vy);
   int fast = speed > DOCK_SPEED;
   unsigned mint = 0x47ffc5, color = fast ? 0xff9254 : mint;
   draw_text(-15.45f,-8.99f,0.06f,mint,"DOCK IN GREEN RING");
-  draw_text(-6.42f,-8.99f,0.06f,color,fast ? "HOLD S TO BRAKE" : "SPEED OK");
+  draw_text(-6.42f,-8.99f,0.06f,color,fast ? (pad ? "HOLD LT TO BRAKE" : "HOLD S TO BRAKE") : "SPEED OK");
   char label[40];
   snprintf(label,sizeof(label),"SPEED %.1f / %.1f",ceilf(speed*10)/10,DOCK_SPEED);
   draw_text(0.65f,-8.99f,0.06f,color,label);
@@ -324,7 +324,7 @@ static const char equipment[UPGRADE_COUNT][20] = {
   "", "REINFORCED HULL", "IMPROVED TRACTOR", "RAPID CANNON", "MANEUVERING JETS"
 };
 
-static void shipyard(const Flight *f) {
+static void shipyard(const Flight *f, int pad) {
   static const char benefit[UPGRADE_COUNT][20] = {
     "", "+1 HULL POINT", "RANGE 3.6 TO 4.3", "20% LESS COOLDOWN", "20% MORE BRAKING"
   };
@@ -337,7 +337,8 @@ static void shipyard(const Flight *f) {
   draw_text(10.5f-draw_text_width(0.081f,text),5.08f,0.081f,GOLD,text);
   snprintf(text,sizeof(text),"%d BASE  /  %d BONUS",QUOTA*CORE_POINTS,flight_haul(f)-QUOTA*CORE_POINTS);
   draw_text(-10.5f,3.8f,0.056f,WHITE,text);
-  draw_text(-10.5f,2.52f,0.052f,0x93afc7,"SHIPYARD  /  1-4 TO SELECT ONE UPGRADE");
+  draw_text(-10.5f,2.52f,0.052f,0x93afc7,
+            pad ? "SHIPYARD  /  D-PAD UP/DOWN TO SELECT" : "SHIPYARD  /  1-4 TO SELECT ONE UPGRADE");
   draw_text(9.07f,2.52f,0.052f,0x93afc7,"COST");
   for (int id = ARMOR; id < UPGRADE_COUNT; id++) {
     float y = 1.16f - (id-1)*1.24f;
@@ -357,15 +358,18 @@ static void shipyard(const Flight *f) {
     draw_text(10.42f-draw_text_width(0.064f,text),y,0.064f,available ? GOLD : color,text);
   }
   if (f->selected) {
-    snprintf(text,sizeof(text),"ENTER BUY AND LAUNCH   /   %d UNDO   /   BANK LEFT %d",
-             f->selected,bank-upgrade_price(f->selected));
+    int left = bank-upgrade_price(f->selected);
+    if (pad)
+      snprintf(text,sizeof(text),"A BUY AND LAUNCH   /   B UNDO   /   BANK LEFT %d",left);
+    else
+      snprintf(text,sizeof(text),"ENTER BUY AND LAUNCH   /   %d UNDO   /   BANK LEFT %d",f->selected,left);
   } else {
-    snprintf(text,sizeof(text),"ENTER  LAUNCH WITHOUT PURCHASE");
+    snprintf(text,sizeof(text),"%s  LAUNCH WITHOUT PURCHASE",pad ? "A" : "ENTER");
   }
   draw_text_centered(0,-4.45f,0.052f,ICE,text);
 }
 
-static void hud(const Flight *f) {
+static void hud(const Flight *f, int pad) {
   draw_tint(0x07111f, 0.9f);
   draw_rect(-16,8.48f,32,1.52f);
   draw_rect(-16,-10,32,1.52f);
@@ -404,11 +408,14 @@ static void hud(const Flight *f) {
     return;
   }
   if (f->phase == FLYING && f->cargo >= QUOTA)
-    approach(f);
+    approach(f, pad);
   else if (f->phase == RECOVERED)
-    draw_text_centered(0,-9.01f,0.055f,0xb6ccda,"R  RETRY SECTOR     N  NEW RUN     Q  QUIT");
+    draw_text_centered(0,-9.01f,0.055f,0xb6ccda,
+                       pad ? "X  RETRY SECTOR     Y  NEW RUN     BACK+START  QUIT" :
+                             "R  RETRY SECTOR     N  NEW RUN     Q  QUIT");
   else
     draw_text_centered(0,-9.01f,0.05f,0xb6ccda,
+                       pad ? "LS TURN   RT THRUST   LT BRAKE   RB FIRE   X RETRY   Y NEW RUN   START PAUSE" :
                        "A D TURN   W THRUST   S BRAKE   SPACE FIRE   R RETRY   N NEW RUN   ESC PAUSE   Q QUIT");
   if (f->phase == READY) {
     draw_tint(0x07111f,0.88f);
@@ -426,16 +433,17 @@ static void hud(const Flight *f) {
     if (f->phase == RECOVERED)
       glTranslatef(2.6f,0,0);
     if (f->phase == RECOVERED && f->sector < SECTORS) {
-      shipyard(f);
+      shipyard(f, pad);
       glPopMatrix();
       return;
     }
     draw_tint(0x07111f,0.87f);
     draw_rect(-11.6f,-2.36f,23.2f,4.72f);
-    const char *title = "HULL LOST", *action = "R  RETRY SECTOR    N  NEW RUN";
+    const char *title = "HULL LOST", *action = pad ? "X  RETRY SECTOR    Y  NEW RUN" : "R  RETRY SECTOR    N  NEW RUN";
     if (f->phase == PAUSED) {
       title = "PAUSED";
-      action = "ESC  RESUME    R  RETRY SECTOR    N  NEW RUN";
+      action = pad ? "START  RESUME    X  RETRY SECTOR    Y  NEW RUN" :
+                     "ESC  RESUME    R  RETRY SECTOR    N  NEW RUN";
     } else if (f->phase == RECOVERED) {
       title = "ALL SECTORS CLEARED";
     }
@@ -462,7 +470,7 @@ static void hud(const Flight *f) {
   }
 }
 
-void flight_draw(const Flight *f, int width, int height) {
+void flight_draw(const Flight *f, int width, int height, int pad_hints) {
   // Fit the entire sector on any display. Tilt only the models, never the
   // simulation or aiming plane. Positive Z is closer to the camera.
   if (!draw_ortho(width, height, 32, 20, -16, 16))
@@ -501,5 +509,5 @@ void flight_draw(const Flight *f, int width, int height) {
   glDisable(GL_LIGHTING);
   glDisable(GL_DEPTH_TEST);
   effects(f);
-  hud(f);
+  hud(f, pad_hints);
 }

@@ -330,7 +330,7 @@ static void shot(const RoomShot *s) {
   glPopMatrix();
 }
 
-static void hud(const Room *room, int paused) {
+static void hud(const Room *room, int paused, int pad) {
   // Dim torch spill behind the lettering, not the playable floor.
   draw_tint(INK, 0.65f);
   draw_rect(-13, 7.96f, 26, 1.04f);
@@ -351,6 +351,7 @@ static void hud(const Room *room, int paused) {
   int clear = room->phase == ROOM_CLEAR;
   draw_text_centered(0, 8.59f, 0.076f, clear ? MINT : 0xffc880, clear ? "EXIT NORTH" : "EMBER VAULT");
   draw_text_centered(0, -8.13f, 0.054f, 0xcac9e4,
+                     pad ? "LS MOVE   RS AIM   RT FIRE   START PAUSE   X RETRY" :
                      "WASD MOVE   MOUSE AIM   LEFT CLICK FIRE   ESC/P PAUSE   R RETRY");
   if (!paused && room->phase != ROOM_WON && room->phase != ROOM_LOST)
     return;
@@ -364,10 +365,12 @@ static void hud(const Room *room, int paused) {
     diamond(0, side*1.72f, 0.33f, 0.19f, accent);
   }
   draw_text_centered(0, 1.0f, 0.14f, accent, paused ? "PAUSED" : won ? "YOU ESCAPED" : "YOU FELL");
-  draw_text_centered(0, -0.53f, 0.068f, IVORY, paused ? "ESC/P RESUME   R RETRY" : "R RETRY");
+  draw_text_centered(0, -0.53f, 0.068f, IVORY,
+                     pad ? (paused ? "START RESUME   X RETRY" : "X RETRY") :
+                           (paused ? "ESC/P RESUME   R RETRY" : "R RETRY"));
 }
 
-void dungeon_draw(const Room *room, int width, int height, int paused) {
+void dungeon_draw(const Room *room, int width, int height, int paused, int pad_hints) {
   if (!draw_ortho(width, height, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT, -4, 4))
     return;
   glClearColor(0.033f, 0.030f, 0.078f, 1);
@@ -398,5 +401,5 @@ void dungeon_draw(const Room *room, int width, int height, int paused) {
   for (int i = 0; i < ROOM_SHOTS; i++)
     if (room->shots[i].life)
       shot(&room->shots[i]);
-  hud(room, paused);
+  hud(room, paused, pad_hints);
 }

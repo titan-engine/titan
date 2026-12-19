@@ -27,6 +27,8 @@ def build(work):
                    cwd=work, check=True, timeout=120)
     subprocess.run([cc, "-Wall", "-Wextra", "-shared", "-fPIC", ROOT / "tests/window.c",
                     "-o", "probe.so", "-ldl", "-lm"], cwd=work, check=True, timeout=30)
+    subprocess.run([cc, "-Wall", "-Wextra", "-shared", "-fPIC", ROOT / "tests/gamepad.c",
+                    "-o", "gamepad.so", "-ldl"], cwd=work, check=True, timeout=30)
     subprocess.run([cc, "-Wall", "-Wextra", "-shared", "-fPIC", "-I.", ROOT / "tests/dungeon_cursor.c",
                     "-o", "cursor.so", "-ldl", "-lGL", "-lm"], cwd=work, check=True, timeout=30)
 
@@ -95,6 +97,56 @@ def play(work, video, *, dungeon=False):
         check_recording(work / "run.jsonl", set(libraries))
 
 
+def gamepad(work, video, *, dungeon=False):
+    hot = work / ("build/dungeon/hot" if dungeon else "build/hot")
+    env = dict(os.environ, LD_PRELOAD="./gamepad.so", SDL_VIDEODRIVER=video, SDL_AUDIODRIVER="dummy",
+               SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS="1")
+    path = work / ("vault-pad.jsonl" if dungeon else "drift-pad.jsonl")
+    with subprocess.Popen([hot / "titan", "--play", "--seed", "42", "--record", path], cwd=work, env=env,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as game:
+        try:
+            if not select.select([game.stdout], [], [], 15)[0] or game.stdout.read(1) != b">":
+                sys.exit("Missing gamepad checkpoint")
+            images = list(hot.glob("libtitan_*.so"))
+            for image in images:
+                shutil.copy(image, work / "candidate")
+                (work / "candidate").replace(image)
+            publish(hot / "titan.ready", images)
+            game.communicate(b"r", timeout=15)
+        finally:
+            if game.poll() is None:
+                game.kill()
+        if game.returncode:
+            sys.exit("Virtual gamepad probe failed")
+
+    header, *rows = records(path)
+    steps = [r for r in rows if "input" in r]
+    keys = [r["input"] for r in steps]
+    if len(steps) != 26 or [r["tick"] for r in rows if "build" in r] != [0, 4]:
+        sys.exit(f"Unexpected gamepad steps or swaps: {rows}")
+    axis = "move_x" if dungeon else "turn"
+    if (keys[0][axis] or not 0.3 < abs(keys[2][axis]) < 0.6 or keys[2][axis] != keys[4][axis]
+            or [k["fire"] for k in keys[4:8]] != [1, 0, 0, 0]
+            or [i for i, k in enumerate(keys) if k["restart"]] != [24]
+            or [i for i, k in enumerate(keys) if k["focus_lost"]] != [10, 20]
+            or [i for i, k in enumerate(keys) if k["pause"]] != [16]
+            or any(k[axis] or k["fire"] for k in keys[10:18] + keys[20:])
+            or any(r["phase"] != "paused" for r in steps[10:16] + steps[20:24])):
+        sys.exit(f"Lost or stale virtual gamepad controls: {keys}")
+    if dungeon:
+        if not (keys[2]["move_y"] > 0 and -0.71 < keys[2]["aim_x"] < -0.70 and 0.70 < keys[2]["aim_y"] < 0.71
+                and keys[8]["fire"] and keys[18][axis] == -1):
+            sys.exit(f"Unexpected twin-stick inputs: {keys}")
+    elif not (0.6 < keys[8]["thrust"] < 0.8 and 0.5 < keys[18]["brake"] < 0.8 and keys[18][axis] == 1):
+        sys.exit(f"Unexpected flight controls: {keys}")
+    rerun = path.with_suffix(".rerun")
+    subprocess.run([sys.executable, ROOT / "replay.py", "run", path, rerun, "--exe", hot / "titan"],
+                   check=True, timeout=10)
+    if [r for r in records(rerun) if "input" in r] != steps:
+        sys.exit("Virtual gamepad replay diverged")
+    print(f"Virtual gamepad, focus, hotplug, reload and replay (trace {header['trace']}): OK")
+
+
 def check_recording(path, modules):
     rows = records(path)
     header = next(rows)
@@ -132,3 +184,5 @@ if __name__ == "__main__":
         build(directory)
         play(directory, args.video)
         play(directory, args.video, dungeon=True)
+        gamepad(directory, args.video)
+        gamepad(directory, args.video, dungeon=True)

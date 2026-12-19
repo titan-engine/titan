@@ -30,8 +30,8 @@ enum Phase { READY, FLYING, PAUSED, LOST, RECOVERED };
 enum Upgrade { NONE, ARMOR, TRACTOR, CANNON, JETS, UPGRADE_COUNT };
 
 typedef struct {
-  int turn, thrust, brake, fire;
-  int pause, restart, focus_lost, new_run, advance;
+  float turn, thrust, brake; // Signed yaw rate request; unsigned engine and brake pressure.
+  int fire, pause, restart, focus_lost, new_run, advance;
   int upgrade; // Number key pressed this step (1-4), zero otherwise.
 } GameInput;
 
@@ -114,12 +114,12 @@ static inline int tractor_reaches(const Flight *f, float distance_sq) {
   return distance_sq < range*range;
 }
 
-GameInput flight_controls(const TitanInput *input);
+GameInput flight_controls(const TitanInput *input, const Flight *flight);
 // Seed zero preserves the original, hand-placed field for v1 recordings.
 void flight_start(Flight *flight, uint32_t seed, int sector);
 FlightEvents flight_update(Flight *flight, const GameInput *input, float dt);
 void flight_sound(AudioMixer *mixer, const Flight *flight, FlightEvents events);
 void flight_record(GameTrace *trace, const GameInput *input, const Flight *flight, FlightEvents events);
-void flight_draw(const Flight *flight, int width, int height);
+void flight_draw(const Flight *flight, int width, int height, int pad_hints);
 
 #endif

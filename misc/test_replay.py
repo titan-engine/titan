@@ -34,13 +34,15 @@ class DungeonReplayTests(unittest.TestCase):
         self.assertTrue(all(s["room_tick"] == steps[focus-1]["room_tick"] for s in steps[focus:focus+3]))
         self.assertFalse(steps[focus+3]["input"]["fire"])
         retries = [s for s in steps if {"kind": "restart"} in s["events"]]
-        self.assertEqual(len(retries), 2)
+        self.assertEqual(len(retries), 3)
         for retry in retries:
             self.assertEqual(retry["room_tick"], 0)
             self.assertFalse(steps[retry["tick"]]["input"]["fire"])
-        self.assertEqual(steps[-1]["input"]["aim_y"], 0)  # Outside the window.
+        analog = next(s for s in steps if s["input"]["move_x"] == -0.5)
+        self.assertEqual(analog["input"]["aim_x"], -0.625)
+        self.assertEqual(analog["input"]["fire"], 1)
 
-        header = {"trace": 1001, "hz": 120, "mode": "hot", "source": "observed"}
+        header = {"trace": 1010, "hz": 120, "mode": "hot", "source": "observed"}
         original = [header, {"tick": 0, "build": {"game": "first"}}, {**steps[0], "hp": -1, "x": 999},
                     {"tick": 1, "build": {"game": "second"}}, *steps[1:]]
         cli = [sys.executable, "replay.py"]
@@ -79,6 +81,19 @@ class DungeonReplayTests(unittest.TestCase):
                             actual = {**actual, "aim": expected["aim"]}
                         self.assertEqual(actual, expected)
 
+    def test_legacy_room(self):
+        header, row = simulate("D1 -1 0 1 0 0 0 -9 3\n", "dungeon/static")
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp)/"room", Path(tmp)/"rerun"
+            src.write_text(json.dumps({**header, "trace": 1001}) + "\n" + json.dumps(row) + "\n")
+            subprocess.run([sys.executable, "replay.py", "run", src, dst, "--exe", "build/dungeon/static/titan"],
+                           check=True, timeout=5)
+            self.assertEqual(list(replay.records(dst)), [header, row])
+            row["input"]["move_y"] = 0.1
+            src.write_text(json.dumps({**header, "trace": 1001}) + "\n" + json.dumps(row) + "\n")
+            with self.assertRaisesRegex(ValueError, "invalid input"):
+                list(replay.records(src))
+
     def test_combat_events(self):
         # Shoot the western hound, then stand still through a sentry attack.
         inputs = "D1 0 0 1 0 0 0 -9 3\n" * 120 + "D1 0 0 0 0 0 0 0 0\n" * 800
@@ -94,7 +109,8 @@ class DungeonReplayTests(unittest.TestCase):
         idle = "D1 0 0 0 0 0 0 0 0\n"
         for bad in ("0 0 0 0 0 0 0\n", "D1 -2 0 0 0 0 0 0 0\n", "D1 0 0 2 0 0 0 0 0\n",
                     "D1 0 0 0 0 0 0 1\n", "D1 0 0 0 0 0 0 0 NaN\n", "D1 0 0 0 0 0 0 1e30 0\n",
-                    "D1 0 0 0 0 0 0 0 1junk\n", idle.rstrip()):
+                    "D1 0 0 0 0 0 0 0 1junk\n", "D10 NaN 0 0 0 0 0 0 0\n",
+                    "D10 0 -1.2 0 0 0 0 0 0\n", "D1 0 .5 0 0 0 0 0 0\n", idle.rstrip()):
             with self.subTest(bad=bad), self.assertRaises(subprocess.CalledProcessError) as invalid:
                 simulate(idle + bad, "dungeon/static")
             self.assertIn("Invalid replay input at tick 1", invalid.exception.stderr)
@@ -150,12 +166,15 @@ class ReplayTests(unittest.TestCase):
             (None, classic, seeded + "\n"),
             (None, classic, "-2 0 0 0 0 0 0\n"),
             (None, classic, "0 2 0 0 0 0 0\n"),
-            (None, classic, classic + " " * 64 + "\n"),
+            (None, classic, classic + " " * 96 + "\n"),
             (42, seeded, classic + "\n"),
             (42, seeded, classic + " 0 2\n"),
             (42, seeded, seeded + " 10\n"),
             (42, seeded, seeded + " 0 junk\n"),
             (42, seeded, seeded),
+            (42, seeded, "F10 NaN 0 0 0 0 0 0 0 0 0\n"),
+            (42, seeded, "F10 1 -0.1 0 0 0 0 0 0 0 0\n"),
+            (42, seeded, "F10 " + seeded + "\n"),
         ]:
             with self.subTest(seed=seed, bad=bad):
                 with self.assertRaises(subprocess.CalledProcessError) as invalid:
@@ -190,7 +209,7 @@ class ReplayTests(unittest.TestCase):
         inputs = idle + burn * 45 + retry + new + burn * 10 + retry
         seed = 4294967295
         header, build, *steps = simulate(inputs, seed=seed)
-        self.assertEqual((header["trace"], header["seed"]), (3, seed))
+        self.assertEqual((header["trace"], header["seed"]), (10, seed))
         self.assertFalse(steps[0]["dock"]["open"])
         self.assertGreater(steps[0]["dock"]["speed_limit"], 0)
         self.assertEqual((steps[0]["haul"], steps[0]["bank"]), (0, 0))
@@ -205,6 +224,24 @@ class ReplayTests(unittest.TestCase):
             src.write_text("".join(json.dumps(r) + "\n" for r in [header, build, *steps]))
             subprocess.run([sys.executable, "replay.py", "run", src, dst], check=True, timeout=5)
             self.assertEqual(list(replay.records(dst)), [header, build, *steps])
+
+    def test_analog_controls(self):
+        data = "F10 -0.678912345 0.123456789 0 1 0 0 0 0 0 0\n" * 45 + "F10 0 0 .25 0 0 0 0 0 0 0\n"
+        header, build, *steps = simulate(data, seed=86)
+        self.assertTrue(-1 < steps[0]["input"]["turn"] < 0)
+        self.assertTrue(0 < steps[-2]["thrust"] < 0.13)
+        self.assertEqual(steps[-1]["thrust"], 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp)/"flight", Path(tmp)/"rerun"
+            src.write_text("".join(json.dumps(r) + "\n" for r in [header, build, *steps]))
+            subprocess.run([sys.executable, "replay.py", "run", src, dst], check=True, timeout=5)
+            self.assertEqual(list(replay.records(dst)), [header, build, *steps])
+            for version, value in ((3, 0.5), (10, -1.1), (10, True), (10, float("nan"))):
+                row = steps[0]
+                row["input"]["turn"] = value
+                src.write_text(json.dumps({**header, "trace": version}) + "\n" + json.dumps(row) + "\n")
+                with self.assertRaisesRegex(ValueError, "invalid input"):
+                    list(replay.records(src))
 
     def test_upgrade_inputs(self):
         # Outside the shipyard, record presses but don't install anything.
