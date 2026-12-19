@@ -96,6 +96,8 @@ static void update(Game *game, const DungeonInput *input, AudioMixer *audio, Gam
       if (events.restarted)
         audio_reset(audio);
       dungeon_sound(audio, &game->room, events);
+      if (!game->music_off)
+        dungeon_music(audio, &game->room, events);
     }
   }
   if (trace && trace->file)
@@ -109,6 +111,11 @@ void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer 
     switch (input->symbols[i]) {
     case TK_ESCAPE: case TK_P: controls.pause = 1; break;
     case TK_R: controls.room.restart = 1; break;
+    case TK_N:
+      game->music_off = !game->music_off;
+      if (game->music_off && audio)
+        audio_stop_music(audio);
+      break;
     }
   }
 

@@ -103,7 +103,11 @@ ninja dungeon-dynamic
 ./build/dungeon/dynamic/titan --play
 ```
 
-Clear all six enemies, then walk north through the open door. Use the pillars for cover. Move with **WASD**, aim the in-game crosshair with the **mouse**, and tap or hold the **left button** to fire. **Esc** or **P** pauses and resumes. Losing focus pauses automatically; release the mouse button before firing again. **R** retries the room, even while paused. **M** toggles sound and **Q** quits.
+Clear all six enemies, then walk north through the open door. Use the pillars for cover. Move with **WASD**, aim the in-game crosshair with the **mouse**, and tap or hold the **left button** to fire. **Esc** or **P** pauses and resumes. Losing focus pauses automatically; release the mouse button before firing again. **R** retries the room, even while paused. **N** toggles music alone, **M** toggles all sound and **Q** quits.
+
+Ember Vault's original score, *Ash Steps*, uses [Titan tones](games/dungeon/sound.c), not audio files. A bass pulse and echoing mallet follow the room clock at 100 BPM. Firing or approaching enemies fills in the melody; close threats and recent damage add percussion. The score releases when the door opens or you fall. Music has its own voices so it can't steal a shot, warning or result bell.
+
+Music starts on. **N** works even while paused or muted and your choice survives retries and compatible hot reloads. Pause and focus loss silence the mixer; resuming or unmuting rejoins the current phrase without replaying missed notes. Retry starts a new phrase. Restart once when upgrading from a pre-music hot build: the Dungeon state and audio API changed. `ninja check` renders all three intensity levels offline and tests the controls, transitions and separation from effects.
 
 Record a room in any build, then replay headlessly from the fixed layout:
 

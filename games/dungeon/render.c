@@ -351,7 +351,7 @@ static void hud(const Room *room, int paused) {
   int clear = room->phase == ROOM_CLEAR;
   draw_text_centered(0, 8.59f, 0.076f, clear ? MINT : 0xffc880, clear ? "EXIT NORTH" : "EMBER VAULT");
   draw_text_centered(0, -8.13f, 0.054f, 0xcac9e4,
-                     "WASD MOVE   MOUSE AIM   LEFT CLICK FIRE   ESC/P PAUSE   R RETRY");
+                     "WASD MOVE  MOUSE AIM  LEFT CLICK FIRE  ESC/P PAUSE  R RETRY  N MUSIC");
   if (!paused && room->phase != ROOM_WON && room->phase != ROOM_LOST)
     return;
   int won = room->phase == ROOM_WON;
