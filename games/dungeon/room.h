@@ -15,14 +15,15 @@
 
 enum {
   ROOM_HZ = 120, ROOM_HEALTH = 4, ROOM_PILLARS = 2, ROOM_ENEMIES = 6, ROOM_SHOTS = 40,
-  ROOM_FIRE_TICKS = 15, ROOM_INVULNERABLE_TICKS = 96, ROOM_WINDUP_TICKS = 48
+  ROOM_FIRE_TICKS = 15, ROOM_INVULNERABLE_TICKS = 96, ROOM_WINDUP_TICKS = 48,
+  ROOM_DASH_TICKS = 18, ROOM_DASH_COOLDOWN_TICKS = 96
 };
 extern const Vec2 room_pillars[ROOM_PILLARS];
 
 typedef struct {
   Vec2 move; // World-space stick, length clamped to one.
   Vec2 aim;  // World-space direction, not a cursor position. Zero keeps previous aim.
-  int fire, restart; // Held fire, one-step restart pulse.
+  int fire, restart, dash; // Held fire, one-step restart and dash pulses.
 } RoomInput;
 
 enum RoomPhase { ROOM_FIGHT, ROOM_CLEAR, ROOM_WON, ROOM_LOST };
@@ -46,13 +47,15 @@ typedef struct {
   unsigned tick;
   Vec2 player, aim;
   int hp, invulnerable, cooldown;
+  int dash_ticks, dash_cooldown;
+  Vec2 dash_direction, trail[ROOM_DASH_TICKS];
   RoomEnemy enemies[ROOM_ENEMIES];
   RoomShot shots[ROOM_SHOTS];
 } Room;
 
 typedef struct {
   unsigned hits, kills, volleys; // One bit per enemy slot.
-  int fired, hurt, opened, won, lost, restarted;
+  int dashed, fired, hurt, opened, won, lost, restarted;
 } RoomEvents;
 
 void room_start(Room *room);

@@ -41,6 +41,59 @@ static int check_controls(void) {
   return 0;
 }
 
+static int check_dash(void) {
+  Room r;
+  room_start(&r);
+  Vec2 start = r.player;
+  RoomEvents e = room_step(&r, &(RoomInput){.move={1, 1}, .aim={-1, 0}, .dash=1, .fire=1});
+  CHECK(e.dashed && e.fired && r.shots[0].velocity.x < 0);
+  CHECK(r.dash_ticks == ROOM_DASH_TICKS && r.dash_cooldown == ROOM_DASH_COOLDOWN_TICKS);
+  // Reversing the stick or pressing again doesn't steer or extend the dash.
+  for (int i = 1; i < ROOM_DASH_TICKS; i++) {
+    Vec2 last = r.player;
+    e = room_step(&r, &(RoomInput){.move={-1, 0}, .dash=1});
+    CHECK(!e.dashed && r.player.x > last.x && r.player.y > last.y);
+    CHECK(r.trail[i].x == last.x && r.trail[i].y == last.y);
+  }
+  CHECK(fabsf(v2_len(v2_sub(r.player, start)) - 3.6f) < 0.0001f);
+  steps(&r, (RoomInput){0}, ROOM_DASH_COOLDOWN_TICKS - ROOM_DASH_TICKS - 1);
+  RoomInput dash = {.dash=1};
+  Vec2 end = r.player;
+  CHECK(!room_step(&r, &dash).dashed && r.player.x == end.x && !r.dash_ticks);
+  CHECK(room_step(&r, &dash).dashed && r.player.x < end.x && r.player.y == end.y); // Last aim.
+  CHECK(room_step(&r, &(RoomInput){.restart=1, .dash=1}).restarted);
+  CHECK(!r.dash_ticks && !r.dash_cooldown);
+
+  // Dash directly into a hound at the wall. Both contact and incoming
+  // bolts are harmless through the last dash tick, not one tick longer.
+  r.player.y = -ROOM_Y + ROOM_PLAYER_RADIUS;
+  r.enemies[0].pos = r.player;
+  for (int i = 0; i < ROOM_DASH_TICKS; i++) {
+    r.shots[0] = (RoomShot){.pos=r.player, .hostile=1, .life=10};
+    e = room_step(&r, &(RoomInput){.dash=!i, .aim={0, -2}});
+    CHECK(!e.hurt && !r.shots[0].life && r.hp == ROOM_HEALTH && r.player.y == -ROOM_Y + ROOM_PLAYER_RADIUS);
+  }
+  CHECK(room_step(&r, &(RoomInput){0}).hurt && r.hp == ROOM_HEALTH - 1);
+
+  // A dash must not replace the longer post-damage protection.
+  room_start(&r);
+  r.invulnerable = ROOM_INVULNERABLE_TICKS;
+  r.player = v2(0, 0);
+  for (int i = 0; i < ROOM_DASH_TICKS; i++) {
+    room_step(&r, &(RoomInput){.move={1, 0}, .dash=!i});
+    CHECK(r.player.x <= room_pillars[1].x - ROOM_PILLAR_RADIUS - ROOM_PLAYER_RADIUS + 0.0001f);
+  }
+  CHECK(r.player.x > 2.5f && r.invulnerable == ROOM_INVULNERABLE_TICKS - ROOM_DASH_TICKS);
+
+  room_start(&r);
+  r.phase = ROOM_CLEAR;
+  r.player.y = ROOM_Y - 1;
+  CHECK(room_step(&r, &dash).dashed);
+  steps(&r, (RoomInput){0}, 3);
+  CHECK(r.phase == ROOM_WON); // The locked direction counts at the open door.
+  return 0;
+}
+
 static int check_cover(void) {
   Room r;
   room_start(&r);
@@ -162,7 +215,7 @@ static int check_retry(void) {
   }
   CHECK(lost == 1 && hurt == ROOM_HEALTH && r.phase == ROOM_LOST && !r.hp);
   Room dead = r;
-  RoomInput input = {.move={1, 0}, .fire=1};
+  RoomInput input = {.move={1, 0}, .fire=1, .dash=1};
   steps(&r, input, 10);
   CHECK(!memcmp(&r, &dead, sizeof(r)));
   input.restart = 1;
@@ -218,7 +271,7 @@ static int check_playback(void) {
 }
 
 int main(void) {
-  if (check_controls() || check_cover() || check_spacing() || check_sentry() ||
+  if (check_controls() || check_dash() || check_cover() || check_spacing() || check_sentry() ||
       check_door() || check_retry() || check_playback())
     return 1;
   puts("dungeon: ok");

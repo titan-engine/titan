@@ -85,7 +85,7 @@ static void shoot(Room *r, Vec2 pos, Vec2 dir, int hostile) {
 }
 
 static void hurt(Room *r, RoomEvents *e) {
-  if (!r->invulnerable) {
+  if (!r->invulnerable && !r->dash_ticks) {
     r->hp--;
     r->invulnerable = ROOM_INVULNERABLE_TICKS;
     e->hurt = 1;
@@ -173,12 +173,28 @@ RoomEvents room_step(Room *r, const RoomInput *input) {
   r->tick++;
   if (r->invulnerable) r->invulnerable--;
   if (r->cooldown) r->cooldown--;
-  Vec2 move = input->move;
-  if (v2_len_sq(move) > 1)
-    move = unit(move);
-  r->player = constrain(v2_add_scaled(r->player, move, 6.0f / ROOM_HZ), ROOM_PLAYER_RADIUS);
+  if (r->dash_ticks) r->dash_ticks--;
+  if (r->dash_cooldown) r->dash_cooldown--;
   if (v2_len_sq(input->aim) > 0)
     r->aim = unit(input->aim);
+
+  Vec2 move = input->move;
+  if (input->dash && !r->dash_cooldown) {
+    r->dash_direction = v2_len_sq(move) > 0 ? unit(move) : r->aim;
+    r->dash_ticks = ROOM_DASH_TICKS;
+    r->dash_cooldown = ROOM_DASH_COOLDOWN_TICKS;
+    e.dashed = 1;
+  }
+  if (r->dash_ticks) {
+    r->trail[ROOM_DASH_TICKS - r->dash_ticks] = r->player;
+    move = r->dash_direction;
+  } else if (v2_len_sq(move) > 1) {
+    move = unit(move);
+  }
+  // Dash at four times walking speed, still resolving cover every walking stride.
+  int strides = r->dash_ticks ? 4 : 1;
+  for (int i = 0; i < strides; i++)
+    r->player = constrain(v2_add_scaled(r->player, move, 6.0f / ROOM_HZ), ROOM_PLAYER_RADIUS);
 
   if (r->phase == ROOM_CLEAR) {
     if (move.y > 0 && r->player.y >= ROOM_Y - ROOM_PLAYER_RADIUS &&

@@ -44,14 +44,19 @@ static void record(GameTrace *trace, const DungeonInput *input, const Game *game
   const Room *r = &game->room;
   // Nine significant digits round-trip the unnormalized binary32 aim vector.
   fprintf(out, "{\"tick\":%" PRIu64 ",\"input\":{\"move_x\":%d,\"move_y\":%d,\"fire\":%d,\"pause\":%d,"
-               "\"restart\":%d,\"focus_lost\":%d,\"aim_x\":%.8e,\"aim_y\":%.8e},",
+               "\"restart\":%d,\"focus_lost\":%d,\"dash\":%d,\"aim_x\":%.8e,\"aim_y\":%.8e},",
           trace->tick, (int)c->move.x, (int)c->move.y, c->fire, input->pause, c->restart, input->focus_lost,
-          c->aim.x, c->aim.y);
+          c->dash, c->aim.x, c->aim.y);
+  fprintf(out, "\"dash_ticks\":%d,\"dash_cooldown\":%d,", r->dash_ticks, r->dash_cooldown);
   fprintf(out, "\"phase\":\"%s\",\"room_tick\":%u,\"hp\":%d,\"x\":%.9g,\"y\":%.9g,\"aim\":[%.9g,%.9g],\"events\":[",
           game->paused ? "paused" : phases[r->phase], r->tick, r->hp, r->player.x, r->player.y, r->aim.x, r->aim.y);
   const char *sep = "";
   if (game->paused != was_paused && !e.restarted) {
     fprintf(out, "{\"kind\":\"%s\"}", game->paused ? "pause" : "resume");
+    sep = ",";
+  }
+  if (e.dashed) {
+    fprintf(out, "%s{\"kind\":\"dash\"}", sep);
     sep = ",";
   }
   if (e.fired) {
@@ -121,6 +126,7 @@ void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer 
   } else if (!game->paused) {
     const TitanButton *keys = input->keys;
     controls.room.move = v2(keys[TK_D].held - keys[TK_A].held, keys[TK_W].held - keys[TK_S].held);
+    controls.room.dash = keys[TK_SPACE].pressed;
     if (input->mouse_inside) {
       Vec2 pixel = v2(input->mouse_x, input->mouse_y);
       Vec2 cursor = viewport_world(input->width, input->height, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT, pixel);
@@ -134,20 +140,22 @@ void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer 
 int game_trace_format(const Game *game, uint32_t *seed) {
   (void)game;
   *seed = 0;
-  return 1001; // Dungeon v1, fixed room.
+  return 1002; // Dungeon v2, fixed room with dash.
 }
 
 int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
   (void)dt;
   // A game tag prevents even all-zero controls from being read as a flight.
-  if (strncmp(line, "D1 ", 3))
+  int legacy = !strncmp(line, "D1 ", 3);
+  if (!legacy && strncmp(line, "D2 ", 3))
     return 0;
   line += 3;
   DungeonInput input = {0};
   int x, y;
-  int *fields[] = {&x, &y, &input.room.fire, &input.pause, &input.room.restart, &input.focus_lost};
+  int *fields[] = {&x, &y, &input.room.fire, &input.pause, &input.room.restart, &input.focus_lost, &input.room.dash};
+  size_t count = sizeof(fields)/sizeof(fields[0]) - legacy; // D1 leaves dash at zero.
   char *end;
-  for (size_t i = 0; i < sizeof(fields)/sizeof(fields[0]); i++) {
+  for (size_t i = 0; i < count; i++) {
     long value = strtol(line, &end, 10);
     if (end == line || *end != ' ' || value < (i < 2 ? -1 : 0) || value > 1)
       return 0;

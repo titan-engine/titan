@@ -11,10 +11,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 FIELDS = ("turn", "thrust", "brake", "fire", "pause", "restart", "focus_lost")
 SEEDED_FIELDS = FIELDS + ("new_run", "advance")
-DUNGEON = 1001
+DUNGEON_TAGS = {1001: "D1 ", 1002: "D2 "}
+ROOM_FIELDS = ("move_x", "move_y", "fire", "pause", "restart", "focus_lost")
 TRACE_FIELDS = {
     1: FIELDS, 2: SEEDED_FIELDS, 3: SEEDED_FIELDS + ("upgrade",),
-    DUNGEON: ("move_x", "move_y", "fire", "pause", "restart", "focus_lost", "aim_x", "aim_y"),
+    1001: ROOM_FIELDS + ("aim_x", "aim_y"),
+    1002: ROOM_FIELDS + ("dash", "aim_x", "aim_y"),
 }
 CHOICES = {"turn": (-1, 0, 1), "upgrade": (0, 1, 2, 3, 4), "move_x": (-1, 0, 1), "move_y": (-1, 0, 1)}
 
@@ -30,8 +32,8 @@ def records(path):
     with path.open() as file:
         header = json.loads(file.readline())
         if type(header.get("trace")) is not int or header["trace"] not in TRACE_FIELDS or header.get("hz") != 120:
-            raise ValueError(f"{path}: expected Drift v1–3 or Dungeon 1001 at 120 Hz")
-        dungeon = header["trace"] == DUNGEON
+            raise ValueError(f"{path}: expected Drift v1–3 or Dungeon 1001–1002 at 120 Hz")
+        dungeon = header["trace"] in DUNGEON_TAGS
         if dungeon and "seed" in header:
             raise ValueError(f"{path}: Dungeon traces have no seed")
         seeded = header["trace"] in (2, 3)
@@ -83,8 +85,8 @@ def events(rows):
 
 def run(args, header, rows):
     # Only feed the initial seed and inputs, never captured simulation state.
-    dungeon = header["trace"] == DUNGEON
-    default = ROOT / ("build/dungeon/hot/titan" if dungeon else "build/hot/titan")
+    tag = DUNGEON_TAGS.get(header["trace"], "")
+    default = ROOT / ("build/dungeon/hot/titan" if tag else "build/hot/titan")
     command = [args.exe or default, "--replay"]
     fields = TRACE_FIELDS[header["trace"]]
     if header["trace"] in (2, 3):
@@ -94,7 +96,7 @@ def run(args, header, rows):
         # Nine significant digits per aim component keep lines below Titan's 62-byte limit.
         values = (keys[k] for k in fields)
         controls = " ".join(f"{v:.8e}" if type(v) is float else str(v) for v in values)
-        return ("D1 " if dungeon else "") + controls + "\n"
+        return tag + controls + "\n"
 
     data = "".join(encode(r["input"]) for r in rows if "input" in r)
     with args.output.open("xb") as out:
@@ -104,7 +106,7 @@ def run(args, header, rows):
 def timeline(path):
     rows = records(path)
     header = next(rows)
-    if header["trace"] == DUNGEON:
+    if header["trace"] in DUNGEON_TAGS:
         raise ValueError("view only supports Drift Salvage; use events for Ember Vault")
     data = list(rows)
     return {"name": path.name, **header, "events": list(events(data)),
