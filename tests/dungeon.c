@@ -73,6 +73,24 @@ static int check_cover(void) {
   return 0;
 }
 
+static int check_impacts(void) {
+  Room r;
+  room_start(&r);
+  r.shots[0] = (RoomShot){.pos={-2.8f, 0}, .velocity={-20, 0}, .life=50};
+  r.shots[1] = (RoomShot){.pos={11.85f, 0}, .velocity={6.5f, 0}, .life=50, .hostile=1};
+  r.enemies[4].cooldown = 1; // Reuse the player's shot slot for a volley.
+  RoomEvents e = room_step(&r, &(RoomInput){0});
+  CHECK(r.shots[0].hostile && r.shots[0].life && e.impact_count == 2);
+  CHECK(e.impacts[0].kind == HIT_COVER && e.impacts[0].pos.x < -2.9f && e.impacts[0].velocity.x == -20);
+  CHECK(e.impacts[1].kind == HIT_COVER_HOSTILE && e.impacts[1].pos.x > ROOM_X - ROOM_SHOT_RADIUS);
+  for (int i = 0; i < ROOM_SHOTS; i++)
+    r.shots[i] = (RoomShot){.pos={ROOM_X, 0}, .life=1};
+  e = room_step(&r, &(RoomInput){0});
+  CHECK(e.impact_count == ROOM_IMPACTS && !shots(&r, 0));
+  CHECK(!room_step(&r, &(RoomInput){0}).impact_count);
+  return 0;
+}
+
 static int check_spacing(void) {
   Room r;
   room_start(&r);
@@ -218,7 +236,7 @@ static int check_playback(void) {
 }
 
 int main(void) {
-  if (check_controls() || check_cover() || check_spacing() || check_sentry() ||
+  if (check_controls() || check_cover() || check_impacts() || check_spacing() || check_sentry() ||
       check_door() || check_retry() || check_playback())
     return 1;
   puts("dungeon: ok");

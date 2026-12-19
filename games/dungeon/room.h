@@ -50,9 +50,19 @@ typedef struct {
   RoomShot shots[ROOM_SHOTS];
 } Room;
 
+// Capture contact before a shot slot can be reused or cleared in this step.
+// Only the cosmetic detail is capped; damage and the event masks are not.
+enum { ROOM_IMPACTS = 8 };
+typedef struct {
+  Vec2 pos, velocity;
+  enum { HIT_COVER, HIT_COVER_HOSTILE, HIT_ENEMY } kind;
+} RoomImpact;
+
 typedef struct {
   unsigned hits, kills, volleys; // One bit per enemy slot.
   int fired, hurt, opened, won, lost, restarted;
+  int impact_count;
+  RoomImpact impacts[ROOM_IMPACTS];
 } RoomEvents;
 
 void room_start(Room *room);

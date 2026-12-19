@@ -1,5 +1,4 @@
 #include "game.h"
-#include "presentation.h"
 #include "src/viewport.h"
 
 #include <errno.h>
@@ -81,6 +80,46 @@ static void record(GameTrace *trace, const DungeonInput *input, const Game *game
   fputs("]}\n", out);
 }
 
+static void add_burst(DungeonEffects *fx, Vec2 pos, Vec2 direction, enum BurstKind kind, int duration) {
+  // Retire the oldest first. Deaths and player damage are appended last.
+  if (fx->count == (int)(sizeof(fx->bursts) / sizeof(*fx->bursts))) {
+    fx->count--;
+    memmove(fx->bursts, fx->bursts + 1, fx->count * sizeof(*fx->bursts));
+  }
+  fx->bursts[fx->count++] = (DungeonBurst){pos, direction, kind, 0, duration};
+}
+
+static void feedback(DungeonEffects *fx, const Room *room, const RoomEvents *e) {
+  if (e->restarted) {
+    *fx = (DungeonEffects){0};
+    return;
+  }
+  // Keep aging after the room clock stops (notably on the fatal hit).
+  int live = 0;
+  for (int i = 0; i < fx->count; i++) {
+    DungeonBurst b = fx->bursts[i];
+    if (++b.age < b.duration)
+      fx->bursts[live++] = b;
+  }
+  fx->count = live;
+  static const enum BurstKind sparks[] = {
+    [HIT_COVER] = ICE_SPARKS, [HIT_COVER_HOSTILE] = FIRE_SPARKS, [HIT_ENEMY] = STRIKE,
+  };
+  for (int i = 0; i < e->impact_count; i++) {
+    const RoomImpact *hit = &e->impacts[i];
+    add_burst(fx, hit->pos, v2_scale(hit->velocity, -1), sparks[hit->kind], 21);
+  }
+  for (int i = 0; i < ROOM_ENEMIES; i++) {
+    if (e->kills & (1u << i)) {
+      const RoomEnemy *enemy = &room->enemies[i];
+      int sentry = enemy->kind == ROOM_SENTRY;
+      add_burst(fx, enemy->pos, enemy->aim, sentry ? SENTRY_DEATH : HOUND_DEATH, sentry ? 56 : 42);
+    }
+  }
+  if (e->hurt)
+    add_burst(fx, room->player, room->aim, e->lost ? FALL : HURT, e->lost ? 66 : 30);
+}
+
 static void update(Game *game, const DungeonInput *input, AudioMixer *audio, GameTrace *trace) {
   int was_paused = game->paused;
   RoomEvents events = {0};
@@ -92,6 +131,7 @@ static void update(Game *game, const DungeonInput *input, AudioMixer *audio, Gam
   } else if (!game->paused || input->room.restart) {
     game->paused = 0;
     events = room_step(&game->room, &input->room);
+    feedback(&game->effects, &game->room, &events);
     if (audio) {
       if (events.restarted)
         audio_reset(audio);
@@ -109,6 +149,7 @@ void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer 
     switch (input->symbols[i]) {
     case TK_ESCAPE: case TK_P: controls.pause = 1; break;
     case TK_R: controls.room.restart = 1; break;
+    case TK_K: if (!controls.focus_lost) game->shake = !game->shake; break;
     }
   }
 
@@ -170,7 +211,7 @@ int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
 }
 
 GameCursor game_draw(const Game *game, int width, int height, const Vec2 *pointer) {
-  dungeon_draw(&game->room, width, height, game->paused);
+  dungeon_draw(&game->room, &game->effects, width, height, game->paused, game->shake);
   if (!pointer || game->paused || game->room.phase != ROOM_FIGHT)
     return CURSOR_SYSTEM;
   Vec2 target = viewport_world(width, height, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT, *pointer);

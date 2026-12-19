@@ -229,11 +229,8 @@ static void warning(const RoomEnemy *e) {
 }
 
 static void enemy(const RoomEnemy *e) {
-  if (!e->hp && !e->flash)
-    return;
-  draw_push_facing(e->pos, e->aim);
-  float flash = e->flash / 10.0f;
   if (e->hp) {
+    draw_push_facing(e->pos, e->aim);
     draw_glow(0, 0, 0.92f, INK, 1);
     unsigned red = e->flash ? IVORY : 0xff403b;
     if (e->kind == ROOM_HOUND) {
@@ -256,15 +253,72 @@ static void enemy(const RoomEnemy *e) {
       diamond(0.06f, 0, 0.22f, 0.31f, lock ? IVORY : 0xffb33e);
       diamond(0.12f, 0, 0.07f, 0.16f, lock ? FLAME : INK);
     }
+    glPopMatrix();
   }
-  if (flash > 0) {
-    draw_glow(0, 0, 1.5f, 0xff9a4f, flash);
-    for (int i = 0; i < 8; i++) {
-      glRotatef(45, 0, 0, 1);
-      diamond((e->hp ? 0.65f : 1.27f) * (1-flash*0.6f), 0, flash*0.26f, flash*0.09f, IVORY);
-    }
+}
+
+// A fan rebounds along the incoming bolt's axis. Fatal blows instead throw
+// shards of the creature's own color in a full circle, even on the last kill.
+static void burst(const DungeonBurst *b) {
+  int fan = b->kind == ICE_SPARKS || b->kind == FIRE_SPARKS || b->kind == STRIKE;
+  int heavy = b->kind == SENTRY_DEATH || b->kind == FALL;
+  int hurt = b->kind == HURT;
+  float t = (float)b->age / b->duration, fade = 1-t;
+  float travel = 1 - fade*fade;
+  float radius = fan ? 0.86f : heavy ? 2.15f : 1.56f;
+  static const unsigned colors[] = {
+    [ICE_SPARKS] = ICE, [FIRE_SPARKS] = FLAME, [STRIKE] = 0xffbe47,
+    [HOUND_DEATH] = FLAME, [SENTRY_DEATH] = 0xffbe47, [HURT] = 0xff354d, [FALL] = ICE,
+  };
+  unsigned color = colors[b->kind];
+  draw_push_facing(b->pos, b->direction);
+  draw_glow(0, 0, radius*1.14f, color, 0.92f*fade*fade);
+  if (!fan) {
+    ring(0, 0, 0.44f + radius*travel, 0.09f*fade, color, fade*fade);
+    if (heavy)
+      ring(0, 0, 0.26f + radius*travel, 0.04f*fade, IVORY, fade*fade);
   }
+  float flash = fmaxf(0, 1-3*t) * (fan ? 0.33f : 0.95f);
+  if (flash > 0 && !hurt) {
+    diamond(0, 0, flash, flash*0.17f, IVORY);
+    diamond(0, 0, flash*0.17f, flash, IVORY);
+  }
+
+  // Vary reach and spin by shard index only. No particle RNG or frame clock.
+  int count = fan ? 7 : heavy ? 19 : 13;
+  glBegin(GL_QUADS);
+  for (int i = 0; i < count; i++) {
+    float scale = 0.55f + (i*7 % 11)*0.045f;
+    float angle = fan ? (i-3)*0.39f : i*TITAN_TAU/count;
+    Vec2 outward = v2_dir(angle + 0.18f*sinf(i*13.0f));
+    Vec2 p = v2_scale(outward, (fan ? 0.10f : 0.46f) + radius*travel*scale);
+    int shard = !fan && !hurt && i%3 == 0;
+    Vec2 axis = shard ? v2_dir(angle + t*(i%2 ? 5 : -5)) : outward;
+    float length = (fan ? 0.25f : 0.42f)*fade*scale;
+    float width = length * (shard ? 0.50f : 0.20f);
+    draw_tint(i%3 == 1 ? IVORY : color, fminf(1, fade*2));
+    glVertex2f(p.x-axis.x*length, p.y-axis.y*length);
+    glVertex2f(p.x-axis.y*width, p.y+axis.x*width);
+    glVertex2f(p.x+axis.x*length, p.y+axis.y*length);
+    glVertex2f(p.x+axis.y*width, p.y-axis.x*width);
+  }
+  glEnd();
   glPopMatrix();
+}
+
+// A brief kick to the masonry only. Never transform actors, targeting,
+// warning lines or the HUD. Concurrent hits cannot add up to a larger kick.
+static Vec2 tremor(const DungeonEffects *fx) {
+  Vec2 offset = {0};
+  for (int i = 0; i < fx->count; i++) {
+    const DungeonBurst *b = &fx->bursts[i];
+    if (b->age >= 14 || (b->kind != HURT && b->kind != SENTRY_DEATH && b->kind != HOUND_DEATH))
+      continue;
+    float strength = (b->kind == HURT ? 0.065f : 0.036f) * (1 - b->age/14.0f);
+    if (strength*strength > v2_len_sq(offset))
+      offset = v2_scale(v2_dir(b->age*1.02f), strength);
+  }
+  return offset;
 }
 
 static void player(const Room *room, float time) {
@@ -330,7 +384,7 @@ static void shot(const RoomShot *s) {
   glPopMatrix();
 }
 
-static void hud(const Room *room, int paused) {
+static void hud(const Room *room, int paused, int shake) {
   // Dim torch spill behind the lettering, not the playable floor.
   draw_tint(INK, 0.65f);
   draw_rect(-13, 7.96f, 26, 1.04f);
@@ -364,10 +418,12 @@ static void hud(const Room *room, int paused) {
     diamond(0, side*1.72f, 0.33f, 0.19f, accent);
   }
   draw_text_centered(0, 1.0f, 0.14f, accent, paused ? "PAUSED" : won ? "YOU ESCAPED" : "YOU FELL");
-  draw_text_centered(0, -0.53f, 0.068f, IVORY, paused ? "ESC/P RESUME   R RETRY" : "R RETRY");
+  draw_text_centered(0, paused ? -0.14f : -0.53f, 0.068f, IVORY, paused ? "ESC/P RESUME   R RETRY" : "R RETRY");
+  if (paused)
+    draw_text_centered(0, -0.92f, 0.056f, BRASS, shake ? "K  SHAKE ON" : "K  SHAKE OFF");
 }
 
-void dungeon_draw(const Room *room, int width, int height, int paused) {
+void dungeon_draw(const Room *room, const DungeonEffects *effects, int width, int height, int paused, int shake) {
   if (!draw_ortho(width, height, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT, -4, 4))
     return;
   glClearColor(0.033f, 0.030f, 0.078f, 1);
@@ -384,7 +440,13 @@ void dungeon_draw(const Room *room, int width, int height, int paused) {
   glLightModelfv(GL_LIGHT_MODEL_AMBIENT, fill);
 
   float time = (float)room->tick / ROOM_HZ;
+  glPushMatrix();
+  if (shake && !paused && (room->phase == ROOM_FIGHT || room->phase == ROOM_CLEAR)) {
+    Vec2 offset = tremor(effects);
+    glTranslatef(offset.x, offset.y, 0);
+  }
   vault(room, time);
+  glPopMatrix();
   if (room->phase == ROOM_FIGHT || room->phase == ROOM_LOST) {
     for (int i = 0; i < ROOM_ENEMIES; i++) {
       const RoomEnemy *e = &room->enemies[i];
@@ -394,9 +456,12 @@ void dungeon_draw(const Room *room, int width, int height, int paused) {
     for (int i = 0; i < ROOM_ENEMIES; i++)
       enemy(&room->enemies[i]);
   }
-  player(room, time);
+  for (int i = 0; i < effects->count; i++)
+    burst(&effects->bursts[i]);
+  if (room->hp)
+    player(room, time);
   for (int i = 0; i < ROOM_SHOTS; i++)
     if (room->shots[i].life)
       shot(&room->shots[i]);
-  hud(room, paused);
+  hud(room, paused, shake);
 }

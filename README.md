@@ -105,6 +105,8 @@ ninja dungeon-dynamic
 
 Clear all six enemies, then walk north through the open door. Use the pillars for cover. Move with **WASD**, aim the in-game crosshair with the **mouse**, and tap or hold the **left button** to fire. **Esc** or **P** pauses and resumes. Losing focus pauses automatically; release the mouse button before firing again. **R** retries the room, even while paused. **M** toggles sound and **Q** quits.
 
+Blue sparks and a high ping mean your bolt struck cover. Enemy bolts sputter orange against stone. Listen for a crunch on a hound hit or a metallic ring on a sentry; a kill sends shards in all directions. **K** toggles a small scenery shake on kills and damage (off by default; the pause screen shows the setting). The aiming plane and HUD stay fixed. Effects advance at 120 Hz, freeze on pause and clear on retry. The shake preference lasts for the session and isn't part of the replay.
+
 Record a room in any build, then replay headlessly from the fixed layout:
 
 ```sh

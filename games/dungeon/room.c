@@ -110,6 +110,8 @@ static void advance_shots(Room *r, RoomEvents *e, int hostile) {
     s->pos = v2_add_scaled(s->pos, s->velocity, 1.0f / ROOM_HZ);
     s->life--;
     if (blocked(s->pos)) {
+      if (e->impact_count < ROOM_IMPACTS)
+        e->impacts[e->impact_count++] = (RoomImpact){s->pos, s->velocity, hostile ? HIT_COVER_HOSTILE : HIT_COVER};
       s->life = 0;
     } else if (hostile) {
       if (v2_in_circle(s->pos, r->player, ROOM_PLAYER_RADIUS + ROOM_SHOT_RADIUS)) {
@@ -125,6 +127,8 @@ static void advance_shots(Room *r, RoomEvents *e, int hostile) {
         enemy->flash = 10;
         if (--enemy->hp == 0)
           e->kills |= 1u << j;
+        else if (e->impact_count < ROOM_IMPACTS)
+          e->impacts[e->impact_count++] = (RoomImpact){s->pos, s->velocity, HIT_ENEMY};
         s->life = 0;
         break;
       }

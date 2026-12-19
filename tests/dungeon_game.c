@@ -32,6 +32,65 @@ static int audible(AudioMixer *audio) {
   return 0;
 }
 
+static int check_feedback(AudioMixer *audio) {
+  Game live = {0}, replay = {0};
+  room_start(&live.room);
+  room_start(&replay.room);
+  TitanInput input = {0};
+  input_pointer(&input, 250, 550, 1400, 900, 1400, 900, 1); // Western hound.
+  input_button(&input.mouse[MOUSE_LEFT], 1);
+  tap(&input, TK_K);
+  int hit = 0, killed = 0;
+  for (int i = 0; i < 90; i++) {
+    game_update_live(&live, &input, 1.f/GAME_HZ, audio, NULL);
+    input_consumed(&input);
+    CHECK(game_replay_step(&replay, "D1 0 0 1 0 0 0 -9 3", 1.f/GAME_HZ, NULL));
+    CHECK(live.shake && !replay.shake);
+    CHECK(!memcmp(&live.room, &replay.room, sizeof(Room)));
+    CHECK(!memcmp(&live.effects, &replay.effects, sizeof(DungeonEffects)));
+    for (int j = 0; j < live.effects.count; j++) {
+      const DungeonBurst *b = &live.effects.bursts[j];
+      hit |= b->kind == STRIKE && b->direction.x > 0;
+      killed |= b->kind == HOUND_DEATH;
+    }
+  }
+  CHECK(hit && killed && live.effects.count && audible(audio));
+  DungeonEffects frozen = live.effects;
+  input_focus_lost(&input);
+  for (int i = 0; i < ROOM_HZ; i++) {
+    game_update_live(&live, &input, 1.f/GAME_HZ, audio, NULL);
+    input_consumed(&input);
+  }
+  CHECK(live.paused && !audible(audio) && !memcmp(&live.effects, &frozen, sizeof(frozen)));
+  tap(&input, TK_K);
+  game_update_live(&live, &input, 1.f/GAME_HZ, audio, NULL);
+  input_consumed(&input);
+  CHECK(live.paused && !live.shake && !memcmp(&live.effects, &frozen, sizeof(frozen)));
+  tap(&input, TK_K);
+  tap(&input, TK_R);
+  game_update_live(&live, &input, 1.f/GAME_HZ, audio, NULL);
+  CHECK(!live.paused && !live.effects.count && live.shake && !audible(audio));
+
+  // The last enemy's death survives shot cleanup, then ages out in CLEAR.
+  Room *r = &live.room;
+  memset(r->enemies, 0, sizeof(r->enemies));
+  r->enemies[0] = (RoomEnemy){.pos={0, -4.3f}, .aim={0, -1}, .kind=ROOM_SENTRY, .hp=1};
+  CHECK(game_replay_step(&live, "D1 0 0 1 0 0 0 0 1", 0, NULL));
+  CHECK(r->phase == ROOM_CLEAR && live.effects.count == 1 && live.effects.bursts[0].kind == SENTRY_DEATH);
+  for (int i = 0; i < ROOM_HZ; i++)
+    CHECK(game_replay_step(&live, "D1 0 0 0 0 0 0 0 0", 0, NULL));
+  CHECK(!live.effects.count);
+  CHECK(game_replay_step(&live, "D1 0 0 0 0 1 0 0 0", 0, NULL));
+  r->hp = 1;
+  r->shots[0] = (RoomShot){.pos=r->player, .hostile=1, .life=10};
+  CHECK(game_replay_step(&live, "D1 0 0 0 0 0 0 0 0", 0, NULL));
+  CHECK(r->phase == ROOM_LOST && live.effects.count == 1 && live.effects.bursts[0].kind == FALL);
+  for (int i = 0; i < ROOM_HZ; i++)
+    CHECK(game_replay_step(&live, "D1 0 0 0 0 0 0 0 0", 0, NULL));
+  CHECK(!live.effects.count && r->tick == 1);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--record"))
     trace.file = stdout;
@@ -39,6 +98,7 @@ int main(int argc, char **argv) {
   AudioMixer *audio = audio_create(&allocator);
   Game *game = game_create(&allocator, 42);
   CHECK(game && audio && !game->paused && !game->room.tick);
+  CHECK(!check_feedback(audio));
   uint32_t seed = 42;
   CHECK(game_trace_format(game, &seed) == 1001 && !seed);
   CHECK(!game_replay_step(game, "", 1.f / GAME_HZ, NULL));
