@@ -1,6 +1,7 @@
 #include "flight.h"
 #include "src/random.h"
 
+#include <limits.h>
 #include <math.h>
 #include <string.h>
 
@@ -71,7 +72,7 @@ static void generate_belt(Flight *f) {
   }
 }
 
-void flight_start(Flight *f, uint32_t seed, int sector) {
+static void launch(Flight *f, uint32_t seed, int sector, RunStats checkpoint) {
   static const Body2D classic[] = {
     {  0.0f,  5.3f,  0.28f, -0.2f,  1.15f},
     { -6.8f,  2.8f,  1.1f,  -0.7f,  1.55f},
@@ -101,6 +102,23 @@ void flight_start(Flight *f, uint32_t seed, int sector) {
   }
   for (int i = 0; i < f->rock_count; i++)
     f->rocks[i].hp = 1 + (int)(f->rocks[i].body.radius * 2);
+  f->sector_start = checkpoint;
+  f->stats = checkpoint;
+  f->stats.available += f->rock_count; // Only original rocks carry cores.
+}
+
+void flight_start(Flight *f, uint32_t seed, int sector) {
+  launch(f, seed, sector, (RunStats){0});
+}
+
+static unsigned percentage(unsigned count, unsigned total) {
+  return total ? (1000ULL * count + total/2) / total : 0;
+}
+
+RunResult flight_result(const Flight *f) {
+  const RunStats *s = &f->stats;
+  return (RunResult){percentage(s->hits, s->shots), s->damage, s->ticks,
+                     percentage(s->secured, s->available), flight_score(f)};
 }
 
 static void burst(Flight *f, float x, float y, int count) {
@@ -235,6 +253,8 @@ static void hit_rock(Flight *f, Rock *rock) {
     if (!v2_in_circle(v2(p->x, p->y), body_pos(b), b->radius))
       continue;
     p->life = 0;
+    // The event mask combines multiple hits and omits killing shots.
+    f->stats.hits++;
     rock->flash = 0.1f;
     if (--rock->hp == 0) {
       if (rock->kind == FRAGMENT) {
@@ -299,7 +319,7 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
       bank -= upgrade_price(f->selected);
       upgrades |= 1u << (f->selected-1);
     }
-    flight_start(f, f->seed, f->sector + advance);
+    launch(f, f->seed, f->sector + advance, advance ? f->stats : f->sector_start);
     f->previous_score = bank;
     f->upgrades = upgrades;
     f->hull = hull_capacity(f);
@@ -327,6 +347,9 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
   int was_on_pad = on_pad(&f->ship);
   int had_quota = f->cargo >= QUOTA;
   pilot(f, input, dt, &events);
+  if (f->stats.ticks < UINT_MAX)
+    f->stats.ticks++;
+  f->stats.shots += events.fired;
   for (int i = 0; i < SHOTS; i++) {
     Particle *p = &f->shots[i];
     if (p->life <= 0)
@@ -371,6 +394,7 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
     if (f->shield <= 0) {
       events.damage |= bit;
       f->hull--;
+      f->stats.damage++;
       f->shield = 1.6f;
       burst(f, f->ship.x, f->ship.y, 26);
     }
@@ -396,5 +420,7 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
       }
     }
   }
+  if (f->phase == RECOVERED)
+    f->stats.secured += f->cargo;
   return events;
 }

@@ -29,9 +29,9 @@ DEFAULT_GAME = "drift"
 GAME_API = "src/game/game.h"
 GAMES = {
     "drift": Module(("games/drift/game.c", "games/drift/flight.c", "games/drift/render.c",
-                     "games/drift/sound.c", "games/drift/trace.c"),
+                     "games/drift/sound.c", "games/drift/trace.c", "games/drift/records.c"),
                     deps=("physics", "audio"), api=GAME_API, libs=("GL", "m"),
-                    defines=("TITAN_GAME_STATE_VERSION=8",)),
+                    defines=("TITAN_GAME_STATE_VERSION=17",)),
     "dungeon": Module(("games/dungeon/game.c", "games/dungeon/room.c", "games/dungeon/render.c",
                        "games/dungeon/sound.c"), deps=("audio",), api=GAME_API, libs=("GL", "m"),
                       defines=("TITAN_GAME_STATE_VERSION=0xD001",)),

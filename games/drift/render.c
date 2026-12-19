@@ -365,7 +365,62 @@ static void shipyard(const Flight *f) {
   draw_text_centered(0,-4.45f,0.052f,ICE,text);
 }
 
-static void hud(const Flight *f) {
+static void result_column(float x, RunResult r, unsigned improved) {
+  char rows[5][32];
+  snprintf(rows[0],sizeof(rows[0]),"%.1f%%",r.accuracy/10.0);
+  snprintf(rows[1],sizeof(rows[1]),"%u",r.damage);
+  snprintf(rows[2],sizeof(rows[2]),"%.3f S",(double)r.ticks/GAME_HZ);
+  snprintf(rows[3],sizeof(rows[3]),"%.1f%%",r.salvage/10.0);
+  snprintf(rows[4],sizeof(rows[4]),"%u",r.score);
+  for (int i = 0; i < 5; i++) {
+    float y = 2.26f - i*1.25f;
+    int record = improved & (1u << i);
+    if (record)
+      draw_text(4.05f,y-0.09f,0.046f,ICE,"NEW");
+    float size = fminf(0.068f,5.25f/draw_text_width(1,rows[i]));
+    draw_text_centered(x,y,size,record ? ICE : i == 4 ? GOLD : WHITE,r.ticks ? rows[i] : "-");
+  }
+}
+
+static void results(const Flight *f, const Records *records) {
+  int won = f->phase == RECOVERED;
+  unsigned muted = 0x9bb7ce;
+  draw_tint(0x07111f,0.96f);
+  draw_rect(-11.6f,-6.12f,23.2f,12.24f);
+  draw_text(-10.5f,5.25f,0.12f,won ? ICE : 0xff7954,won ? "ALL SECTORS CLEARED" : "HULL LOST");
+  char text[64];
+  if (won)
+    snprintf(text,sizeof(text),"FINAL HAUL   /   %d BASE   /   %d BONUS",QUOTA*CORE_POINTS,flight_haul(f)-QUOTA*CORE_POINTS);
+  else
+    snprintf(text,sizeof(text),"SECTOR %d   /   %d PTS LOST   /   BANK %d",f->sector,flight_haul(f),flight_score(f));
+  draw_text(-10.5f,3.98f,0.055f,GOLD,text);
+  draw_text(-10.5f,3.1f,0.05f,muted,"RUN REPORT");
+  draw_text_centered(1.2f,3.1f,0.05f,muted,"THIS RUN");
+  draw_text_centered(8,3.1f,0.05f,muted,"PERSONAL BEST");
+  static const char labels[5][20] = {"ACCURACY", "HULL DAMAGE", "EXTRACTION TIME", "SALVAGE", "SCORE"};
+  for (int i = 0; i < 5; i++) {
+    float y = 2.26f - i*1.25f;
+    draw_tint(i == 4 ? 0x242739 : 0x101f31,1);
+    draw_rect(-10.85f,y-0.79f,21.7f,1.08f);
+    const char *label = !won && i == 2 ? "FLIGHT TIME" : labels[i];
+    draw_text(-10.45f,y,0.064f,i == 4 ? GOLD : WHITE,label);
+    if (i == 0 || i == 3) {
+      const RunStats *s = &f->stats;
+      if (i == 0)
+        snprintf(text,sizeof(text),"%u/%u HITS",s->hits,s->shots);
+      else
+        snprintf(text,sizeof(text),"%u/%u CORES",s->secured,s->available);
+      float size = fminf(0.049f,4.7f/draw_text_width(1,text));
+      draw_text(-5.95f,y-0.06f,size,muted,text);
+    }
+  }
+  result_column(1.2f,flight_result(f),0);
+  result_column(8,records->best,records->improved);
+  draw_text_centered(0,-4.42f,0.054f,records->unsaved ? GOLD : muted,
+                     records->unsaved ? "BESTS IN MEMORY ONLY" : "ONLY FIVE-SECTOR CLEARS SET PERSONAL BESTS");
+}
+
+static void hud(const Flight *f, const Records *records) {
   draw_tint(0x07111f, 0.9f);
   draw_rect(-16,8.48f,32,1.52f);
   draw_rect(-16,-10,32,1.52f);
@@ -405,7 +460,7 @@ static void hud(const Flight *f) {
   }
   if (f->phase == FLYING && f->cargo >= QUOTA)
     approach(f);
-  else if (f->phase == RECOVERED)
+  else if (f->phase == RECOVERED || f->phase == LOST)
     draw_text_centered(0,-9.01f,0.055f,0xb6ccda,"R  RETRY SECTOR     N  NEW RUN     Q  QUIT");
   else
     draw_text_centered(0,-9.01f,0.05f,0xb6ccda,
@@ -425,31 +480,21 @@ static void hud(const Flight *f) {
     glPushMatrix();
     if (f->phase == RECOVERED)
       glTranslatef(2.6f,0,0);
-    if (f->phase == RECOVERED && f->sector < SECTORS) {
-      shipyard(f);
+    if (f->phase != PAUSED) {
+      if (f->phase == RECOVERED && f->sector < SECTORS)
+        shipyard(f);
+      else
+        results(f,records);
       glPopMatrix();
       return;
     }
     draw_tint(0x07111f,0.87f);
     draw_rect(-11.6f,-2.36f,23.2f,4.72f);
-    const char *title = "HULL LOST", *action = "R  RETRY SECTOR    N  NEW RUN";
-    if (f->phase == PAUSED) {
-      title = "PAUSED";
-      action = "ESC  RESUME    R  RETRY SECTOR    N  NEW RUN";
-    } else if (f->phase == RECOVERED) {
-      title = "ALL SECTORS CLEARED";
-    }
-    draw_text_centered(0,1.65f,0.16f, f->phase == LOST ? 0xff7954 : ICE, title);
-    if (f->phase == RECOVERED) {
-      snprintf(goal,sizeof(goal),"%d BASE   /   %d BONUS   /   BANK %d",
-               QUOTA*CORE_POINTS, flight_haul(f)-QUOTA*CORE_POINTS, flight_score(f));
-    } else {
-      snprintf(goal,sizeof(goal),"%d PTS %s   /   BANK %d",flight_haul(f),
-               f->phase == LOST ? "LOST" : "ON BOARD",flight_score(f));
-    }
+    draw_text_centered(0,1.65f,0.16f,ICE,"PAUSED");
+    snprintf(goal,sizeof(goal),"%d PTS ON BOARD   /   BANK %d",flight_haul(f),flight_score(f));
     draw_text_centered(0,-0.08f,0.062f,GOLD,goal);
-    draw_text_centered(0,-1.28f,0.07f,WHITE,action);
-    if (f->phase == PAUSED && f->upgrades) {
+    draw_text_centered(0,-1.28f,0.07f,WHITE,"ESC  RESUME    R  RETRY SECTOR    N  NEW RUN");
+    if (f->upgrades) {
       float y = -2.75f;
       for (int id = ARMOR; id < UPGRADE_COUNT; id++) {
         if (installed(f, id)) {
@@ -462,7 +507,7 @@ static void hud(const Flight *f) {
   }
 }
 
-void flight_draw(const Flight *f, int width, int height) {
+void flight_draw(const Flight *f, const Records *records, int width, int height) {
   // Fit the entire sector on any display. Tilt only the models, never the
   // simulation or aiming plane. Positive Z is closer to the camera.
   if (!draw_ortho(width, height, 32, 20, -16, 16))
@@ -501,5 +546,5 @@ void flight_draw(const Flight *f, int width, int height) {
   glDisable(GL_LIGHTING);
   glDisable(GL_DEPTH_TEST);
   effects(f);
-  hud(f);
+  hud(f,records);
 }
