@@ -138,6 +138,14 @@ def check_reload(hot, dynamic):
     print("independent reload and rollback: OK")
 
 
+def expect_line(process, prefix):
+    if not select.select([process.stdout], [], [], 5)[0]:
+        sys.exit(f"auto: timed out waiting for {prefix!r}")
+    line = process.stdout.readline().decode()
+    if not line.startswith(prefix):
+        sys.exit(f"auto: expected {prefix!r}, got {line!r}")
+
+
 def check_automatic(hot):
     with tempfile.TemporaryDirectory(dir=hot.parent) as tmp:
         directory = Path(tmp)
@@ -185,11 +193,7 @@ def check_automatic(hot):
         with subprocess.Popen([directory / "titan"], cwd="/", stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0) as process:
             def expect(prefix):
-                if not select.select([process.stdout], [], [], 5)[0]:
-                    sys.exit(f"auto: timed out waiting for {prefix!r}")
-                line = process.stdout.readline().decode()
-                if not line.startswith(prefix):
-                    sys.exit(f"auto: expected {prefix!r}, got {line!r}")
+                expect_line(process, prefix)
 
             def tick(value, command=b"tick\n"):
                 process.stdin.write(command)
@@ -254,6 +258,81 @@ def check_automatic(hot):
     print("automatic publication, coordinated swaps and rollback: OK")
 
 
+def check_migration(hot, batch):
+    with tempfile.TemporaryDirectory(dir=hot) as tmp:
+        directory = Path(tmp)
+        shutil.copy(hot / "titan", directory)
+        libraries = [Path(shutil.copy(p, directory)) for p in hot.glob(f"libtitan_*{LIB_SUFFIX}")]
+        marker = directory / "titan.ready"
+        publish(marker, libraries)
+
+        def link(name, variant=None):
+            source = test_image(variant) if variant else library(name)
+            shutil.copy(hot / source, directory / "link.tmp")
+            (directory / "link.tmp").replace(directory / library(name))
+
+        with subprocess.Popen([directory / "titan"], cwd="/", stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0) as process:
+            def command(line, expected):
+                process.stdin.write((line + "\n").encode())
+                expect_line(process, expected + "\n")
+
+            try:
+                command("tick", "7")
+                # Wrong source in the candidate; then a valid offer to a target
+                # that the live image hasn't authorized.
+                for variant in ("counter_wrong_pair", "counter_unapproved"):
+                    link("game", variant)
+                    process.stdin.write(b"r game\n")
+                    expect_line(process, "game: incompatible state version")
+                    expect_line(process, "Reload rejected")
+                command("tick", "14")
+
+                if batch:
+                    link("engine", "step")
+                    link("game", "counter_v2")
+                    link("audio", "audio_schema")
+                    publish(marker, libraries)
+                    expect_line(process, "audio: incompatible")
+                    expect_line(process, "Reload rejected")
+                    command("tick", "21")
+
+                    link("audio")
+                    link("game", "counter_oom")
+                    publish(marker, libraries)
+                    expect_line(process, "game: migration failed.")
+                    expect_line(process, "Reload rejected")
+                    command("tick", "28")  # old game AND old engine
+                    command("r audio", "audio reloaded.")  # not committed by the failed batch
+
+                    link("game", "counter_v2")
+                    publish(marker, libraries)
+                    expect_line(process, "Destroy counter f001 at 28.")
+                    expect_line(process, "Engine reloaded.")
+                    command("tick", "138")  # preserved 28 + new stride 11 * new step 10
+                    final = 248
+                else:
+                    link("game", "counter_v2")
+                    command("r game", "Destroy counter f001 at 14.")
+                    expect_line(process, "game reloaded.")
+                    command("tick", "25")
+                    final = 36
+
+                link("game")  # no reverse migration
+                process.stdin.write(b"r game\n")
+                expect_line(process, "game: incompatible")
+                expect_line(process, "Reload rejected")
+                link("game", "counter_v2")
+                command("r game", "game reloaded.")  # same schema: don't migrate twice
+                command("tick", str(final))
+                output, _ = process.communicate(b"q\n", timeout=5)
+                if process.returncode or output != f"Destroy counter f002 at {final}.\n".encode():
+                    sys.exit(f"migration: unexpected shutdown {process.returncode}: {output!r}")
+            finally:
+                if process.poll() is None:
+                    process.kill()
+
+
 inspector = "otool" if DARWIN else "readelf"
 if not shutil.which(inspector):
     sys.exit(f"ninja check requires {inspector}")
@@ -277,3 +356,6 @@ for test in ("dungeon", "dungeon_presentation", "dungeon_game"):
     subprocess.run([Path("build/dungeon/static/test") / test], check=True, timeout=5)
 check_reload(by_mode["hot"], by_mode["dynamic"])
 check_automatic(by_mode["hot"])
+for batch in (False, True):
+    check_migration(Path("build/fixture/hot").resolve(), batch)
+print("game migration, ownership and batch rollback: OK")
