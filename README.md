@@ -90,6 +90,18 @@ After docking in sectors 1–4, wait for the clamps to close to see the shipyard
 
 Each part can be bought once per run. **R** restores the bank and equipment you started this sector with, discarding any pending purchase. **N** starts a fresh run without upgrades.
 
+### Run report and personal bests
+
+Losing your hull or docking in sector five shows the run so far next to your local records. Only **five-sector clears** can set records. Each row tracks its own best across seeds, so the bests can come from different runs. **R** discards this sector's attempt, including its time and damage, without erasing any personal best. **N** resets all run totals.
+
+- **Accuracy:** shots that hit a rock or fragment divided by shots fired, including killing shots. No shots counts as 0%. Percentages are compared to the nearest 0.1%.
+- **Hull damage:** hull points lost, excluding shielded contacts. Lower is better.
+- **Extraction time:** active flight ticks through final capture, shown in seconds. Ready screens, pauses, docking animations and the shipyard don't count. On a loss, this is flight time up to impact.
+- **Salvage:** cores safely docked divided by original asteroids in sectors entered. Fragments don't count, and a lost haul isn't secured.
+- **Score:** final bank after equipment purchases, not gross earnings.
+
+Live play saves improvements to `$XDG_STATE_HOME/titan/drift-v1.txt`. Without an absolute `XDG_STATE_HOME`, the base is `~/.local/state` on Linux or `~/Library/Application Support` on macOS. Quit and remove the file to reset records. If the file is malformed or can't be saved, the game keeps bests in memory only and leaves the existing file alone. Headless replay neither reads nor writes records. Restart older hot builds once for Drift state version 17.
+
 ### Sound
 
 The thruster sound follows actual engine and maneuvering jet output. Guns, hits, explosions, hull damage and salvage pickups use synthesized effects. Tweak the cues in [sound.c](games/drift/sound.c) or the stereo mixer in [audio.c](src/audio/audio.c) while playing. No sound files or additional packages are needed. If SDL can't open an output device, the game continues silently. `ninja check` mixes samples offline without opening a device.

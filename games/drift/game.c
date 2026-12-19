@@ -11,6 +11,7 @@
 struct Game {
   PhysicsWorld *world;
   Flight flight;
+  Records records;
 };
 
 const char *game_title(void) {
@@ -27,6 +28,7 @@ Game *game_create(const TitanAllocator *allocator, uint32_t seed) {
     return NULL;
   }
   flight_start(&game->flight, seed, 1);
+  game->records = (Records){0};
   return game;
 }
 
@@ -77,7 +79,12 @@ static void game_update(Game *game, const GameInput *input, float dt, AudioMixer
 
 void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer *audio, GameTrace *trace) {
   GameInput controls = flight_controls(input);
+  enum Phase before = game->flight.phase;
   game_update(game, &controls, dt, audio, trace);
+  // Only live play touches local records, once on entry to the results.
+  const Flight *f = &game->flight;
+  if (f->phase != before && (f->phase == LOST || (f->phase == RECOVERED && f->sector == SECTORS)))
+    flight_records(&game->records, f);
 }
 
 int game_trace_format(const Game *game, uint32_t *seed) {
@@ -113,6 +120,6 @@ int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
 
 GameCursor game_draw(const Game *game, int width, int height, const Vec2 *pointer) {
   (void)pointer;
-  flight_draw(&game->flight, width, height);
+  flight_draw(&game->flight, &game->records, width, height);
   return CURSOR_SYSTEM;
 }

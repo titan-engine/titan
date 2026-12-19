@@ -47,6 +47,23 @@ typedef struct {
 } Particle;
 
 typedef struct {
+  unsigned ticks, shots, hits, damage, secured, available;
+} RunStats;
+
+// Accuracy and salvage are in tenths of a percent. Zero ticks means no clear.
+typedef struct {
+  unsigned accuracy, damage, ticks, salvage, score;
+} RunResult;
+
+enum { BEST_ACCURACY=1, BEST_DAMAGE=2, BEST_TIME=4, BEST_SALVAGE=8, BEST_SCORE=16 };
+
+typedef struct {
+  RunResult best;
+  unsigned improved;
+  int unsaved;
+} Records;
+
+typedef struct {
   enum Phase phase;
   Body2D ship;
   float heading, yaw_rate, bank, thrust;
@@ -57,6 +74,7 @@ typedef struct {
   uint32_t seed, effects_rng;
   int sector, rock_count;
   int previous_score; // Bank on sector entry, after purchases.
+  RunStats stats, sector_start; // Retry rolls back to the last launch.
   unsigned upgrades;
   int selected; // Pending choice at the carrier. Enter commits it.
   Rock rocks[ROCK_SLOTS]; // hp > 0: solid, 0: exposed core, -1: gone
@@ -120,6 +138,8 @@ void flight_start(Flight *flight, uint32_t seed, int sector);
 FlightEvents flight_update(Flight *flight, const GameInput *input, float dt);
 void flight_sound(AudioMixer *mixer, const Flight *flight, FlightEvents events);
 void flight_record(GameTrace *trace, const GameInput *input, const Flight *flight, FlightEvents events);
-void flight_draw(const Flight *flight, int width, int height);
+RunResult flight_result(const Flight *flight);
+void flight_records(Records *records, const Flight *flight);
+void flight_draw(const Flight *flight, const Records *records, int width, int height);
 
 #endif
