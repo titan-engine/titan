@@ -11,6 +11,7 @@
 struct Game {
   PhysicsWorld *world;
   Flight flight;
+  Ghost *ghost;
 };
 
 const char *game_title(void) {
@@ -26,11 +27,14 @@ Game *game_create(const TitanAllocator *allocator, uint32_t seed) {
     allocator->release(game);
     return NULL;
   }
+  game->ghost = NULL;
   flight_start(&game->flight, seed, 1);
   return game;
 }
 
 void game_destroy(Game *game, const TitanAllocator *allocator) {
+  if (game->ghost)
+    allocator->release(game->ghost);
   physics_destroy(game->world, allocator);
   allocator->release(game);
 }
@@ -77,7 +81,16 @@ static void game_update(Game *game, const GameInput *input, float dt, AudioMixer
 
 void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer *audio, GameTrace *trace) {
   GameInput controls = flight_controls(input);
+  enum Phase before = game->flight.phase;
   game_update(game, &controls, dt, audio, trace);
+  ghost_step(game->ghost, &game->flight, before);
+}
+
+int game_load_ghost(Game *game, const TitanAllocator *allocator, FILE *file) {
+  if (game->ghost)
+    return 0;
+  game->ghost = ghost_load(file, game->flight.seed, allocator);
+  return game->ghost != NULL;
 }
 
 int game_trace_format(const Game *game, uint32_t *seed) {
@@ -113,6 +126,7 @@ int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
 
 GameCursor game_draw(const Game *game, int width, int height, const Vec2 *pointer) {
   (void)pointer;
-  flight_draw(&game->flight, width, height);
+  const Ghost *ghost = ghost_matches(game->ghost, &game->flight) ? game->ghost : NULL;
+  flight_draw(&game->flight, ghost, width, height);
   return CURSOR_SYSTEM;
 }

@@ -147,6 +147,23 @@ Open the HTML file locally. Jump to an input change, ignition, gunshot, rock hit
 
 `run` drives the native simulation headlessly from its normal reset, with only the initial seed and recorded inputs. It uses `build/hot/titan` by default (override with `--exe build/static/titan`) and does not reload during replay. Hot traces mark the live engine, game, physics and audio images at startup and after accepted swaps using device, inode and modification time. These markers don't archive code. A single-build replay cannot reconstruct a sequence of swaps, and different reset conditions, tuning, compilers or floating-point behavior can cause divergence. Keep the observed file as the original outcome. Restart Titan once when upgrading from a pre-shipyard build: the game state and controls changed.
 
+### Race a recorded ghost
+
+```sh
+ninja hot
+./replay.py race build/flight.jsonl                 # first launched attempt
+./replay.py race build/flight.jsonl --attempt 2 --record build/chase.jsonl
+```
+
+Choose the attempt number from `python3 -m misc.flight_report build/flight.jsonl`. `race` starts a normal run on that attempt's seed. For a later sector, fly there as usual; the ghost and clock only appear in the matching sector. You buy your own upgrades. Use `--exe build/static/titan` or `--exe build/dynamic/titan` to switch builds.
+
+The lavender outline follows recorded positions and headings, not re-simulated controls. It can't hit anything, collect cores or affect your recording. Both clocks count active 120 Hz steps from launch, including the first loss or docking step. Waiting and pauses don't count. **R** resets the race; **N** changes the seed and hides it.
+
+- **YOU** is your time. **GHOST** is the reference duration: `DOCK`, `LOST` or `END` (cut short). The outline disappears when the samples run out.
+- `C2 -0.48S` means you picked up your second core 0.48 seconds sooner. The split updates at each shared core count through six. If both ships dock, `DOCK` shows the final difference. Positive means slower.
+
+Use a seeded Drift v2 or v3 trace (observed or replayed). Changed builds can produce different fields or handling. The reader streams the JSONL, limits lines to 64 KiB and keeps only one attempt, up to 15 active minutes (108,000 poses, about 1.65 MiB). Restart older hot builds once for the new game API and state.
+
 ## Optional rebuild on save
 
 ```sh
@@ -209,7 +226,7 @@ ninja check
 
 Keep each game's sources and private headers in its own directory, like [Drift](games/drift/) and [Dungeon](games/dungeon/). To add a game, implement [the shared game API](src/game/game.h) and add a `Module` to `GAMES` in [configure.py](configure.py) with `api=GAME_API`, its sources, direct Titan dependencies (`deps`) and system libraries (`libs`). This registers the Ninja targets and watcher name. `ninja check` also builds a [test-only counter](tests/fixture/game.c) in all three modes to check selection and hot manifest isolation. It isn't a playable game.
 
-Recording and replay are opt-in. Before opening a recording or emitting replay output, Titan asks the new game for `game_trace_format`: return a positive output version and set the header seed (zero to omit it). Return zero from both `game_trace_format` and `game_replay_step` to reject `--record` and `--replay`, as the fixture does. Restart running hot builds when moving to this API.
+Recording and replay are opt-in. Before opening a recording or emitting replay output, Titan asks the new game for `game_trace_format`: return a positive output version and set the header seed (zero to omit it). Return zero from both `game_trace_format` and `game_replay_step` to reject `--record` and `--replay`, as the fixture does. Return zero from `game_load_ghost` if the game doesn't support a live reference. The engine passes it a borrowed stream before opening the window; `replay.py race` supplies Drift's private `--ghost-stdin` payload. Restart running hot builds when moving to this API.
 
 Titan owns the JSONL stream, header, build markers and 120 Hz clock. The game writes one row per recorded step at the supplied `GameTrace.tick`, without advancing it. `game_replay_step` receives one line of consumed controls from stdin (up to 62 bytes before the required newline, passed without LF). Validate before stepping; return zero on invalid input or one after applying and recording the step. Drift keeps those controls private and shares its update between live input and replay. [replay.py](replay.py) is its trace reader, not a universal game input format.
 

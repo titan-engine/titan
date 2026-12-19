@@ -105,6 +105,41 @@ static void jet(float x, float y, float dx, float dy, float power) {
   glEnd();
 }
 
+#define GHOST_COLOR 0xb6abff
+
+// A hollow hull and a quarter-second wake, behind ships, cores and hazards.
+static void ghost_ship(const Ghost *g) {
+  const GhostPose *p = ghost_pose(g);
+  if (!p)
+    return;
+  glBegin(GL_LINE_STRIP);
+  for (int i = GAME_HZ/4; i >= 0; i--) {
+    if ((uint64_t)i >= g->elapsed)
+      continue;
+    draw_tint(GHOST_COLOR, 0.58f * (1 - i/(GAME_HZ/4.0f)));
+    glVertex2f(p[-i].x, p[-i].y);
+  }
+  glEnd();
+  glPushMatrix();
+  glTranslatef(p->x, p->y, 0);
+  glRotatef(p->heading * (360 / TITAN_TAU) - 90, 0, 0, 1);
+  draw_glow(0, 0, 1.25f, GHOST_COLOR, 0.16f);
+  for (int pass = 0; pass < 2; pass++) {
+    draw_tint(GHOST_COLOR, pass ? 0.9f : 0.16f);
+    glBegin(pass ? GL_LINE_LOOP : GL_TRIANGLE_FAN);
+    glVertex2f(0, 1.1f); glVertex2f(-0.82f, -0.64f);
+    glVertex2f(0, -0.38f); glVertex2f(0.82f, -0.64f);
+    glEnd();
+  }
+  draw_tint(GHOST_COLOR, 0.55f);
+  glBegin(GL_QUADS);
+  draw_diamond_quad(0, 0.15f, 0.12f, 0.43f);
+  for (int side = -1; side <= 1; side += 2)
+    draw_quad(side*0.43f-0.11f, -0.7f, 0.22f, 0.08f);
+  glEnd();
+  glPopMatrix();
+}
+
 static void ship(const Flight *f) {
   // Draw from the actual capture pose, leaving the recorded contact intact.
   float align = smooth01(f->dock_time / DOCK_ALIGN);
@@ -365,12 +400,36 @@ static void shipyard(const Flight *f) {
   draw_text_centered(0,-4.45f,0.052f,ICE,text);
 }
 
-static void hud(const Flight *f) {
+static void race_clock(const Flight *f, const Ghost *g) {
+  char text[48];
+  snprintf(text, sizeof(text), "YOU %.2fS", (double)g->elapsed / GAME_HZ);
+  draw_text(-15.45f,9.52f,0.049f,WHITE,text);
+  const char *end = g->result == GHOST_DOCKED ? "DOCK" : g->result == GHOST_LOST ? "LOST" : "END";
+  snprintf(text, sizeof(text), "GHOST %.2fS %s", (double)g->count / GAME_HZ, end);
+  draw_text(-15.45f,9.0f,0.049f,GHOST_COLOR,text);
+  // Compare like milestones, not the current positions of two free-flying ships.
+  int dock = f->phase == RECOVERED && g->result == GHOST_DOCKED;
+  if (dock || g->split) {
+    double ticks = dock ? (double)g->elapsed - g->count : (double)g->split_tick - g->splits[g->split-1];
+    if (dock)
+      snprintf(text, sizeof(text), "DOCK %+.2fS", ticks / GAME_HZ);
+    else
+      snprintf(text, sizeof(text), "C%d %+.2fS", g->split, ticks / GAME_HZ);
+    float size = fminf(0.043f, 3.55f / draw_text_width(1, text));
+    draw_text(-11.55f,9.52f,size,ticks > 0 ? GOLD : ICE,text);
+  }
+}
+
+static void hud(const Flight *f, const Ghost *ghost) {
   draw_tint(0x07111f, 0.9f);
   draw_rect(-16,8.48f,32,1.52f);
   draw_rect(-16,-10,32,1.52f);
-  draw_text(-15.45f,9.52f,0.075f,WHITE,"DRIFT");
-  draw_text(-12.42f,9.52f,0.075f,ICE,"SALVAGE");
+  if (ghost)
+    race_clock(f, ghost);
+  else {
+    draw_text(-15.45f,9.52f,0.075f,WHITE,"DRIFT");
+    draw_text(-12.42f,9.52f,0.075f,ICE,"SALVAGE");
+  }
   char sector[32];
   snprintf(sector, sizeof(sector), "SECTOR %d / %d", f->sector, SECTORS);
   draw_text(-7.8f,9.5f,0.049f,0xa0b9cf,sector);
@@ -462,7 +521,7 @@ static void hud(const Flight *f) {
   }
 }
 
-void flight_draw(const Flight *f, int width, int height) {
+void flight_draw(const Flight *f, const Ghost *ghost, int width, int height) {
   // Fit the entire sector on any display. Tilt only the models, never the
   // simulation or aiming plane. Positive Z is closer to the camera.
   if (!draw_ortho(width, height, 32, 20, -16, 16))
@@ -488,6 +547,8 @@ void flight_draw(const Flight *f, int width, int height) {
   // Loose cores and tractor lines pass above the deck, below the ship.
   glDisable(GL_LIGHTING);
   glDepthMask(GL_FALSE);
+  if (ghost && (f->phase == FLYING || f->phase == PAUSED))
+    ghost_ship(ghost);
   for (int i = 0; i < f->rock_count; i++)
     if (f->rocks[i].hp == 0)
       core(f, &f->rocks[i]);
@@ -501,5 +562,5 @@ void flight_draw(const Flight *f, int width, int height) {
   glDisable(GL_LIGHTING);
   glDisable(GL_DEPTH_TEST);
   effects(f);
-  hud(f);
+  hud(f, ghost);
 }
