@@ -120,6 +120,6 @@ void flight_start(Flight *flight, uint32_t seed, int sector);
 FlightEvents flight_update(Flight *flight, const GameInput *input, float dt);
 void flight_sound(AudioMixer *mixer, const Flight *flight, FlightEvents events);
 void flight_record(GameTrace *trace, const GameInput *input, const Flight *flight, FlightEvents events);
-void flight_draw(const Flight *flight, int width, int height);
+void flight_draw(const Flight *flight, int width, int height, const TextBatch *batch);
 
 #endif

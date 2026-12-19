@@ -47,7 +47,7 @@ STATIC_TESTS = {
 def modules_for(game):
     # The engine always imports "game". Select its provider at build time.
     return {
-        "engine": Module(("src/engine/engine.c", "src/engine/window.c", "src/engine/profile.c"),
+        "engine": Module(("src/engine/engine.c", "src/engine/window.c", "src/engine/text.c", "src/engine/profile.c"),
                          deps=("game", "audio"), api="src/engine/engine.h", libs=("SDL2", "GL")),
         "game": game,
         "audio": Module(("src/audio/audio.c",), api="src/audio/audio.h", libs=("m",)),
@@ -320,6 +320,9 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland
         for test in STATIC_TESTS[game]:
             tests = compile_objects("test", Module((f"tests/{test}.c",)))
             link(f"{out}/test/{test}", tests + parts, (), libraries(test_modules))
+        # Requires a real GL context, so only check_window builds and runs it.
+        text = compile_objects("test", Module(("tests/text.c", "src/engine/text.c")))
+        link(f"{out}/test/text", text + parts, (), libraries(("engine", *test_modules)))
 
     # Keep the original aliases and shared infrastructure tests on Drift alone.
     if game != DEFAULT_GAME:

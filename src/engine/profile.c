@@ -30,13 +30,13 @@ enum { WHITE = 0xe7f4ff, DIM = 0x9bb7ce, CYAN = 0x5de9f4, GOLD = 0xffc460, RED =
 
 // Coordinates in drawable pixels at 1280x800. Keep columns stable as values change.
 static void right(int x, int y, unsigned color, const char *text) {
-  draw_text(x - draw_text_width(2, text), -y, 2, color, text);
+  draw_text(NULL, x - draw_text_width(2, text), -y, 2, color, text);
 }
 
 static void metric(int x, int y, const char *label, double value, const char *format) {
   char text[24];
   snprintf(text, sizeof(text), format, value);
-  draw_text(x, -y, 2, DIM, label);
+  draw_text(NULL, x, -y, 2, DIM, label);
   right(x+166, y, WHITE, text);
 }
 
@@ -75,8 +75,8 @@ void profile_draw(const Profile *p, int width, int height, int audio, int muted)
   draw_rect(0, 0, 392, -height_px);
   draw_tint(accent, 1);
   draw_rect(0, 0, 392, -4);
-  draw_text(16, -18, 2, accent, "TITAN");
-  draw_text(100, -18, 2, DIM, mode);
+  draw_text(NULL, 16, -18, 2, accent, "TITAN");
+  draw_text(NULL, 100, -18, 2, DIM, mode);
   right(376, 18, DIM, "F1");
 
   // Show every interval, but smooth numeric readings over the last 30 frames.
@@ -104,7 +104,7 @@ void profile_draw(const Profile *p, int width, int height, int audio, int muted)
   draw_rect(16, -109, 360, 1);
   char text[64];
   snprintf(text, sizeof(text), "%.0f FPS", sum.elapsed > 0 ? 1000*n/sum.elapsed : 0);
-  draw_text(16, -46, 2, WHITE, text);
+  draw_text(NULL, 16, -46, 2, WHITE, text);
   snprintf(text, sizeof(text), "%.2f MS", sum.elapsed/n);
   right(376, 46, WHITE, text);
   metric(16, 150, "UPDATE", sum.update/n, "%.2f");
@@ -119,7 +119,7 @@ void profile_draw(const Profile *p, int width, int height, int audio, int muted)
   if (audio && !muted)
     metric(16, 228, "QUEUE", 1000.0*p->queued/AUDIO_RATE, "%.0f MS");
   else
-    draw_text(16, -228, 2, DIM, audio ? "MUTED" : "NO AUDIO");
+    draw_text(NULL, 16, -228, 2, DIM, audio ? "MUTED" : "NO AUDIO");
   metric(210, 228, "EMPTY", p->empty, "%.0f");
 #ifdef TITAN_HOT
   draw_tint(0x274159, 1);
@@ -129,7 +129,7 @@ void profile_draw(const Profile *p, int width, int height, int audio, int muted)
   metric(16, 290, "PHYSICS", p->generation[2], "%.0f");
   metric(210, 290, "AUDIO", p->generation[3], "%.0f");
   snprintf(text, sizeof(text), "%s %.2f MS", p->rejected ? "FAILED" : "RELOAD", p->reload_ms);
-  draw_text(16, -316, 2, accent, p->attempts ? text : "NO RELOAD");
+  draw_text(NULL, 16, -316, 2, accent, p->attempts ? text : "NO RELOAD");
   snprintf(text, sizeof(text), "REJECT %u", p->failures);
   right(376, 316, p->failures ? RED : DIM, text);
 #endif

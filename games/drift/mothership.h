@@ -104,7 +104,7 @@ static inline void carrier_hull(float closure) {
 }
 
 static inline void carrier_markings(float time, int docking_ready, float closure) {
-  draw_text_centered(-2.35f,0.18f,0.052f,0x243147,"07");
+  draw_text_centered(NULL,-2.35f,0.18f,0.052f,0x243147,"07");
   draw_glow(-3.73f,0.56f,0.18f,0xff6345,0.65f);
   draw_tint(0xff9984,1);
   draw_rect(-3.78f,0.51f,0.10f,0.10f);

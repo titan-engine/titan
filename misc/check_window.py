@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def build(work):
     # Even configuring or linking hot in the checkout could affect a live game.
-    for name in ("src", "games", "misc", "titan.h"):
+    for name in ("src", "games", "misc", "tests", "titan.h"):
         (work / name).symlink_to(ROOT / name)
     shutil.copy(ROOT / "configure.py", work)
     cc = os.environ.get("CC", "cc")
@@ -31,11 +31,14 @@ def build(work):
                     "-o", "cursor.so", "-ldl", "-lGL", "-lm"], cwd=work, check=True, timeout=30)
 
 
-def play(work, video, *, dungeon=False):
+def play(work, video, *, dungeon=False, buffered=False, fallback=False):
     hot = work / ("build/dungeon/hot" if dungeon else "build/hot")
     libraries = {p.stem.removeprefix("libtitan_"): p for p in hot.glob("libtitan_*.so")}
     probe = "./cursor.so" if dungeon else "./probe.so"
-    env = dict(os.environ, LD_PRELOAD=probe, SDL_VIDEODRIVER=video, SDL_AUDIODRIVER="dummy")
+    env = dict(os.environ, LD_PRELOAD=probe, SDL_VIDEODRIVER=video, SDL_AUDIODRIVER="dummy",
+               TITAN_BUFFERED_TEXT="1" if buffered else "0")
+    if fallback:
+        env["TITAN_TEST_NO_SHADER"] = "1"
     command = [hot / "titan", "--play"]
     bad = {"audio": work / "build/hot/test/audio_schema.so"}
     if dungeon:
@@ -86,6 +89,10 @@ def play(work, video, *, dungeon=False):
                 print("SDL offscreen GL unavailable; see tests/window.md for the Xvfb fallback.", file=sys.stderr)
         if game.returncode or closed not in (b"AG", b"GA"):
             sys.exit(f"Expected clean audio and GL shutdown, got {closed!r}, exit {game.returncode}")
+        if messages.count("Buffered HUD text enabled.") != int(buffered and not fallback):
+            sys.exit("Unexpected buffered text initialization count")
+        if messages.count("Buffered HUD text unavailable") != int(fallback):
+            sys.exit("Unexpected buffered text fallback count")
         if messages.count("Reload rejected") != 1 or "audio: incompatible" not in messages:
             sys.exit("Expected exactly one incompatible audio rejection")
 
@@ -93,6 +100,7 @@ def play(work, video, *, dungeon=False):
         print("Dungeon crosshair, pause, pointer focus, movement, audio, reload and rollback: OK")
     else:
         check_recording(work / "run.jsonl", set(libraries))
+        (work / "run.jsonl").unlink()
 
 
 def check_recording(path, modules):
@@ -132,3 +140,12 @@ if __name__ == "__main__":
         build(directory)
         play(directory, args.video)
         play(directory, args.video, dungeon=True)
+        if args.video == "offscreen":
+            tests = ["build/static/test/text", "build/dungeon/static/test/text"]
+            subprocess.run(["ninja", "--quiet", *tests], cwd=directory, check=True, timeout=120)
+            for test in tests:
+                subprocess.run([test], cwd=directory, env=dict(os.environ, SDL_VIDEODRIVER=args.video),
+                               check=True, timeout=30)
+            play(directory, args.video, buffered=True)
+            play(directory, args.video, dungeon=True, buffered=True)
+            play(directory, args.video, buffered=True, fallback=True)

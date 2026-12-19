@@ -1,9 +1,10 @@
 #ifndef TITAN_DRAW_H
 #define TITAN_DRAW_H
 
-// Immediate-mode OpenGL helpers compiled into the caller. The caller owns
+// OpenGL helpers compiled into the caller. The caller owns
 // lighting, depth testing and blending. Colors are 0xRRGGBB.
 #include "viewport.h"
+#include "text.h"
 #ifdef __APPLE__
 #define GL_SILENCE_DEPRECATION
 #include <OpenGL/gl.h>
@@ -92,7 +93,7 @@ static inline float draw_text_width(float size, const char *s) {
 
 // Top-left origin, Y up, size per pixel. Each byte gets one cell; spaces
 // and unsupported bytes have blank glyphs. Low bit is the top of a column.
-static inline void draw_text(float x, float y, float size, unsigned color, const char *s) {
+static inline void draw_text(const TextBatch *batch, float x, float y, float size, unsigned color, const char *s) {
   static const unsigned char glyphs[UCHAR_MAX+1][DRAW_GLYPH_WIDTH] = {
     ['A'] = {126,9,9,9,126},    ['B'] = {127,73,73,73,54},  ['C'] = {62,65,65,65,34},
     ['D'] = {127,65,65,34,28},  ['E'] = {127,73,73,73,65},  ['F'] = {127,9,9,9,1},
@@ -110,21 +111,43 @@ static inline void draw_text(float x, float y, float size, unsigned color, const
     ['.'] = {0,0,96,96,0},      ['+'] = {8,8,62,8,8},        ['%'] = {67,35,8,98,97},
   };
   draw_tint(color, 1);
-  glBegin(GL_QUADS);
+  int count = 0;
+  if (!batch)
+    glBegin(GL_QUADS);
   for (; *s; s++, x += size*DRAW_GLYPH_ADVANCE) {
     const unsigned char *glyph = glyphs[(unsigned char)*s];
     for (int i = 0; i < DRAW_GLYPH_WIDTH; i++) {
       for (int j = 0; j < 7; j++) {
-        if (glyph[i] & (1 << j))
-          draw_quad(x + size*i, y - size*j, size, -size);
+        if (!(glyph[i] & (1 << j)))
+          continue;
+        float left = x + size*i, top = y - size*j;
+        if (!batch) {
+          draw_quad(left, top, size, -size);
+          continue;
+        }
+        Vec2 *v = batch->vertices + count;
+        v[0] = v2(left, top);
+        v[1] = v2(left + size, top);
+        v[2] = v2(left + size, top - size);
+        v[3] = v[0];
+        v[4] = v[2];
+        v[5] = v2(left, top - size);
+        count += 6;
+        if (count == batch->capacity) {
+          batch->submit(batch->context, count);
+          count = 0;
+        }
       }
     }
   }
-  glEnd();
+  if (!batch)
+    glEnd();
+  else if (count)
+    batch->submit(batch->context, count);
 }
 
-static inline void draw_text_centered(float x, float y, float size, unsigned color, const char *s) {
-  draw_text(x - 0.5f*draw_text_width(size, s), y, size, color, s);
+static inline void draw_text_centered(const TextBatch *batch, float x, float y, float size, unsigned color, const char *s) {
+  draw_text(batch, x - 0.5f*draw_text_width(size, s), y, size, color, s);
 }
 
 #endif
