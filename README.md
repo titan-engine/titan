@@ -75,7 +75,7 @@ Each launch picks a new run seed, shown below the sector number. To play the sam
 
 Let go of thrust to coast. The ship keeps drifting even as you turn; releasing the turn key fires counter-thrusters to steady the nose. Hold **S** to brake in the direction opposite your drift, regardless of where you're aiming. Braking takes priority over thrust.
 
-Try changing `ENGINE_FORCE`, `TURN_ACCEL`, `COUNTER_TORQUE`, `COAST_DRAG` or `BRAKE_FORCE` in [flight.c](games/drift/flight.c) while playing. [window.c](src/engine/window.c) keeps the SDL window, OpenGL context and 120 Hz simulation clock alive across swaps. [render.c](games/drift/render.c) draws the prototype with the immediate-mode OpenGL helpers in [draw.h](src/draw.h).
+Try changing `ENGINE_FORCE`, `TURN_ACCEL`, `COUNTER_TORQUE`, `COAST_DRAG` or `BRAKE_FORCE` in [flight.c](games/drift/flight.c) while playing. [window.c](src/engine/window.c) keeps the SDL window, OpenGL context and 120 Hz simulation clock alive across swaps. [render.c](games/drift/render.c) draws the prototype with the shared OpenGL helpers in [draw.h](src/draw.h).
 
 ### Shipyard
 
@@ -114,6 +114,14 @@ Record a room in any build, then replay headlessly from the fixed layout:
 ```
 
 Dungeon v1 uses trace **1001**, without a seed. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
+
+## Experimental buffered HUD text
+
+Immediate mode is still the default. Try `TITAN_BUFFERED_TEXT=1 ./watch.py --play` or `TITAN_BUFFERED_TEXT=1 ./watch.py --play dungeon`. Look for `Buffered HUD text enabled.` on stderr. Missing GL entry points, shader compilation/link failures or buffer setup failures leave the original text path active. No additional dependencies or context version changes are needed.
+
+Both games send unlit HUD labels through a [GLSL 1.20 program and streaming vertex buffer](src/engine/text.c). The same bitmap font produces two triangles per lit pixel, submitted in order at the end of each label or after 512 pixels. This still uses the compatibility transform and color; it isn't a core-profile renderer. World geometry, HUD panels, the carrier marking and F1 remain immediate mode. See [offscreen checks and timing](tests/window.md#buffered-text) for how to compare.
+
+Restart running hot builds once for the new `game_draw` signature and window layout. The window owns the program and buffer for the lifetime of its GL context. Game code borrows a `TextBatch` only during `game_draw`; never store it or its callback. Compatible reloads reuse the resources and pick up the current engine's submit function each frame. Restart to change the setting or recompile the embedded shaders.
 
 ## Engine profiler
 

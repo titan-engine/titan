@@ -5,6 +5,7 @@
 #include "src/audio/audio.h"
 #include "src/input.h"
 #include "src/titan_math.h"
+#include "src/text.h"
 #include <stdint.h>
 #include <stdio.h>
 
@@ -30,7 +31,8 @@ TITAN_API void game_update_live(Game *game, const TitanInput *input, float dt, A
 // Latest drawable pixel position (top left), or NULL outside the focused window.
 // Return CURSOR_DRAWN only when the game drew its own pointer this frame.
 typedef enum { CURSOR_SYSTEM, CURSOR_DRAWN } GameCursor;
-TITAN_API GameCursor game_draw(const Game *game, int width, int height, const Vec2 *pointer);
+// Pass the optional, frame-local text batch to unlit HUD labels only.
+TITAN_API GameCursor game_draw(const Game *game, int width, int height, const Vec2 *pointer, const TextBatch *batch);
 
 // Called before the first step. Return a positive output version and set *seed
 // (zero omits it from the header), or return zero to disable both modes.

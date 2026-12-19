@@ -1,5 +1,6 @@
 #include "window.h"
 #include "input_state.h"
+#include "text.h"
 
 // SDL's umbrella header otherwise includes GCC's x86 intrinsic headers,
 // which TinyCC doesn't ship. We don't use SDL's SIMD intrinsics.
@@ -19,6 +20,7 @@ struct Window {
   const WindowHint *hint;
   void *content;
   SDL_GLContext context;
+  TextBuffer *text;
   Uint64 last;
   double accumulator;
   TitanInput input;
@@ -73,6 +75,8 @@ void window_close(Window *window) {
     SDL_CloseAudioDevice(window->device);
     audio_destroy(window->mixer, &allocator);
   }
+  if (window->text)
+    text_buffer_destroy(window->text);
   if (window->context)
     SDL_GL_DeleteContext(window->context);
   if (window->content)
@@ -109,6 +113,12 @@ Window *window_open(const WindowHint *hint) {
   if (!window->context)
     goto fail;
   SDL_GL_SetSwapInterval(1);
+  const char *buffered = getenv("TITAN_BUFFERED_TEXT");
+  if (buffered && !SDL_strcmp(buffered, "1")) {
+    window->text = text_buffer_create();
+    fprintf(stderr, "%s\n", window->text ? "Buffered HUD text enabled." :
+            "Buffered HUD text unavailable; using immediate mode.");
+  }
   open_audio(window);
   window->last = SDL_GetPerformanceCounter();
   return window;
@@ -267,7 +277,11 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
     PROFILE_START(profile);
     Vec2 pixel = v2(input->mouse_x, input->mouse_y);
     const Vec2 *pointer = input->mouse_inside && !window->unfocused ? &pixel : NULL;
-    if (game_draw(game, w, h, pointer) == CURSOR_DRAWN && pointer)
+    // Rebuild the callback from the current engine image on every frame.
+    TextBatch batch;
+    if (window->text)
+      batch = text_batch(window->text);
+    if (game_draw(game, w, h, pointer, window->text ? &batch : NULL) == CURSOR_DRAWN && pointer)
       cursor = SDL_DISABLE;
     PROFILE_STOP(profile, draw);
 #ifndef NDEBUG

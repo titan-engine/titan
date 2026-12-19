@@ -330,12 +330,12 @@ static void shot(const RoomShot *s) {
   glPopMatrix();
 }
 
-static void hud(const Room *room, int paused) {
+static void hud(const Room *room, int paused, const TextBatch *batch) {
   // Dim torch spill behind the lettering, not the playable floor.
   draw_tint(INK, 0.65f);
   draw_rect(-13, 7.96f, 26, 1.04f);
   draw_rect(-13, -9, 26, 1.04f);
-  draw_text(-12.48f, 8.53f, 0.061f, IVORY, "HEALTH");
+  draw_text(batch, -12.48f, 8.53f, 0.061f, IVORY, "HEALTH");
   for (int i = 0; i < ROOM_HEALTH; i++) {
     float x = -9.34f + i*0.72f;
     diamond(x, 8.32f, 0.34f, 0.36f, 0x56516b);
@@ -345,12 +345,12 @@ static void hud(const Room *room, int paused) {
   int alive = 0;
   for (int i = 0; i < ROOM_ENEMIES; i++)
     alive += room->enemies[i].hp > 0;
-  draw_text(7.23f, 8.53f, 0.061f, IVORY, "FOES");
+  draw_text(batch, 7.23f, 8.53f, 0.061f, IVORY, "FOES");
   for (int i = 0; i < ROOM_ENEMIES; i++)
     diamond(9.38f + i*0.57f, 8.32f, 0.19f, 0.27f, i < alive ? FLAME : 0x373149);
   int clear = room->phase == ROOM_CLEAR;
-  draw_text_centered(0, 8.59f, 0.076f, clear ? MINT : 0xffc880, clear ? "EXIT NORTH" : "EMBER VAULT");
-  draw_text_centered(0, -8.13f, 0.054f, 0xcac9e4,
+  draw_text_centered(batch, 0, 8.59f, 0.076f, clear ? MINT : 0xffc880, clear ? "EXIT NORTH" : "EMBER VAULT");
+  draw_text_centered(batch, 0, -8.13f, 0.054f, 0xcac9e4,
                      "WASD MOVE   MOUSE AIM   LEFT CLICK FIRE   ESC/P PAUSE   R RETRY");
   if (!paused && room->phase != ROOM_WON && room->phase != ROOM_LOST)
     return;
@@ -363,11 +363,11 @@ static void hud(const Room *room, int paused) {
     rect(-6.5f, side*1.72f, 13, 0.04f, BRASS);
     diamond(0, side*1.72f, 0.33f, 0.19f, accent);
   }
-  draw_text_centered(0, 1.0f, 0.14f, accent, paused ? "PAUSED" : won ? "YOU ESCAPED" : "YOU FELL");
-  draw_text_centered(0, -0.53f, 0.068f, IVORY, paused ? "ESC/P RESUME   R RETRY" : "R RETRY");
+  draw_text_centered(batch, 0, 1.0f, 0.14f, accent, paused ? "PAUSED" : won ? "YOU ESCAPED" : "YOU FELL");
+  draw_text_centered(batch, 0, -0.53f, 0.068f, IVORY, paused ? "ESC/P RESUME   R RETRY" : "R RETRY");
 }
 
-void dungeon_draw(const Room *room, int width, int height, int paused) {
+void dungeon_draw(const Room *room, int width, int height, int paused, const TextBatch *batch) {
   if (!draw_ortho(width, height, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT, -4, 4))
     return;
   glClearColor(0.033f, 0.030f, 0.078f, 1);
@@ -398,5 +398,5 @@ void dungeon_draw(const Room *room, int width, int height, int paused) {
   for (int i = 0; i < ROOM_SHOTS; i++)
     if (room->shots[i].life)
       shot(&room->shots[i]);
-  hud(room, paused);
+  hud(room, paused, batch);
 }

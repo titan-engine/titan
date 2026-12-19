@@ -21,6 +21,13 @@ static void check(int ok, const char *message) {
   }
 }
 
+// Force the optional path to fail without changing the actual GL context.
+void *SDL_GL_GetProcAddress(const char *name) {
+  if (getenv("TITAN_TEST_NO_SHADER") && !SDL_strcmp(name, "glCreateShader"))
+    return NULL;
+  return NEXT(SDL_GL_GetProcAddress)(name);
+}
+
 // Advance the simulation clock by frame, not by the cost of software rendering.
 // The real SDL dummy audio thread still runs on wall time.
 Uint64 SDL_GetPerformanceCounter(void) {

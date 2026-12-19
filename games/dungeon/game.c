@@ -169,8 +169,8 @@ int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
   return 1;
 }
 
-GameCursor game_draw(const Game *game, int width, int height, const Vec2 *pointer) {
-  dungeon_draw(&game->room, width, height, game->paused);
+GameCursor game_draw(const Game *game, int width, int height, const Vec2 *pointer, const TextBatch *batch) {
+  dungeon_draw(&game->room, width, height, game->paused, batch);
   if (!pointer || game->paused || game->room.phase != ROOM_FIGHT)
     return CURSOR_SYSTEM;
   Vec2 target = viewport_world(width, height, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT, *pointer);
