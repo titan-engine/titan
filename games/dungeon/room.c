@@ -12,9 +12,24 @@ static Vec2 unit(Vec2 v) {
   return unit_from_length(v, v2_len(v));
 }
 
-void room_start(Room *r) {
+// Prefer the nearest survivor. Split exact ties by enemy slot so a stacked
+// pair doesn't draw an entire pack onto P1. Finish a lethal tick as in solo.
+static int nearest(const Room *r, Vec2 pos, int slot) {
+  const RoomPlayer *p = r->players;
+  if (!p[1].hp) return 0;
+  if (!p[0].hp) return 1;
+  float a = v2_len_sq(v2_sub(pos, p[0].pos));
+  float b = v2_len_sq(v2_sub(pos, p[1].pos));
+  return a == b ? slot % 2 : b < a;
+}
+
+void room_start(Room *r, int coop) {
   *r = (Room){
-    .phase = ROOM_FIGHT, .player = {0, -5}, .aim = {0, 1}, .hp = ROOM_HEALTH,
+    .phase = ROOM_FIGHT, .player_count = coop ? 2 : 1,
+    .players = {
+      {.pos={coop ? -2 : 0, -5}, .aim={0, 1}, .hp=ROOM_HEALTH},
+      {.pos={2, -5}, .aim={0, 1}, .hp=coop ? ROOM_HEALTH : 0},
+    },
     .enemies = {
       {.pos={-9, -2}, .kind=ROOM_HOUND, .hp=3},
       {.pos={ 9, -2}, .kind=ROOM_HOUND, .hp=3},
@@ -24,8 +39,11 @@ void room_start(Room *r) {
       {.pos={ 9,  5}, .kind=ROOM_SENTRY, .hp=6, .cooldown=210},
     },
   };
-  for (int i = 0; i < ROOM_ENEMIES; i++)
-    r->enemies[i].aim = unit(v2_sub(r->player, r->enemies[i].pos));
+  for (int i = 0; i < ROOM_ENEMIES; i++) {
+    RoomEnemy *enemy = &r->enemies[i];
+    int target = nearest(r, enemy->pos, i);
+    enemy->aim = unit(v2_sub(r->players[target].pos, enemy->pos));
+  }
 }
 
 // Slide along walls and round pillars rather than stopping both axes.
@@ -41,8 +59,8 @@ static Vec2 constrain(Vec2 pos, float radius) {
   return pos;
 }
 
-static void chase(Room *r, RoomEnemy *hound) {
-  Vec2 to_player = v2_sub(r->player, hound->pos);
+static void chase(Room *r, RoomEnemy *hound, Vec2 target) {
+  Vec2 to_player = v2_sub(target, hound->pos);
   // Stop just inside bite range instead of oscillating on the player sprite.
   float bite = ROOM_PLAYER_RADIUS + ROOM_ENEMY_RADIUS - 0.05f;
   float stride = clampf(v2_len(to_player) - bite, 0, 2.6f / ROOM_HZ);
@@ -70,25 +88,26 @@ static void chase(Room *r, RoomEnemy *hound) {
   hound->pos = constrain(pos, ROOM_ENEMY_RADIUS);
 }
 
-static void shoot(Room *r, Vec2 pos, Vec2 dir, int hostile) {
-  // At most 16 player shots (two seconds) and three volleys per sentry
+static void shoot(Room *r, Vec2 pos, Vec2 dir, int hostile, int caster) {
+  // At most 16 shots per player (two seconds) and three volleys per sentry
   // (five seconds) can coexist, even before accounting for wall impacts.
   for (int i = 0; i < ROOM_SHOTS; i++) {
     if (r->shots[i].life)
       continue;
     r->shots[i] = (RoomShot){
       .pos = pos, .velocity = v2_scale(dir, hostile ? 6.5f : 20.0f),
-      .life = (hostile ? 5 : 2) * ROOM_HZ, .hostile = hostile,
+      .life = (hostile ? 5 : 2) * ROOM_HZ, .hostile = hostile, .caster = caster,
     };
     return;
   }
 }
 
-static void hurt(Room *r, RoomEvents *e) {
-  if (!r->invulnerable) {
-    r->hp--;
-    r->invulnerable = ROOM_INVULNERABLE_TICKS;
-    e->hurt = 1;
+static void hurt(Room *r, RoomEvents *e, int index) {
+  RoomPlayer *p = &r->players[index];
+  if (p->hp && !p->invulnerable) {
+    p->hp--;
+    p->invulnerable = ROOM_INVULNERABLE_TICKS;
+    e->hurt |= 1u << index;
   }
 }
 
@@ -112,8 +131,9 @@ static void advance_shots(Room *r, RoomEvents *e, int hostile) {
     if (blocked(s->pos)) {
       s->life = 0;
     } else if (hostile) {
-      if (v2_in_circle(s->pos, r->player, ROOM_PLAYER_RADIUS + ROOM_SHOT_RADIUS)) {
-        hurt(r, e);
+      int target = nearest(r, s->pos, i);
+      if (v2_in_circle(s->pos, r->players[target].pos, ROOM_PLAYER_RADIUS + ROOM_SHOT_RADIUS)) {
+        hurt(r, e, target);
         s->life = 0;
       }
     } else {
@@ -132,15 +152,15 @@ static void advance_shots(Room *r, RoomEvents *e, int hostile) {
   }
 }
 
-static int volley(Room *r, RoomEnemy *sentry) {
+static int volley(Room *r, RoomEnemy *sentry, Vec2 target) {
   if (sentry->cooldown > ROOM_WINDUP_TICKS)
-    sentry->aim = unit(v2_sub(r->player, sentry->pos));
+    sentry->aim = unit(v2_sub(target, sentry->pos));
   if (--sentry->cooldown > 0)
     return 0;
 
   Vec2 side = v2(-sentry->aim.y, sentry->aim.x);
   for (int j = -1; j <= 1; j++)
-    shoot(r, sentry->pos, unit(v2_add_scaled(sentry->aim, side, j * 0.24f)), 1);
+    shoot(r, sentry->pos, unit(v2_add_scaled(sentry->aim, side, j * 0.24f)), 1, 0);
   sentry->cooldown = 2 * ROOM_HZ;
   return 1;
 }
@@ -150,20 +170,23 @@ static void attack(Room *r, RoomEvents *e) {
     RoomEnemy *enemy = &r->enemies[i];
     if (!enemy->hp)
       continue;
+    Vec2 target = r->players[nearest(r, enemy->pos, i)].pos;
     if (enemy->kind == ROOM_HOUND)
-      chase(r, enemy);
-    else if (volley(r, enemy))
+      chase(r, enemy, target);
+    else if (volley(r, enemy, target))
       e->volleys |= 1u << i;
-    if (v2_in_circle(r->player, enemy->pos, ROOM_PLAYER_RADIUS + ROOM_ENEMY_RADIUS))
-      hurt(r, e);
+    for (int j = 0; j < r->player_count; j++)
+      if (v2_in_circle(r->players[j].pos, enemy->pos, ROOM_PLAYER_RADIUS + ROOM_ENEMY_RADIUS))
+        hurt(r, e, j);
   }
   advance_shots(r, e, 1);
 }
 
 RoomEvents room_step(Room *r, const RoomInput *input) {
   RoomEvents e = {0};
-  if (input->restart) {
-    room_start(r);
+  if (input->restart || input->toggle_coop) {
+    int coop = r->player_count == 2;
+    room_start(r, input->toggle_coop ? !coop : coop);
     e.restarted = 1;
     return e;
   }
@@ -171,31 +194,36 @@ RoomEvents room_step(Room *r, const RoomInput *input) {
     return e;
 
   r->tick++;
-  if (r->invulnerable) r->invulnerable--;
-  if (r->cooldown) r->cooldown--;
-  Vec2 move = input->move;
-  if (v2_len_sq(move) > 1)
-    move = unit(move);
-  r->player = constrain(v2_add_scaled(r->player, move, 6.0f / ROOM_HZ), ROOM_PLAYER_RADIUS);
-  if (v2_len_sq(input->aim) > 0)
-    r->aim = unit(input->aim);
+  for (int i = 0; i < r->player_count; i++) {
+    RoomPlayer *p = &r->players[i];
+    const PlayerInput *c = &input->players[i];
+    if (!p->hp) continue;
+    if (p->invulnerable) p->invulnerable--;
+    if (p->cooldown) p->cooldown--;
+    Vec2 move = c->move;
+    if (v2_len_sq(move) > 1)
+      move = unit(move);
+    p->pos = constrain(v2_add_scaled(p->pos, move, 6.0f / ROOM_HZ), ROOM_PLAYER_RADIUS);
+    if (v2_len_sq(c->aim) > 0)
+      p->aim = unit(c->aim);
 
-  if (r->phase == ROOM_CLEAR) {
-    if (move.y > 0 && r->player.y >= ROOM_Y - ROOM_PLAYER_RADIUS &&
-        fabsf(r->player.x) <= ROOM_DOOR_X - ROOM_PLAYER_RADIUS) {
-      r->phase = ROOM_WON;
-      e.won = 1;
+    if (r->phase == ROOM_CLEAR) {
+      if (move.y > 0 && p->pos.y >= ROOM_Y - ROOM_PLAYER_RADIUS &&
+          fabsf(p->pos.x) <= ROOM_DOOR_X - ROOM_PLAYER_RADIUS)
+        e.won = 1;
+    } else if (c->fire && !p->cooldown) {
+      shoot(r, p->pos, p->aim, 0, i);
+      p->cooldown = ROOM_FIRE_TICKS;
+      e.fired |= 1u << i;
     }
+  }
+  if (r->phase == ROOM_CLEAR) {
+    if (e.won) r->phase = ROOM_WON;
     return e;
   }
 
   for (int i = 0; i < ROOM_ENEMIES; i++)
     if (r->enemies[i].flash) r->enemies[i].flash--;
-  if (input->fire && !r->cooldown) {
-    shoot(r, r->player, r->aim, 0);
-    r->cooldown = ROOM_FIRE_TICKS;
-    e.fired = 1;
-  }
   // Give the player the tie: a killing blow cancels that enemy's attack,
   // and clearing the room dispels every bolt still in flight.
   advance_shots(r, &e, 0);
@@ -208,7 +236,7 @@ RoomEvents room_step(Room *r, const RoomInput *input) {
     e.opened = 1;
   } else {
     attack(r, &e);
-    if (!r->hp) {
+    if (!r->players[0].hp && !r->players[1].hp) {
       r->phase = ROOM_LOST;
       e.lost = 1;
     }

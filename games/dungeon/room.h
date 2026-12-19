@@ -14,7 +14,7 @@
 #define ROOM_SHOT_RADIUS 0.12f
 
 enum {
-  ROOM_HZ = 120, ROOM_HEALTH = 4, ROOM_PILLARS = 2, ROOM_ENEMIES = 6, ROOM_SHOTS = 40,
+  ROOM_HZ = 120, ROOM_HEALTH = 4, ROOM_PILLARS = 2, ROOM_ENEMIES = 6, ROOM_SHOTS = 50,
   ROOM_FIRE_TICKS = 15, ROOM_INVULNERABLE_TICKS = 96, ROOM_WINDUP_TICKS = 48
 };
 extern const Vec2 room_pillars[ROOM_PILLARS];
@@ -22,7 +22,12 @@ extern const Vec2 room_pillars[ROOM_PILLARS];
 typedef struct {
   Vec2 move; // World-space stick, length clamped to one.
   Vec2 aim;  // World-space direction, not a cursor position. Zero keeps previous aim.
-  int fire, restart; // Held fire, one-step restart pulse.
+  int fire;
+} PlayerInput;
+
+typedef struct {
+  PlayerInput players[2];
+  int restart, toggle_coop; // One-step pulses. Switching modes starts a fresh room.
 } RoomInput;
 
 enum RoomPhase { ROOM_FIGHT, ROOM_CLEAR, ROOM_WON, ROOM_LOST };
@@ -37,25 +42,31 @@ typedef struct {
 
 typedef struct {
   Vec2 pos, velocity;
-  int life, hostile; // life == 0 means free.
+  int life, hostile, caster; // life == 0 means free. Caster index for friendly shots.
 } RoomShot;
+
+typedef struct {
+  Vec2 pos, aim;
+  int hp, invulnerable, cooldown;
+} RoomPlayer;
 
 // Caller-owned, no pointers into the reloadable image.
 typedef struct {
   enum RoomPhase phase;
   unsigned tick;
-  Vec2 player, aim;
-  int hp, invulnerable, cooldown;
+  int player_count;
+  RoomPlayer players[2];
   RoomEnemy enemies[ROOM_ENEMIES];
   RoomShot shots[ROOM_SHOTS];
 } Room;
 
 typedef struct {
   unsigned hits, kills, volleys; // One bit per enemy slot.
-  int fired, hurt, opened, won, lost, restarted;
+  unsigned fired, hurt; // One bit per player.
+  int opened, won, lost, restarted;
 } RoomEvents;
 
-void room_start(Room *room);
+void room_start(Room *room, int coop);
 RoomEvents room_step(Room *room, const RoomInput *input); // Exactly 1/ROOM_HZ second.
 
 #endif

@@ -105,6 +105,10 @@ ninja dungeon-dynamic
 
 Clear all six enemies, then walk north through the open door. Use the pillars for cover. Move with **WASD**, aim the in-game crosshair with the **mouse**, and tap or hold the **left button** to fire. **Esc** or **P** pauses and resumes. Losing focus pauses automatically; release the mouse button before firing again. **R** retries the room, even while paused. **M** toggles sound and **Q** quits.
 
+**Local co-op:** Press **C** to start a fresh two-player room on the same screen. P1 (cyan) keeps WASD and mouse. P2 (lilac) moves with **IJKL**, aims in eight directions with the **arrow keys** and taps or holds **Space** to fire. Release the arrows to keep the last aim. Both players can move and shoot independently; there’s no friendly fire. After pausing or restarting, release held triggers before firing again.
+
+Enemies pursue the nearest survivor, but a sentry never changes a telegraphed shot. If one player falls, the other can finish the room. Either survivor can take the north exit for the team. Both down ends the attempt. **R** brings both back for a fresh try; **C** restarts in solo.
+
 Record a room in any build, then replay headlessly from the fixed layout:
 
 ```sh
@@ -113,7 +117,7 @@ Record a room in any build, then replay headlessly from the fixed layout:
 ./replay.py run build/vault.jsonl build/rerun.jsonl    # defaults to build/dungeon/hot/titan
 ```
 
-Dungeon v1 uses trace **1001**, without a seed. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
+Dungeon now writes trace **1011**, without a seed, including mode switches and P2 controls. In co-op, `p2` holds the second player's telemetry and `player: 2` marks their fire and hurt events. Old **1001** traces still replay as solo. Restart any hot build from before co-op once for the new game state layout. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
 
 ## Engine profiler
 

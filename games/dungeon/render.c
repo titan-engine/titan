@@ -9,6 +9,7 @@
 #define FLAME  0xff6a30
 #define ICE    0x59f6ff
 #define MINT   0x6affbb
+#define LILAC  0xe7a1ff
 
 static void rect(float x, float y, float w, float h, unsigned color) {
   draw_tint(color, 1);
@@ -267,39 +268,53 @@ static void enemy(const RoomEnemy *e) {
   glPopMatrix();
 }
 
-static void player(const Room *room, float time) {
-  draw_push_facing(room->player, room->aim);
-  float cast = (float)room->cooldown / ROOM_FIRE_TICKS;
-  int hurt = room->invulnerable > ROOM_INVULNERABLE_TICKS-16;
-  draw_glow(0, 0, 1.52f, hurt ? FLAME : 0x17bbea, 0.52f);
-  ring(0, 0, 0.58f, 0.032f, ICE, 0.65f);
-  if (room->invulnerable)
+static void player(const Room *room, int index, float time) {
+  const RoomPlayer *p = &room->players[index];
+  unsigned color = index ? LILAC : ICE;
+  if (!p->hp && room->player_count == 2)
+    return;
+  draw_push_facing(p->pos, p->aim);
+  float cast = (float)p->cooldown / ROOM_FIRE_TICKS;
+  int hurt = p->invulnerable > ROOM_INVULNERABLE_TICKS-16;
+  draw_glow(0, 0, 1.52f, hurt ? FLAME : index ? 0xb24bff : 0x17bbea, 0.52f);
+  ring(0, 0, 0.58f, 0.032f, color, 0.65f);
+  if (p->invulnerable)
     ring(0, 0, 0.72f, 0.07f, hurt ? FLAME : IVORY, 0.68f+0.31f*sinf(time*36));
   // Windblown mantle, ivory hood and visor, then the wand and aim marker.
   for (int s = -1; s <= 1; s += 2)
-    stone(-0.26f, s*0.19f, 0.49f, 0.22f, 0.20f, 0.21f, 4, 0x21c8fe);
+    stone(-0.26f, s*0.19f, 0.49f, 0.22f, 0.20f, 0.21f, 4, index ? 0xd573ff : 0x21c8fe);
   stone(0, 0, 0.46f, 0.43f, -0.20f, 0.32f, 8, hurt ? 0xff7752 : 0xe9ffff);
   stone(0.17f, 0, 0.24f, 0.31f, 0, 0.16f, 6, INK);
   for (int s = -1; s <= 1; s += 2)
-    diamond(0.24f, s*0.12f, 0.07f, 0.058f, ICE);
+    diamond(0.24f, s*0.12f, 0.07f, 0.058f, color);
   rect(0.40f, -0.055f, 0.39f, 0.11f, BRASS);
   float tip = 0.80f - cast*0.13f;
-  draw_glow(tip, 0, 0.41f+cast*0.34f, ICE, 0.85f);
+  draw_glow(tip, 0, 0.41f+cast*0.34f, color, 0.85f);
   diamond(tip, 0, 0.16f, 0.12f, 0xffffff);
   if (room->phase == ROOM_FIGHT) {
     for (int i = 0; i < 4; i++) {
       float d = 1.10f + i*0.30f;
-      if (!on_target_plane(v2_add_scaled(room->player, room->aim, d)))
+      if (!on_target_plane(v2_add_scaled(p->pos, p->aim, d)))
         break;
       if (i < 3) {
-        diamond(d, 0, 0.055f, 0.042f, ICE);
+        diamond(d, 0, 0.055f, 0.042f, color);
       } else {
-        diamond(d, 0, 0.22f, 0.13f, ICE);
+        diamond(d, 0, 0.22f, 0.13f, color);
         diamond(d-0.08f, 0, 0.11f, 0.065f, INK);
       }
     }
   }
   glPopMatrix();
+  if (room->player_count == 2) {
+    // Put the tags on opposite sides when the players cross paths.
+    const RoomPlayer *other = &room->players[1-index];
+    int below = p->aim.y > 0.8f;
+    if (other->hp && v2_in_circle(p->pos, other->pos, 2.2f))
+      below = p->pos.y < other->pos.y || (p->pos.y == other->pos.y && index);
+    float y = p->pos.y + (below ? -1.02f : 1.02f);
+    rect(p->pos.x-0.39f, y-0.22f, 0.78f, 0.44f, INK);
+    draw_text_centered(p->pos.x, y+0.15f, 0.044f, color, index ? "P2" : "P1");
+  }
 }
 
 // Draw over the scene so the aim point survives desktop cursor auto-hide.
@@ -323,8 +338,9 @@ static void shot(const RoomShot *s) {
     ring(0, 0, 0.21f, 0.21f, 0xff4623, 1);
     ring(0, 0, ROOM_SHOT_RADIUS, ROOM_SHOT_RADIUS, IVORY, 1);
   } else {
-    draw_glow(0, 0, 0.53f, ICE, 0.83f);
-    diamond(-0.17f, 0, 0.39f, ROOM_SHOT_RADIUS, ICE);
+    unsigned color = s->caster ? LILAC : ICE;
+    draw_glow(0, 0, 0.53f, color, 0.83f);
+    diamond(-0.17f, 0, 0.39f, ROOM_SHOT_RADIUS, color);
     diamond(0, 0, 0.19f, 0.07f, 0xffffff);
   }
   glPopMatrix();
@@ -335,23 +351,43 @@ static void hud(const Room *room, int paused) {
   draw_tint(INK, 0.65f);
   draw_rect(-13, 7.96f, 26, 1.04f);
   draw_rect(-13, -9, 26, 1.04f);
-  draw_text(-12.48f, 8.53f, 0.061f, IVORY, "HEALTH");
-  for (int i = 0; i < ROOM_HEALTH; i++) {
-    float x = -9.34f + i*0.72f;
-    diamond(x, 8.32f, 0.34f, 0.36f, 0x56516b);
-    if (i < room->hp)
-      stone(x, 8.32f, 0.30f, 0.32f, 0, 0.22f, 4, room->hp == 1 ? FLAME : ICE);
+  int coop = room->player_count == 2;
+  for (int j = 0; j < room->player_count; j++) {
+    int hp = room->players[j].hp;
+    float x = j ? 8.70f : -12.48f;
+    unsigned color = j ? LILAC : ICE;
+    draw_text(x, 8.53f, 0.061f, coop ? color : IVORY, !coop ? "HEALTH" : j ? "P2" : "P1");
+    x += coop ? 1.34f : 3.14f;
+    if (coop && !hp) {
+      draw_text(x, 8.53f, 0.061f, IVORY, "OUT");
+      continue;
+    }
+    for (int i = 0; i < ROOM_HEALTH; i++, x += 0.72f) {
+      diamond(x, 8.32f, 0.34f, 0.36f, 0x56516b);
+      if (i < hp)
+        stone(x, 8.32f, 0.30f, 0.32f, 0, 0.22f, 4, hp == 1 ? FLAME : color);
+    }
   }
   int alive = 0;
   for (int i = 0; i < ROOM_ENEMIES; i++)
     alive += room->enemies[i].hp > 0;
-  draw_text(7.23f, 8.53f, 0.061f, IVORY, "FOES");
-  for (int i = 0; i < ROOM_ENEMIES; i++)
-    diamond(9.38f + i*0.57f, 8.32f, 0.19f, 0.27f, i < alive ? FLAME : 0x373149);
+  if (!coop || alive) {
+    float x = coop ? -2.58f : 7.23f;
+    draw_text(x, 8.53f, 0.061f, IVORY, "FOES");
+    for (int i = 0; i < ROOM_ENEMIES; i++)
+      diamond(x+2.15f + i*0.57f, 8.32f, 0.19f, 0.27f, i < alive ? FLAME : 0x373149);
+  }
   int clear = room->phase == ROOM_CLEAR;
-  draw_text_centered(0, 8.59f, 0.076f, clear ? MINT : 0xffc880, clear ? "EXIT NORTH" : "EMBER VAULT");
-  draw_text_centered(0, -8.13f, 0.054f, 0xcac9e4,
-                     "WASD MOVE   MOUSE AIM   LEFT CLICK FIRE   ESC/P PAUSE   R RETRY");
+  if (!coop || !alive)
+    draw_text_centered(0, 8.59f, 0.076f, clear ? MINT : 0xffc880, clear ? "EXIT NORTH" : "EMBER VAULT");
+  if (coop) {
+    draw_text(-12.48f, -8.22f, 0.046f, ICE, "P1 WASD / MOUSE");
+    draw_text_centered(-0.94f, -8.22f, 0.046f, LILAC, "P2 IJKL MOVE  ARROWS AIM  SPACE FIRE");
+    draw_text(5.5f, -8.22f, 0.046f, IVORY, "P PAUSE R RETRY C SOLO");
+  } else {
+    draw_text_centered(0, -8.13f, 0.050f, 0xcac9e4,
+                       "WASD MOVE  MOUSE AIM  LEFT CLICK FIRE  ESC/P PAUSE  R RETRY  C CO-OP");
+  }
   if (!paused && room->phase != ROOM_WON && room->phase != ROOM_LOST)
     return;
   int won = room->phase == ROOM_WON;
@@ -363,7 +399,8 @@ static void hud(const Room *room, int paused) {
     rect(-6.5f, side*1.72f, 13, 0.04f, BRASS);
     diamond(0, side*1.72f, 0.33f, 0.19f, accent);
   }
-  draw_text_centered(0, 1.0f, 0.14f, accent, paused ? "PAUSED" : won ? "YOU ESCAPED" : "YOU FELL");
+  const char *result = coop ? (won ? "TEAM ESCAPED" : "TEAM FELL") : (won ? "YOU ESCAPED" : "YOU FELL");
+  draw_text_centered(0, 1.0f, 0.14f, accent, paused ? "PAUSED" : result);
   draw_text_centered(0, -0.53f, 0.068f, IVORY, paused ? "ESC/P RESUME   R RETRY" : "R RETRY");
 }
 
@@ -394,7 +431,8 @@ void dungeon_draw(const Room *room, int width, int height, int paused) {
     for (int i = 0; i < ROOM_ENEMIES; i++)
       enemy(&room->enemies[i]);
   }
-  player(room, time);
+  for (int i = 0; i < room->player_count; i++)
+    player(room, i, time);
   for (int i = 0; i < ROOM_SHOTS; i++)
     if (room->shots[i].life)
       shot(&room->shots[i]);

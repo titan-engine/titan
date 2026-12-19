@@ -40,12 +40,13 @@ int main(int argc, char **argv) {
   Game *game = game_create(&allocator, 42);
   CHECK(game && audio && !game->paused && !game->room.tick);
   uint32_t seed = 42;
-  CHECK(game_trace_format(game, &seed) == 1001 && !seed);
+  CHECK(game_trace_format(game, &seed) == 1011 && !seed);
   CHECK(!game_replay_step(game, "", 1.f / GAME_HZ, NULL));
   CHECK(!game_replay_step(game, "D1 1 1 1 1 0 0 0 NaN", 1.f / GAME_HZ, &trace));
   CHECK(!game->paused && !game->room.tick && !trace.tick);
   Room *r = &game->room;
-  Vec2 spawn = r->player;
+  RoomPlayer *p = r->players;
+  Vec2 spawn = p->pos;
   TitanInput input = {0};
   TitanButton *left = &input.mouse[MOUSE_LEFT];
   // 2x drawable, 50 pixels per unit. (4,-5) lies due east of the player,
@@ -56,22 +57,22 @@ int main(int argc, char **argv) {
   input_button(left, 1);
   input_button(left, 0);
   step(game, &input, audio);
-  CHECK(r->tick == 1 && r->player.x < spawn.x && r->player.y > spawn.y);
+  CHECK(r->tick == 1 && p->pos.x < spawn.x && p->pos.y > spawn.y);
   CHECK(r->shots[0].life && r->shots[0].velocity.x > 0 && fabsf(r->shots[0].velocity.y) < 0.001f);
   CHECK(audible(audio));
   input_key(&input, TK_W, TK_NONE, 0);
   input_key(&input, TK_A, TK_NONE, 0);
   for (int i = 0; i < ROOM_FIRE_TICKS; i++)
     step(game, &input, NULL);
-  CHECK(!r->cooldown); // No tap repeated during catch-up.
+  CHECK(!p->cooldown); // No tap repeated during catch-up.
 
   input_pointer(&input, 700, 300, 1400, 1200, 1400, 1200, 1);
   input_button(left, 1);
   step(game, &input, audio);
-  CHECK(r->aim.y > 0.99f && r->cooldown == ROOM_FIRE_TICKS);
+  CHECK(p->aim.y > 0.99f && p->cooldown == ROOM_FIRE_TICKS);
   for (int i = 0; i < ROOM_FIRE_TICKS; i++)
     step(game, &input, audio);
-  CHECK(r->cooldown == ROOM_FIRE_TICKS && audible(audio));
+  CHECK(p->cooldown == ROOM_FIRE_TICKS && audible(audio));
 
   unsigned tick = r->tick;
   input_focus_lost(&input);
@@ -86,33 +87,79 @@ int main(int argc, char **argv) {
   CHECK(!game->paused && r->tick == tick);
   for (int i = 0; i < ROOM_FIRE_TICKS; i++)
     step(game, &input, audio);
-  CHECK(!r->cooldown && !audible(audio));
+  CHECK(!p->cooldown && !audible(audio));
   input_button(left, 0);
   input_button(left, 1);
   step(game, &input, audio);
-  CHECK(r->cooldown && audible(audio));
+  CHECK(p->cooldown && audible(audio));
   tap(&input, TK_R);
   step(game, &input, audio);
   CHECK(!r->tick && !audible(audio));
   step(game, &input, audio);
-  CHECK(r->tick == 1 && !r->cooldown);
+  CHECK(r->tick == 1 && !p->cooldown);
 
   tap(&input, TK_P);
   step(game, &input, audio);
   CHECK(game->paused && !audible(audio));
   tap(&input, TK_R);
   step(game, &input, audio);
-  CHECK(!game->paused && !r->tick && r->hp == ROOM_HEALTH && !r->shots[0].life);
+  CHECK(!game->paused && !r->tick && p->hp == ROOM_HEALTH && !r->shots[0].life);
   input_key(&input, TK_S, TK_S, 1);
   input_key(&input, TK_D, TK_D, 1);
   step(game, &input, NULL);
-  CHECK(r->tick == 1 && !r->cooldown && r->player.x > spawn.x && r->player.y < spawn.y);
-  Vec2 aim = r->aim;
+  CHECK(r->tick == 1 && !p->cooldown && p->pos.x > spawn.x && p->pos.y < spawn.y);
+  Vec2 aim = p->aim;
   input_pointer(&input, 0, 0, 0, 0, 0, 0, 0);
   input_button(left, 0);
   input_button(left, 1);
   step(game, &input, NULL);
-  CHECK(!r->cooldown && r->aim.x == aim.x && r->aim.y == aim.y);
+  CHECK(!p->cooldown && p->aim.x == aim.x && p->aim.y == aim.y);
+
+  input_key(&input, TK_SPACE, TK_SPACE, 1);
+  input_key(&input, TK_I, TK_I, 1);
+  input_key(&input, TK_UP, TK_UP, 1);
+  input_key(&input, TK_LEFT, TK_LEFT, 1);
+  step(game, &input, NULL);
+  CHECK(r->player_count == 1 && !p[1].hp && !r->shots[0].life);
+  tap(&input, TK_C);
+  step(game, &input, audio);
+  CHECK(r->player_count == 2 && !r->tick && p[1].hp == ROOM_HEALTH);
+  step(game, &input, audio);
+  CHECK(!p[0].cooldown && !p[1].cooldown); // Both held across mode change.
+  CHECK(p[0].pos.y < -5 && p[1].pos.y > -5 && p[1].aim.x < -0.7f && p[1].aim.y > 0.7f);
+  input_key(&input, TK_UP, TK_UP, 0);
+  input_key(&input, TK_LEFT, TK_LEFT, 0);
+  input_key(&input, TK_SPACE, TK_SPACE, 0);
+  tap(&input, TK_SPACE);
+  step(game, &input, audio);
+  CHECK(!p[0].cooldown && p[1].cooldown && p[1].aim.x < -0.7f && audible(audio));
+  input_pointer(&input, 700, 300, 1400, 1200, 1400, 1200, 1);
+  input_button(left, 0);
+  input_button(left, 1);
+  input_key(&input, TK_SPACE, TK_SPACE, 1);
+  for (int i = 0; i < ROOM_FIRE_TICKS; i++)
+    step(game, &input, NULL);
+  CHECK(p[0].cooldown == 1 && p[1].cooldown == ROOM_FIRE_TICKS);
+  tap(&input, TK_P);
+  step(game, &input, audio);
+  CHECK(game->paused && !audible(audio));
+  tap(&input, TK_P);
+  step(game, &input, audio);
+  for (int i = 0; i < ROOM_FIRE_TICKS; i++)
+    step(game, &input, NULL);
+  CHECK(!p[0].cooldown && !p[1].cooldown);
+  tap(&input, TK_R);
+  step(game, &input, audio);
+  CHECK(r->player_count == 2 && !r->tick && !r->shots[0].life);
+  step(game, &input, audio);
+  CHECK(!p[0].cooldown && !p[1].cooldown);
+  input_focus_lost(&input);
+  tap(&input, TK_C);
+  step(game, &input, audio);
+  CHECK(game->paused && r->player_count == 2);
+  tap(&input, TK_C);
+  step(game, &input, audio);
+  CHECK(!game->paused && r->player_count == 1 && p->pos.x == 0 && !p[1].hp);
 
   game_destroy(game, &allocator);
   audio_destroy(audio, &allocator);

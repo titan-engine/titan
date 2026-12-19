@@ -7,8 +7,10 @@ static void bell(AudioMixer *m, float hz, float delay) {
 }
 
 void dungeon_sound(AudioMixer *audio, const Room *room, RoomEvents events) {
-  if (events.fired) {
-    float pan = 0.5f * room->player.x / ROOM_X;
+  for (int i = 0; i < room->player_count; i++) {
+    if (!(events.fired & (1u << i)))
+      continue;
+    float pan = 0.5f * room->players[i].pos.x / ROOM_X;
     audio_play(audio, &(AudioTone){820, 320, 0.10f, .gain=0.10f, .noise=0.14f, .pan=pan});
     audio_play(audio, &(AudioTone){290, 120, 0.13f, .gain=0.11f, .pan=pan});
   }
