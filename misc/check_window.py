@@ -107,9 +107,9 @@ def check_recording(path, modules):
             changes.append({k for k in current if current[k] != previous.get(k)})
             previous = current
         else:
-            # Both upgrade keys stay held. Only the last press wins, once.
-            if row["input"]["upgrade"] != (0 if controls else 2):
-                sys.exit(f"Unexpected upgrade input at tick {row['tick']}: {row['input']}")
+            # Both number keys stay held. Only the last press wins, once.
+            if row["input"]["upgrade"] or row["input"]["weapon"] != (0 if controls else 2) or row["weapon"] != 2:
+                sys.exit(f"Unexpected weapon input at tick {row['tick']}: {row['input']}")
             controls.append((len(changes), row["input"]["thrust"], row["input"]["fire"]))
     if changes != [modules, modules, {"audio"}]:
         sys.exit(f"Unexpected recorded build changes: {changes}")

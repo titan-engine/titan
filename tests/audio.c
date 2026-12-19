@@ -96,6 +96,20 @@ int main(void) {
 
   Flight f;
   flight_start(&f, 0, 1);
+  float volley[WEAPON_COUNT][FRAMES * AUDIO_CHANNELS];
+  for (int id = STANDARD; id < WEAPON_COUNT; id++) {
+    f.weapon = id;
+    audio_reset(m);
+    flight_sound(m, &f, (FlightEvents){.fired=1});
+    CHECK(energy(m) > 0);
+    for (int prev = STANDARD; prev < id; prev++)
+      CHECK(memcmp(samples, volley[prev], sizeof(samples)));
+    memcpy(volley[id], samples, sizeof(samples));
+  }
+  audio_reset(m);
+  flight_sound(m, &f, (FlightEvents){.charged=1});
+  CHECK(energy(m) > 0 && memcmp(samples, volley[RAIL], sizeof(samples)));
+  flight_start(&f, 0, 1);
   int starts = 0, shots = 0, hits = 0, destroyed = 0, pickups = 0;
   for (int tick = 0; tick < 120; tick++) {
     GameInput input = {.fire = 1, .thrust = 1};

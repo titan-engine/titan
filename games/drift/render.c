@@ -12,6 +12,8 @@
 #define VIOLET 0xe58aff
 #define WHITE 0xe9f7ff
 
+static const unsigned weapon_color[WEAPON_COUNT] = {0, ICE, 0xff9148, 0x85ff68, 0xc98bff};
+
 static unsigned hash(unsigned v) {
   v ^= v >> 16;
   v *= 0x7feb352du;
@@ -278,16 +280,91 @@ static void core(const Flight *f, const Rock *rock) {
   glPopMatrix();
 }
 
+// Layer a bright filament over two softer ribbons. Use world widths, not
+// implementation-dependent wide GL lines, so these survive rescaling.
+static void ray(Vec2 origin, Vec2 dir, float length, unsigned color, float power) {
+  draw_push_facing(origin, dir);
+  float start = fminf(1, length);
+  for (int i = 0; i < 3; i++) {
+    float r = (i == 0 ? 0.22f : i == 1 ? 0.10f : 0.036f) * power;
+    draw_tint(i == 2 ? WHITE : color, power * (i == 0 ? 0.2f : i == 1 ? 0.52f : 0.9f));
+    draw_rect(start,-r,length-start,2*r);
+  }
+  draw_glow(start,0,0.86f*power,color,power);
+  draw_glow(length,0,0.55f*power,color,power);
+  glPopMatrix();
+}
+
+static void discharge(const Flight *f) {
+  float pulse = f->rail_flash / RAIL_FLASH;
+  ray(f->rail_origin,f->rail_dir,f->rail_length,weapon_color[RAIL],1.6f*pulse);
+  draw_push_facing(f->rail_origin,f->rail_dir);
+  // Expanding rings remain on the firing line as the ship drifts away.
+  float radius = 0.96f - 0.63f*pulse;
+  for (float x = 2.8f; x < f->rail_length; x += 2.6f) {
+    draw_tint(weapon_color[RAIL],pulse);
+    glBegin(GL_TRIANGLE_STRIP);
+    for (int i = 0; i <= 24; i++) {
+      Vec2 p = v2_dir(i * TITAN_TAU / 24);
+      glVertex2f(x + p.x*0.4f*radius,p.y*radius);
+      glVertex2f(x + p.x*0.4f*(radius+0.07f),p.y*(radius+0.07f));
+    }
+    glEnd();
+  }
+  glPopMatrix();
+}
+
+static void charge(const Flight *f) {
+  float q = f->charge;
+  unsigned color = weapon_color[RAIL];
+  Vec2 origin = body_pos(&f->ship), dir = v2_dir(f->heading);
+  float range = beam_range(origin,dir);
+  draw_push_facing(origin,dir);
+  draw_tint(color,0.22f + 0.45f*q);
+  for (float x = 1.7f; x < range; x += 0.7f)
+    draw_rect(x,-0.02f,fminf(0.29f,range-x),0.04f);
+  glTranslatef(1.12f,0,0);
+  draw_glow(0,0,0.4f + 0.65f*q,color,0.85f);
+  glRotatef(f->time*240,0,0,1);
+  for (int i = 0; i < 6; i++) {
+    glRotatef(60,0,0,1);
+    draw_tint(q == 1 ? WHITE : color,1);
+    draw_rect(0.93f - 0.57f*q,-0.035f,0.22f,0.07f);
+  }
+  draw_glow(0,0,0.15f + 0.25f*q,WHITE,1);
+  glPopMatrix();
+}
+
 static void effects(const Flight *f) {
   glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+  if (f->laser_length > 0)
+    ray(body_pos(&f->ship),v2_dir(f->heading),f->laser_length,weapon_color[LASER],
+        0.96f + 0.06f*sinf(f->time*85));
+  if (f->rail_flash > 0)
+    discharge(f);
+  if (f->charge > 0)
+    charge(f);
   for (int i = 0; i < SHOTS; i++) {
     const Particle *p = &f->shots[i];
     if (p->life <= 0)
       continue;
-    draw_glow(p->x, p->y, 0.36f, ICE, 0.9f);
+    unsigned color = weapon_color[p->pellet ? SCATTER : STANDARD];
+    draw_glow(p->x, p->y, 0.36f, color, 0.9f);
     draw_push_facing(v2(p->x, p->y), v2(p->vx, p->vy));
-    draw_tint(ICE, 1);
-    draw_rect(-0.49f,-0.045f,0.55f,0.09f);
+    draw_tint(color, 1);
+    if (p->pellet) {
+      glBegin(GL_TRIANGLES);
+      glVertex2f(0,0.06f); glVertex2f(0,-0.06f);
+      draw_tint(color,0);
+      glVertex2f(-0.88f,0);
+      glEnd();
+      draw_tint(GOLD,1);
+      glBegin(GL_QUADS);
+      draw_diamond_quad(-0.07f,0,0.2f,0.075f);
+      glEnd();
+    } else {
+      draw_rect(-0.49f,-0.045f,0.55f,0.09f);
+    }
     glPopMatrix();
   }
   glBegin(GL_LINES);
@@ -306,17 +383,51 @@ static void effects(const Flight *f) {
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
 
+static void arsenal(const Flight *f) {
+  static const char labels[WEAPON_COUNT][16] = {"", "1 CANNON", "2 SCATTER", "3 MINING LASER", "4 RAILGUN"};
+  static const char hints[WEAPON_COUNT][23] = {
+    "", "SPACE  AUTO FIRE", "SPACE  CLOSE SPREAD", "SPACE  HOLD TO CUT", "HOLD SPACE TO CHARGE"
+  };
+  unsigned color = weapon_color[f->weapon];
+  for (int i = STANDARD; i < WEAPON_COUNT; i++) {
+    float x = -13 + (i-1)*5.35f;
+    int selected = i == (int)f->weapon;
+    draw_tint(selected ? color : 0x7e99bc,selected ? 0.17f : 0.08f);
+    draw_rect(x-2.58f,-9.27f,5.16f,0.68f);
+    if (selected) {
+      draw_tint(color,1);
+      draw_rect(x-2.58f,-9.29f,5.16f,0.07f);
+    }
+    draw_text_centered(x,-8.73f,0.047f,selected ? color : 0xa2b9cd,labels[i]);
+  }
+  const char *hint = hints[f->weapon];
+  float fill = 1;
+  if (f->charge > 0) {
+    fill = f->charge;
+    hint = fill == 1 ? "RELEASE TO PIERCE" : "CHARGING";
+  } else if (f->cooldown > 0 && !f->laser_length) {
+    fill = 1 - f->cooldown / f->reload;
+    if (f->weapon == RAIL)
+      hint = "COOLING";
+  }
+  draw_text_centered(10.85f,-8.68f,0.049f,color,hint);
+  draw_tint(0x293d54,1);
+  draw_rect(6.5f,-9.26f,8.7f,0.1f);
+  draw_tint(color,1);
+  draw_rect(6.5f,-9.26f,8.7f*fill,0.1f);
+}
+
 static void approach(const Flight *f) {
   float speed = hypotf(f->ship.vx, f->ship.vy);
   int fast = speed > DOCK_SPEED;
   unsigned mint = 0x47ffc5, color = fast ? 0xff9254 : mint;
-  draw_text(-15.45f,-8.99f,0.06f,mint,"DOCK IN GREEN RING");
-  draw_text(-6.42f,-8.99f,0.06f,color,fast ? "HOLD S TO BRAKE" : "SPEED OK");
+  draw_text(-15.45f,-9.47f,0.05f,mint,"DOCK IN GREEN RING");
+  draw_text(-6.42f,-9.47f,0.05f,color,fast ? "HOLD S TO BRAKE" : "SPEED OK");
   char label[40];
   snprintf(label,sizeof(label),"SPEED %.1f / %.1f",ceilf(speed*10)/10,DOCK_SPEED);
-  draw_text(0.65f,-8.99f,0.06f,color,label);
+  draw_text(0.65f,-9.47f,0.05f,color,label);
   snprintf(label,sizeof(label),"EXTRA CORE  %d PTS",EXTRA_POINTS);
-  draw_text(8.65f,-9.02f,0.052f,GOLD,label);
+  draw_text(8.65f,-9.47f,0.05f,GOLD,label);
 }
 
 // Keep text inline: older ARM64 TinyCC misrelocates static string pointers.
@@ -403,13 +514,15 @@ static void hud(const Flight *f) {
     }
     return;
   }
+  if (f->phase != RECOVERED)
+    arsenal(f);
   if (f->phase == FLYING && f->cargo >= QUOTA)
     approach(f);
   else if (f->phase == RECOVERED)
     draw_text_centered(0,-9.01f,0.055f,0xb6ccda,"R  RETRY SECTOR     N  NEW RUN     Q  QUIT");
   else
-    draw_text_centered(0,-9.01f,0.05f,0xb6ccda,
-                       "A D TURN   W THRUST   S BRAKE   SPACE FIRE   R RETRY   N NEW RUN   ESC PAUSE   Q QUIT");
+    draw_text_centered(0,-9.47f,0.05f,0xb6ccda,
+                       "A D TURN   W THRUST   S BRAKE   1-4 WEAPON   R RETRY   N NEW RUN   ESC PAUSE   Q QUIT");
   if (f->phase == READY) {
     draw_tint(0x07111f,0.88f);
     draw_rect(-5.3f,-4.85f,10.6f,2.17f);

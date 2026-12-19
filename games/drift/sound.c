@@ -20,8 +20,37 @@ void flight_sound(AudioMixer *m, const Flight *f, FlightEvents events) {
   if (events.ignited)
     audio_play(m, &(AudioTone){126, 40, 0.16f, .gain=0.15f, .noise=0.42f});
 
-  if (events.fired)
-    audio_play(m, &(AudioTone){960, 125, 0.13f, .gain=0.15f, .noise=0.12f});
+  if (events.switched) {
+    float pitch = 320 + 90*f->weapon;
+    audio_play(m, &(AudioTone){pitch, pitch*1.5f, 0.09f, .gain=0.09f});
+  }
+  // Short ascending pulses stop naturally if the pilot cancels the charge.
+  if (events.charged) {
+    audio_play(m, &(AudioTone){1320, 1320, 0.24f, .gain=0.11f});
+    audio_play(m, &(AudioTone){1980, 1980, 0.19f, .gain=0.06f});
+  } else if (events.charging) {
+    float pitch = 160 + 550*f->charge;
+    audio_play(m, &(AudioTone){pitch, pitch*1.4f, 0.15f, .gain=0.09f});
+  }
+  if (events.fired) {
+    switch (f->weapon) {
+    case SCATTER:
+      audio_play(m, &(AudioTone){190, 43, 0.32f, .gain=0.26f, .noise=0.46f});
+      audio_play(m, &(AudioTone){2000, 160, 0.14f, .gain=0.19f, .noise=0.96f});
+      break;
+    case LASER:
+      audio_play(m, &(AudioTone){340, 310, 0.21f, .gain=0.09f});
+      audio_play(m, &(AudioTone){680, 630, 0.16f, .gain=0.05f, .noise=0.2f});
+      break;
+    case RAIL:
+      audio_play(m, &(AudioTone){2600, 140, 0.18f, .gain=0.19f, .noise=0.22f});
+      audio_play(m, &(AudioTone){132, 28, 0.53f, .gain=0.32f, .noise=0.25f});
+      audio_play(m, &(AudioTone){850, 90, 0.36f, .gain=0.08f, .delay=0.08f});
+      break;
+    default:
+      audio_play(m, &(AudioTone){960, 125, 0.13f, .gain=0.15f, .noise=0.12f});
+    }
+  }
   if (events.damage) {
     audio_play(m, &(AudioTone){170, 34, 0.42f, .gain=0.40f, .noise=0.45f});
     audio_play(m, &(AudioTone){2100, 110, 0.13f, .gain=0.15f, .noise=0.96f});

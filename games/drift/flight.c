@@ -12,7 +12,8 @@
 #define TURN_RATE 3.8f
 #define TURN_ACCEL 38.0f
 #define COUNTER_TORQUE 55.0f
-#define FIRE_INTERVAL 0.15f
+#define RAIL_CHARGE 0.60f
+#define LASER_RANGE 6.5f
 
 // Shuffle cells without replacement. Leaving room for the entire rock
 // inside its cell prevents overlap without a placement retry loop. Use
@@ -87,6 +88,7 @@ void flight_start(Flight *f, uint32_t seed, int sector) {
   f->ship = (Body2D){0, -1, 0, 0, 0.48f};
   f->heading = 1.57079633f;
   f->hull = HULL;
+  f->weapon = STANDARD;
   f->seed = seed;
   f->sector = sector;
   f->effects_rng = 2027;
@@ -109,7 +111,7 @@ static void burst(Flight *f, float x, float y, int count) {
     Vec2 v = v2_scale(v2_dir(a), 1 + 6 * random_unit(&f->effects_rng));
     Particle *p = &f->sparks[f->next_spark];
     f->next_spark = (f->next_spark + 1) % SPARKS;
-    *p = (Particle){x, y, v.x, v.y, 0.1f + 0.42f * random_unit(&f->effects_rng)};
+    *p = (Particle){x, y, v.x, v.y, 0.1f + 0.42f * random_unit(&f->effects_rng), 0};
   }
 }
 
@@ -175,19 +177,95 @@ static void pilot(Flight *f, const GameInput *input, float dt, FlightEvents *eve
   f->shield = fmaxf(0, f->shield - dt);
   f->pickup = fmaxf(0, f->pickup - dt);
   f->mineral_flash = fmaxf(0, f->mineral_flash - dt);
-  f->cooldown -= dt;
-  if (input->fire && f->cooldown <= 0) {
-    for (int i = 0; i < SHOTS; i++) {
-      if (f->shots[i].life > 0)
-        continue;
-      Vec2 muzzle = v2_add_scaled(body_pos(s), nose, 0.85f);
-      Vec2 velocity = v2_add_scaled(v2(s->vx, s->vy), nose, 26);
-      f->shots[i] = (Particle){muzzle.x, muzzle.y, velocity.x, velocity.y, 1.1f};
-      f->cooldown = FIRE_INTERVAL * (installed(f, CANNON) ? 0.8f : 1);
-      events->fired = 1;
-      break;
+}
+
+static void volley(Flight *f, Vec2 nose) {
+  int spread = f->weapon == SCATTER ? 3 : 0;
+  Vec2 muzzle = v2_add_scaled(body_pos(&f->ship), nose, 0.85f);
+  Vec2 drift = v2(f->ship.vx, f->ship.vy);
+  int n = -spread;
+  for (int i = 0; i < SHOTS && n <= spread; i++) {
+    if (f->shots[i].life > 0)
+      continue;
+    Vec2 dir = spread ? v2_dir(f->heading + n*0.12f) : nose;
+    Vec2 v = v2_add_scaled(drift, dir, spread ? 23 : 26);
+    f->shots[i] = (Particle){muzzle.x, muzzle.y, v.x, v.y, spread ? 0.31f : 1.1f, spread != 0};
+    n++;
+  }
+}
+
+// Cast against this step's solid circles, before any break apart. The laser
+// stops at the nearest surface (not the nearest center); rail pierces them all.
+static uint64_t beam(Flight *f, Vec2 dir) {
+  Vec2 origin = body_pos(&f->ship);
+  float length = beam_range(origin, dir);
+  if (f->weapon == LASER)
+    length = fminf(length, LASER_RANGE);
+  uint64_t targets = 0;
+  for (int i = 0; i < f->rock_count; i++) {
+    const Rock *rock = &f->rocks[i];
+    if (rock->hp <= 0)
+      continue;
+    Vec2 delta = v2_sub(body_pos(&rock->body), origin);
+    float offset = v2_cross(delta, dir);
+    float chord_sq = rock->body.radius*rock->body.radius - offset*offset;
+    if (chord_sq < 0)
+      continue;
+    float along = v2_dot(delta, dir), half = sqrtf(chord_sq);
+    if (along + half < 0 || along - half > length)
+      continue;
+    uint64_t bit = UINT64_C(1) << i;
+    if (f->weapon == LASER) {
+      length = fmaxf(0, along - half);
+      targets = bit;
+    } else {
+      targets |= bit;
     }
   }
+  if (f->weapon == LASER) {
+    f->laser_length = length;
+  } else {
+    f->rail_flash = RAIL_FLASH;
+    f->rail_origin = origin;
+    f->rail_dir = dir;
+    f->rail_length = length;
+  }
+  return targets;
+}
+
+static uint64_t weapons(Flight *f, int fire, float dt, FlightEvents *events) {
+  static const float interval[WEAPON_COUNT] = {0, 0.15f, 0.65f, 0.115f, 0.4f};
+  Vec2 nose = v2_dir(f->heading);
+  f->cooldown = fmaxf(0, f->cooldown - dt);
+  // Track the surface even between damage pulses. Switching weapons never
+  // skips the previous reload or draws a beam before the first pulse.
+  int sustain = f->laser_length > 0;
+  f->laser_length = 0;
+  if (f->cooldown > 0) {
+    if (fire && sustain)
+      beam(f, nose);
+    return 0;
+  }
+  if (f->weapon == RAIL) {
+    float previous = f->charge;
+    if (fire) {
+      f->charge = fminf(1, previous + dt / RAIL_CHARGE);
+      events->charging = previous == 0 || (int)(previous*6) != (int)(f->charge*6);
+      events->charged = previous < 1 && f->charge == 1;
+      return 0;
+    }
+    f->charge = 0;
+    if (previous < 1)
+      return 0;
+  } else if (!fire) {
+    return 0;
+  }
+  events->fired = 1;
+  f->cooldown = f->reload = interval[f->weapon] * (installed(f, CANNON) ? 0.8f : 1);
+  if (f->weapon == LASER || f->weapon == RAIL)
+    return beam(f, nose);
+  volley(f, nose);
+  return 0;
 }
 
 static void collect(Flight *f, Rock *rock, float dt) {
@@ -226,8 +304,34 @@ static void fracture(Flight *f, const Rock *rock) {
   }
 }
 
-static void hit_rock(Flight *f, Rock *rock) {
+static void damage_rock(Flight *f, Rock *rock, int damage, Vec2 impact) {
   Body2D *b = &rock->body;
+  rock->flash = 0.1f;
+  rock->hp -= damage;
+  if (rock->hp > 0) {
+    burst(f, impact.x, impact.y, 7);
+  } else if (rock->kind == FRAGMENT) {
+    rock->hp = -1;
+    burst(f, b->x, b->y, 8);
+  } else {
+    rock->hp = 0;
+    if (fragment_count(rock->kind))
+      fracture(f, rock);
+    burst(f, b->x, b->y, 40);
+    b->radius = 0.26f;
+    b->vx *= 0.2f;
+    b->vy *= 0.2f;
+  }
+}
+
+static void hit_rock(Flight *f, Rock *rock, int beam_hit) {
+  Body2D *b = &rock->body;
+  if (beam_hit) {
+    Vec2 impact = v2_add_scaled(body_pos(&f->ship), v2_dir(f->heading), f->laser_length);
+    damage_rock(f, rock, f->weapon == RAIL ? 4 : 1, impact);
+    if (rock->hp <= 0)
+      return;
+  }
   for (int i = 0; i < SHOTS; i++) {
     Particle *p = &f->shots[i];
     if (p->life <= 0)
@@ -235,22 +339,9 @@ static void hit_rock(Flight *f, Rock *rock) {
     if (!v2_in_circle(v2(p->x, p->y), body_pos(b), b->radius))
       continue;
     p->life = 0;
-    rock->flash = 0.1f;
-    if (--rock->hp == 0) {
-      if (rock->kind == FRAGMENT) {
-        rock->hp = -1;
-        burst(f, b->x, b->y, 8);
-        break;
-      }
-      if (fragment_count(rock->kind))
-        fracture(f, rock);
-      burst(f, b->x, b->y, 40);
-      b->radius = 0.26f;
-      b->vx *= 0.2f;
-      b->vy *= 0.2f;
+    damage_rock(f, rock, 1, v2(p->x, p->y));
+    if (rock->hp <= 0)
       break;
-    }
-    burst(f, p->x, p->y, 7);
   }
 }
 
@@ -294,6 +385,7 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
   if (input->restart || advance) {
     int bank = advance ? flight_score(f) : f->previous_score;
     unsigned upgrades = f->upgrades;
+    enum Weapon weapon = f->weapon;
     if (advance && can_buy(f, f->selected)) {
       events.purchased = f->selected;
       bank -= upgrade_price(f->selected);
@@ -302,6 +394,7 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
     flight_start(f, f->seed, f->sector + advance);
     f->previous_score = bank;
     f->upgrades = upgrades;
+    f->weapon = weapon;
     f->hull = hull_capacity(f);
     return events;
   }
@@ -309,9 +402,19 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
     f->phase = PAUSED;
   else if (input->pause && (f->phase == FLYING || f->phase == PAUSED))
     f->phase = f->phase == FLYING ? PAUSED : FLYING;
-  if (f->phase == PAUSED)
+  if (f->phase == PAUSED) {
+    // Focus loss releases Space. Never interpret that as a rail discharge.
+    f->charge = f->laser_length = 0;
     return events;
+  }
+  if ((f->phase == READY || f->phase == FLYING) && input->weapon >= STANDARD &&
+      input->weapon < WEAPON_COUNT && input->weapon != (int)f->weapon) {
+    f->weapon = input->weapon;
+    f->charge = f->laser_length = 0;
+    events.switched = 1;
+  }
   f->time += dt;
+  f->rail_flash = fmaxf(0, f->rail_flash - dt);
   // Extraction is already secured. Only the presentation advances; Enter
   // can still start the next sector immediately, even during capture.
   if (f->phase == RECOVERED && f->seed)
@@ -327,6 +430,19 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
   int was_on_pad = on_pad(&f->ship);
   int had_quota = f->cargo >= QUOTA;
   pilot(f, input, dt, &events);
+  // Advance all targets to the same instant before tracing either beam.
+  for (int i = 0; i < f->rock_count; i++) {
+    Rock *rock = &f->rocks[i];
+    if (rock->hp < 0)
+      continue;
+    rock->spin += (13 + i * 3) * dt;
+    rock->grace = fmaxf(0, rock->grace - dt);
+    rock->flash = fmaxf(0, rock->flash - dt);
+    physics_move(&rock->body, dt, FIELD_X, FIELD_Y);
+    if (rock->hp && f->seed)
+      protect_bay(&rock->body);
+  }
+  uint64_t targets = weapons(f, input->fire, dt, &events);
   for (int i = 0; i < SHOTS; i++) {
     Particle *p = &f->shots[i];
     if (p->life <= 0)
@@ -342,10 +458,6 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
     if (rock->hp < 0)
       continue;
     uint64_t bit = UINT64_C(1) << i;
-    rock->spin += (13 + i * 3) * dt;
-    rock->grace = fmaxf(0, rock->grace - dt);
-    rock->flash = fmaxf(0, rock->flash - dt);
-    physics_move(&rock->body, dt, FIELD_X, FIELD_Y);
     if (rock->hp == 0) {
       collect(f, rock, dt);
       if (rock->hp < 0)
@@ -353,9 +465,7 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
       continue;
     }
     int hp = rock->hp;
-    if (f->seed)
-      protect_bay(&rock->body);
-    hit_rock(f, rock);
+    hit_rock(f, rock, (targets & bit) != 0);
     if (rock->hp <= 0) {
       events.destroyed |= bit;
       continue;
@@ -396,5 +506,7 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
       }
     }
   }
+  if (f->phase != FLYING)
+    f->charge = f->laser_length = 0;
   return events;
 }
