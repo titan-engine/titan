@@ -115,6 +115,21 @@ Record a room in any build, then replay headlessly from the fixed layout:
 
 Dungeon v1 uses trace **1001**, without a seed. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
 
+### Edit an Ember Vault room (debug only)
+
+Run `./watch.py --play dungeon` without `--record` and press **F3**. The editor suspends your run, including its pause state. Restart once if upgrading an older hot build.
+
+| In the editor | Action |
+| --- | --- |
+| Left drag | Move the spawn, a hound, a sentry or a pillar in half-tile steps |
+| Tab / arrows | Cycle through all nine objects / nudge the selection |
+| Enter | Playtest from a fresh spawn. **R** retries the draft; **F3** returns to editing |
+| R | Reset the draft to the built-in layout |
+| S / L | Save / load `ember-vault.room` in the working directory |
+| F3 or Esc | Return to your suspended run, retaining the draft in memory |
+
+Red rings mark the first problem. Keep objects inside the room and apart, leave a hound-width path around pillars and keep the north approach free of cover. Invalid drafts cannot be saved or played. The text file lists labeled `x y` positions, relative to room center with north positive. Keep the header and slot order when editing it. A failed load leaves your draft intact. Nothing loads automatically; recordings and replays always use the built-in room.
+
 ## Engine profiler
 
 Press **F1** while playing a debug build (the default for `hot` and `dynamic`). Sampling continues while hidden. The graph shows the last 120 frame intervals, newest on the right, with a 16.7 ms line. Amber bars exceed roughly one 60 Hz frame, red bars exceed two, and the graph clips at 40 ms.

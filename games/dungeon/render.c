@@ -192,21 +192,12 @@ static void vault(const Room *room, float time) {
   }
   gate(room->phase == ROOM_CLEAR || room->phase == ROOM_WON, time);
   for (int i = 0; i < ROOM_PILLARS; i++)
-    pillar(room_pillars[i]);
-}
-
-static int on_target_plane(Vec2 p) {
-  if (fabsf(p.x) >= ROOM_X - ROOM_SHOT_RADIUS || fabsf(p.y) >= ROOM_Y - ROOM_SHOT_RADIUS)
-    return 0;
-  for (int i = 0; i < ROOM_PILLARS; i++)
-    if (v2_in_circle(p, room_pillars[i], ROOM_PILLAR_RADIUS + ROOM_SHOT_RADIUS))
-      return 0;
-  return 1;
+    pillar(room->layout.pillars[i]);
 }
 
 // The three locked directions match volley() in room.c. Trace dashes in
 // shot-radius increments so the warning stops at cover.
-static void warning(const RoomEnemy *e) {
+static void warning(const Room *room, const RoomEnemy *e) {
   float charge = 1 - (float)e->cooldown / ROOM_WINDUP_TICKS;
   ring(e->pos.x, e->pos.y, 1.05f-0.40f*charge, 0.06f, FLAME, 0.9f);
   Vec2 side = v2(-e->aim.y, e->aim.x);
@@ -218,7 +209,7 @@ static void warning(const RoomEnemy *e) {
     glBegin(GL_QUADS);
     for (int k = 6; k*ROOM_SHOT_RADIUS < 2*(ROOM_X+ROOM_Y); k++) {
       float d = k*ROOM_SHOT_RADIUS;
-      if (!on_target_plane(v2_add_scaled(e->pos, dir, d)))
+      if (room_blocks_shot(room, v2_add_scaled(e->pos, dir, d)))
         break;
       if (k%4 < 2)
         draw_quad(d, -0.022f, ROOM_SHOT_RADIUS, 0.044f);
@@ -289,7 +280,7 @@ static void player(const Room *room, float time) {
   if (room->phase == ROOM_FIGHT) {
     for (int i = 0; i < 4; i++) {
       float d = 1.10f + i*0.30f;
-      if (!on_target_plane(v2_add_scaled(room->player, room->aim, d)))
+      if (room_blocks_shot(room, v2_add_scaled(room->player, room->aim, d)))
         break;
       if (i < 3) {
         diamond(d, 0, 0.055f, 0.042f, ICE);
@@ -330,7 +321,42 @@ static void shot(const RoomShot *s) {
   glPopMatrix();
 }
 
-static void hud(const Room *room, int paused) {
+#ifndef NDEBUG
+static void editor_hud(const RoomEditor *e) {
+  unsigned invalid;
+  const char *error = editor_validate(&e->draft, &invalid);
+  for (int i = 0; i < EDIT_SLOTS; i++) {
+    Vec2 p = editor_position(&e->draft, i);
+    float r = i >= EDIT_PILLAR ? ROOM_PILLAR_RADIUS+0.15f : 0.78f;
+    int selected = i == e->selected, bad = invalid & (1u << i);
+    unsigned color = bad ? 0xff5448 : selected ? ICE : IVORY;
+    ring(p.x, p.y, r, selected || bad ? 0.065f : 0.032f, color, selected || bad ? 1 : 0.45f);
+    if (selected) {
+      for (int s = -1; s <= 1; s += 2) {
+        diamond(p.x+s*r, p.y, 0.15f, 0.11f, color);
+        diamond(p.x, p.y+s*r, 0.11f, 0.15f, color);
+      }
+    }
+  }
+  Vec2 p = editor_position(&e->draft, e->selected);
+  char label[48];
+  snprintf(label, sizeof(label), "%s   %.1f / %.1f", editor_name(e->selected), p.x, p.y);
+  rect(-13, 7.92f, 26, 1.08f, INK);
+  rect(-13, -9, 26, 1.08f, INK);
+  draw_text(-12.5f, 8.63f, 0.067f, 0xffc880, "ROOM EDITOR");
+  draw_text_centered(0, 8.60f, 0.06f, ICE, label);
+  static const char *const messages[] = {"VALID", "DEFAULTS", "LOADED", "SAVED", "LOAD FAILED", "SAVE FAILED"};
+  const char *status = error ? error : messages[e->status];
+  unsigned color = error || e->status == EDIT_LOAD_FAILED || e->status == EDIT_SAVE_FAILED ? 0xff7952 : MINT;
+  draw_text(12.5f-draw_text_width(0.055f, status), 8.59f, 0.055f, color, status);
+  draw_text_centered(0, -8.17f, 0.053f, IVORY,
+                     "DRAG   TAB/ARROWS   R RESET   S SAVE   L LOAD   ENTER TEST   F3 EXIT");
+}
+#endif
+
+static void hud(const Game *game) {
+  const Room *room = &game->room;
+  int paused = game->paused;
   // Dim torch spill behind the lettering, not the playable floor.
   draw_tint(INK, 0.65f);
   draw_rect(-13, 7.96f, 26, 1.04f);
@@ -350,8 +376,12 @@ static void hud(const Room *room, int paused) {
     diamond(9.38f + i*0.57f, 8.32f, 0.19f, 0.27f, i < alive ? FLAME : 0x373149);
   int clear = room->phase == ROOM_CLEAR;
   draw_text_centered(0, 8.59f, 0.076f, clear ? MINT : 0xffc880, clear ? "EXIT NORTH" : "EMBER VAULT");
-  draw_text_centered(0, -8.13f, 0.054f, 0xcac9e4,
-                     "WASD MOVE   MOUSE AIM   LEFT CLICK FIRE   ESC/P PAUSE   R RETRY");
+  const char *controls = "WASD MOVE   MOUSE AIM   LEFT CLICK FIRE   ESC/P PAUSE   R RETRY";
+#ifndef NDEBUG
+  if (game->editor.mode == EDIT_TEST)
+    controls = "PLAYTEST   WASD MOVE   LEFT CLICK FIRE   R RETRY   F3 EDIT";
+#endif
+  draw_text_centered(0, -8.13f, 0.054f, 0xcac9e4, controls);
   if (!paused && room->phase != ROOM_WON && room->phase != ROOM_LOST)
     return;
   int won = room->phase == ROOM_WON;
@@ -367,7 +397,8 @@ static void hud(const Room *room, int paused) {
   draw_text_centered(0, -0.53f, 0.068f, IVORY, paused ? "ESC/P RESUME   R RETRY" : "R RETRY");
 }
 
-void dungeon_draw(const Room *room, int width, int height, int paused) {
+void dungeon_draw(const Game *game, int width, int height) {
+  const Room *room = &game->room;
   if (!draw_ortho(width, height, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT, -4, 4))
     return;
   glClearColor(0.033f, 0.030f, 0.078f, 1);
@@ -389,7 +420,7 @@ void dungeon_draw(const Room *room, int width, int height, int paused) {
     for (int i = 0; i < ROOM_ENEMIES; i++) {
       const RoomEnemy *e = &room->enemies[i];
       if (e->hp && e->kind == ROOM_SENTRY && e->cooldown <= ROOM_WINDUP_TICKS)
-        warning(e);
+        warning(room, e);
     }
     for (int i = 0; i < ROOM_ENEMIES; i++)
       enemy(&room->enemies[i]);
@@ -398,5 +429,11 @@ void dungeon_draw(const Room *room, int width, int height, int paused) {
   for (int i = 0; i < ROOM_SHOTS; i++)
     if (room->shots[i].life)
       shot(&room->shots[i]);
-  hud(room, paused);
+#ifndef NDEBUG
+  if (game->editor.mode == EDIT_LAYOUT) {
+    editor_hud(&game->editor);
+    return;
+  }
+#endif
+  hud(game);
 }

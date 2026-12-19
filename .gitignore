@@ -1,3 +1,5 @@
 /build/
 /build.ninja
 __pycache__/
+ember-vault.room
+ember-vault.room.tmp

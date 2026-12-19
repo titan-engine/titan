@@ -43,7 +43,10 @@ static int check_controls(void) {
 
 static int check_cover(void) {
   Room r;
-  room_start(&r);
+  RoomLayout layout = room_default;
+  layout.pillars[0] = v2(-2.5f, 0);
+  room_start_layout(&r, layout);
+  CHECK(room_blocks_shot(&r, layout.pillars[0]) && !room_blocks_shot(&r, room_default.pillars[0]));
   memset(r.enemies, 0, sizeof(r.enemies));
   r.enemies[0] = (RoomEnemy){.pos={-9, 0}, .aim={1, 0}, .kind=ROOM_SENTRY, .hp=6, .cooldown=1};
   r.player = v2(0, 0);
@@ -54,16 +57,16 @@ static int check_cover(void) {
   steps(&r, left, ROOM_HZ);
   CHECK(!shots(&r, 1) && !shots(&r, 0) && r.enemies[0].hp == 6 && r.hp == ROOM_HEALTH);
   float reach = ROOM_PILLAR_RADIUS + ROOM_PLAYER_RADIUS;
-  CHECK(fabsf(r.player.x - room_pillars[0].x - reach) < 0.0001f);
+  CHECK(fabsf(r.player.x - layout.pillars[0].x - reach) < 0.0001f);
   steps(&r, (RoomInput){.move={-1, 1}}, 12);
-  CHECK(r.player.y > 0 && v2_len(v2_sub(r.player, room_pillars[0])) >= reach - 0.0001f);
+  CHECK(r.player.y > 0 && v2_len(v2_sub(r.player, layout.pillars[0])) >= reach - 0.0001f);
 
   // A head-on chase must go around, not through, the same cover.
   r.player = v2(0, 0);
   r.enemies[0].kind = ROOM_HOUND;
   for (int i = 0; i < 6 * ROOM_HZ && r.hp == ROOM_HEALTH; i++) {
     room_step(&r, &(RoomInput){0});
-    CHECK(v2_len(v2_sub(r.enemies[0].pos, room_pillars[0])) >= ROOM_PILLAR_RADIUS + ROOM_ENEMY_RADIUS - 0.0001f);
+    CHECK(v2_len(v2_sub(r.enemies[0].pos, layout.pillars[0])) >= ROOM_PILLAR_RADIUS + ROOM_ENEMY_RADIUS - 0.0001f);
   }
   CHECK(r.hp == ROOM_HEALTH - 1 && r.invulnerable == ROOM_INVULNERABLE_TICKS);
   steps(&r, (RoomInput){0}, ROOM_INVULNERABLE_TICKS - 1);

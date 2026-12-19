@@ -21,6 +21,7 @@ class Module:
     api: str = ""
     libs: tuple[str, ...] = ()
     defines: tuple[str, ...] = ()
+    debug_defines: tuple[str, ...] = ()
 
 
 DARWIN = sys.platform == "darwin"
@@ -33,8 +34,9 @@ GAMES = {
                     deps=("physics", "audio"), api=GAME_API, libs=("GL", "m"),
                     defines=("TITAN_GAME_STATE_VERSION=8",)),
     "dungeon": Module(("games/dungeon/game.c", "games/dungeon/room.c", "games/dungeon/render.c",
-                       "games/dungeon/sound.c"), deps=("audio",), api=GAME_API, libs=("GL", "m"),
-                      defines=("TITAN_GAME_STATE_VERSION=0xD001",)),
+                       "games/dungeon/sound.c", "games/dungeon/editor.c"), deps=("audio",),
+                      api=GAME_API, libs=("GL", "m"), defines=("TITAN_GAME_STATE_VERSION=0xDE01",),
+                      debug_defines=("TITAN_GAME_STATE_VERSION=0xDE02",)),  # Includes the suspended run and editor.
 }
 # Exercise a different implementation and import graph without offering it for play.
 FIXTURE = Module(("tests/fixture/game.c",), deps=("audio",), api=GAME_API)
@@ -218,7 +220,8 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland
 
     def compile_objects(name, module, shared=False, variant=""):
         # A test image can override the game's state version without defining it twice.
-        defines = {d.partition("=")[0]: d for d in module.defines}
+        settings = module.defines + (module.debug_defines if debug else ())
+        defines = {d.partition("=")[0]: d for d in settings}
         objdir = f"{out}/obj/{name}"
         if variant:
             override = TEST_IMAGES[variant][1]

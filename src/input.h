@@ -12,7 +12,10 @@ enum TitanKey {
   TK_KP_0, TK_KP_1, TK_KP_2, TK_KP_3, TK_KP_4, TK_KP_5, TK_KP_6, TK_KP_7, TK_KP_8, TK_KP_9,
   TK_LEFT, TK_RIGHT, TK_UP, TK_DOWN, TK_SPACE, TK_ESCAPE, TK_ENTER, TK_KP_ENTER, TK_TAB,
   TK_BACKSPACE, TK_LSHIFT, TK_RSHIFT, TK_LCTRL, TK_RCTRL, TK_LALT, TK_RALT,
-  TK_COUNT
+  TK_COUNT,
+  // Shortcut only, never a keys[] index. TK_NONE isn't emitted, so this
+  // fits in symbols[] without changing the live input ABI.
+  TK_SYMBOL_F3 = TK_COUNT
 };
 
 enum TitanMouseButton { MOUSE_LEFT, MOUSE_MIDDLE, MOUSE_RIGHT, MOUSE_COUNT };
