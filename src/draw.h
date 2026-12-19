@@ -4,7 +4,9 @@
 // Immediate-mode OpenGL helpers compiled into the caller. The caller owns
 // lighting, depth testing and blending. Colors are 0xRRGGBB.
 #include "viewport.h"
-#ifdef __APPLE__
+#if defined(__EMSCRIPTEN__)
+#include <GL/Regal.h>
+#elif defined(__APPLE__)
 #define GL_SILENCE_DEPRECATION
 #include <OpenGL/gl.h>
 #else
