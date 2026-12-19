@@ -47,6 +47,8 @@ void dungeon_sound(AudioMixer *audio, const Room *room, RoomEvents events) {
     bell(audio, 587, 0);
     bell(audio, 880, 0.15f);
   }
+  if (events.entered)
+    bell(audio, 330, 0);
   if (events.won) {
     bell(audio, 440, 0);
     bell(audio, 587, 0.12f);

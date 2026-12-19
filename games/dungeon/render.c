@@ -3,6 +3,8 @@
 #include "presentation.h"
 #include "src/draw.h"
 
+#include <stdio.h>
+
 #define INK    0x0b0c1c
 #define IVORY  0xfff3cf
 #define BRASS  0xd69550
@@ -192,21 +194,12 @@ static void vault(const Room *room, float time) {
   }
   gate(room->phase == ROOM_CLEAR || room->phase == ROOM_WON, time);
   for (int i = 0; i < ROOM_PILLARS; i++)
-    pillar(room_pillars[i]);
-}
-
-static int on_target_plane(Vec2 p) {
-  if (fabsf(p.x) >= ROOM_X - ROOM_SHOT_RADIUS || fabsf(p.y) >= ROOM_Y - ROOM_SHOT_RADIUS)
-    return 0;
-  for (int i = 0; i < ROOM_PILLARS; i++)
-    if (v2_in_circle(p, room_pillars[i], ROOM_PILLAR_RADIUS + ROOM_SHOT_RADIUS))
-      return 0;
-  return 1;
+    pillar(vault_rooms[room->index].pillars[i]);
 }
 
 // The three locked directions match volley() in room.c. Trace dashes in
 // shot-radius increments so the warning stops at cover.
-static void warning(const RoomEnemy *e) {
+static void warning(const Room *room, const RoomEnemy *e) {
   float charge = 1 - (float)e->cooldown / ROOM_WINDUP_TICKS;
   ring(e->pos.x, e->pos.y, 1.05f-0.40f*charge, 0.06f, FLAME, 0.9f);
   Vec2 side = v2(-e->aim.y, e->aim.x);
@@ -218,7 +211,7 @@ static void warning(const RoomEnemy *e) {
     glBegin(GL_QUADS);
     for (int k = 6; k*ROOM_SHOT_RADIUS < 2*(ROOM_X+ROOM_Y); k++) {
       float d = k*ROOM_SHOT_RADIUS;
-      if (!on_target_plane(v2_add_scaled(e->pos, dir, d)))
+      if (room_shot_blocked(room, v2_add_scaled(e->pos, dir, d)))
         break;
       if (k%4 < 2)
         draw_quad(d, -0.022f, ROOM_SHOT_RADIUS, 0.044f);
@@ -289,7 +282,7 @@ static void player(const Room *room, float time) {
   if (room->phase == ROOM_FIGHT) {
     for (int i = 0; i < 4; i++) {
       float d = 1.10f + i*0.30f;
-      if (!on_target_plane(v2_add_scaled(room->player, room->aim, d)))
+      if (room_shot_blocked(room, v2_add_scaled(room->player, room->aim, d)))
         break;
       if (i < 3) {
         diamond(d, 0, 0.055f, 0.042f, ICE);
@@ -342,16 +335,24 @@ static void hud(const Room *room, int paused) {
     if (i < room->hp)
       stone(x, 8.32f, 0.30f, 0.32f, 0, 0.22f, 4, room->hp == 1 ? FLAME : ICE);
   }
-  int alive = 0;
-  for (int i = 0; i < ROOM_ENEMIES; i++)
+  const RoomDefinition *def = &vault_rooms[room->index];
+  int alive = 0, total = 0;
+  for (int i = 0; i < ROOM_ENEMIES; i++) {
     alive += room->enemies[i].hp > 0;
+    total += def->enemies[i].hp > 0;
+  }
   draw_text(7.23f, 8.53f, 0.061f, IVORY, "FOES");
-  for (int i = 0; i < ROOM_ENEMIES; i++)
+  for (int i = 0; i < total; i++)
     diamond(9.38f + i*0.57f, 8.32f, 0.19f, 0.27f, i < alive ? FLAME : 0x373149);
   int clear = room->phase == ROOM_CLEAR;
-  draw_text_centered(0, 8.59f, 0.076f, clear ? MINT : 0xffc880, clear ? "EXIT NORTH" : "EMBER VAULT");
+  const char *label = def->name;
+  if (clear)
+    label = room->index + 1 == VAULT_ROOMS ? "ESCAPE NORTH" : "GO NORTH";
+  char title[48];
+  snprintf(title, sizeof(title), "ROOM %d/%d  %s", room->index + 1, VAULT_ROOMS, label);
+  draw_text_centered(0, 8.57f, 0.070f, clear ? MINT : 0xffc880, title);
   draw_text_centered(0, -8.13f, 0.054f, 0xcac9e4,
-                     "WASD MOVE   MOUSE AIM   LEFT CLICK FIRE   ESC/P PAUSE   R RETRY");
+                     "WASD MOVE   MOUSE AIM   LEFT CLICK FIRE   ESC/P PAUSE   R RETRY RUN");
   if (!paused && room->phase != ROOM_WON && room->phase != ROOM_LOST)
     return;
   int won = room->phase == ROOM_WON;
@@ -364,7 +365,8 @@ static void hud(const Room *room, int paused) {
     diamond(0, side*1.72f, 0.33f, 0.19f, accent);
   }
   draw_text_centered(0, 1.0f, 0.14f, accent, paused ? "PAUSED" : won ? "YOU ESCAPED" : "YOU FELL");
-  draw_text_centered(0, -0.53f, 0.068f, IVORY, paused ? "ESC/P RESUME   R RETRY" : "R RETRY");
+  draw_text_centered(0, -0.53f, 0.068f, IVORY,
+                     paused ? "ESC/P RESUME   R RETRY RUN" : won ? "R NEW RUN" : "R RETRY RUN");
 }
 
 void dungeon_draw(const Room *room, int width, int height, int paused) {
@@ -389,7 +391,7 @@ void dungeon_draw(const Room *room, int width, int height, int paused) {
     for (int i = 0; i < ROOM_ENEMIES; i++) {
       const RoomEnemy *e = &room->enemies[i];
       if (e->hp && e->kind == ROOM_SENTRY && e->cooldown <= ROOM_WINDUP_TICKS)
-        warning(e);
+        warning(room, e);
     }
     for (int i = 0; i < ROOM_ENEMIES; i++)
       enemy(&room->enemies[i]);

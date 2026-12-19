@@ -40,7 +40,7 @@ class DungeonReplayTests(unittest.TestCase):
             self.assertFalse(steps[retry["tick"]]["input"]["fire"])
         self.assertEqual(steps[-1]["input"]["aim_y"], 0)  # Outside the window.
 
-        header = {"trace": 1001, "hz": 120, "mode": "hot", "source": "observed"}
+        header = {"trace": 1003, "hz": 120, "mode": "hot", "source": "observed"}
         original = [header, {"tick": 0, "build": {"game": "first"}}, {**steps[0], "hp": -1, "x": 999},
                     {"tick": 1, "build": {"game": "second"}}, *steps[1:]]
         cli = [sys.executable, "replay.py"]
@@ -79,10 +79,26 @@ class DungeonReplayTests(unittest.TestCase):
                             actual = {**actual, "aim": expected["aim"]}
                         self.assertEqual(actual, expected)
 
+    def test_room_transition(self):
+        # Fire down each hound's approach, walk through the gate, then retry.
+        inputs = "".join(f"D3 0 0 1 0 0 0 {x} 1\n" * 90 for x in (-2, 2, 0))
+        inputs += "D3 0 1 0 0 0 0 0 1\n" * 240 + "D3 0 0 0 0 1 0 0 0\n"
+        header, *steps = simulate(inputs, "dungeon/static", seed=1)
+        self.assertEqual(header["trace"], 1003)
+        self.assertNotIn("seed", header)
+        gates = [(s["room"], s["phase"], e) for s in steps for e in s["events"]
+                 if e["kind"] in ("opened", "entered", "won", "restart")]
+        self.assertEqual(gates, [(1, "clear", {"kind": "opened"}),
+                                 (2, "fight", {"kind": "entered", "room": 2}),
+                                 (1, "fight", {"kind": "restart"})])
+        self.assertEqual([s["room"] for s in steps if not s["room_tick"]], [2, 1])
+
     def test_combat_events(self):
         # Shoot the western hound, then stand still through a sentry attack.
         inputs = "D1 0 0 1 0 0 0 -9 3\n" * 120 + "D1 0 0 0 0 0 0 0 0\n" * 800
-        _, *steps = simulate(inputs, "dungeon/static")
+        header, *steps = simulate(inputs, "dungeon/static")
+        self.assertEqual(header["trace"], 1001)
+        self.assertNotIn("room", steps[0])
         events = [e for s in steps for e in s["events"]]
         for kind in ("hit", "kill"):
             self.assertIn({"kind": kind, "enemy": 0}, events)

@@ -14,10 +14,10 @@
 #define ROOM_SHOT_RADIUS 0.12f
 
 enum {
-  ROOM_HZ = 120, ROOM_HEALTH = 4, ROOM_PILLARS = 2, ROOM_ENEMIES = 6, ROOM_SHOTS = 40,
+  VAULT_ROOMS = 3, ROOM_HZ = 120, ROOM_HEALTH = 4, ROOM_PILLARS = 2, ROOM_ENEMIES = 6, ROOM_SHOTS = 40,
   ROOM_FIRE_TICKS = 15, ROOM_INVULNERABLE_TICKS = 96, ROOM_WINDUP_TICKS = 48
 };
-extern const Vec2 room_pillars[ROOM_PILLARS];
+enum VaultMode { VAULT_RUN, VAULT_CLASSIC }; // Classic: trace 1001, final room only.
 
 typedef struct {
   Vec2 move; // World-space stick, length clamped to one.
@@ -36,12 +36,22 @@ typedef struct {
 } RoomEnemy;
 
 typedef struct {
+  char name[16];
+  Vec2 pillars[ROOM_PILLARS];
+  RoomEnemy enemies[ROOM_ENEMIES];
+} RoomDefinition;
+
+extern const RoomDefinition vault_rooms[VAULT_ROOMS];
+
+typedef struct {
   Vec2 pos, velocity;
   int life, hostile; // life == 0 means free.
 } RoomShot;
 
 // Caller-owned, no pointers into the reloadable image.
 typedef struct {
+  enum VaultMode mode;
+  int index; // Zero-based index into vault_rooms.
   enum RoomPhase phase;
   unsigned tick;
   Vec2 player, aim;
@@ -52,10 +62,11 @@ typedef struct {
 
 typedef struct {
   unsigned hits, kills, volleys; // One bit per enemy slot.
-  int fired, hurt, opened, won, lost, restarted;
+  int fired, hurt, opened, entered, won, lost, restarted;
 } RoomEvents;
 
-void room_start(Room *room);
+void room_start(Room *room, enum VaultMode mode);
+int room_shot_blocked(const Room *room, Vec2 pos);
 RoomEvents room_step(Room *room, const RoomInput *input); // Exactly 1/ROOM_HZ second.
 
 #endif

@@ -14,12 +14,13 @@ const char *game_title(void) {
 }
 
 Game *game_create(const TitanAllocator *allocator, uint32_t seed) {
-  (void)seed;
   Game *game = allocator->allocate(sizeof(*game));
   if (!game)
     return NULL;
   *game = (Game){0};
-  room_start(&game->room);
+  // The engine supplies nonzero seeds for live play. As in Drift, zero
+  // selects the original replay rules; the layouts themselves are fixed.
+  room_start(&game->room, seed ? VAULT_RUN : VAULT_CLASSIC);
   return game;
 }
 
@@ -47,6 +48,8 @@ static void record(GameTrace *trace, const DungeonInput *input, const Game *game
                "\"restart\":%d,\"focus_lost\":%d,\"aim_x\":%.8e,\"aim_y\":%.8e},",
           trace->tick, (int)c->move.x, (int)c->move.y, c->fire, input->pause, c->restart, input->focus_lost,
           c->aim.x, c->aim.y);
+  if (r->mode == VAULT_RUN)
+    fprintf(out, "\"room\":%d,", r->index + 1);
   fprintf(out, "\"phase\":\"%s\",\"room_tick\":%u,\"hp\":%d,\"x\":%.9g,\"y\":%.9g,\"aim\":[%.9g,%.9g],\"events\":[",
           game->paused ? "paused" : phases[r->phase], r->tick, r->hp, r->player.x, r->player.y, r->aim.x, r->aim.y);
   const char *sep = "";
@@ -68,6 +71,10 @@ static void record(GameTrace *trace, const DungeonInput *input, const Game *game
       fprintf(out, "%s{\"kind\":\"volley\",\"enemy\":%d}", sep, i);
       sep = ",";
     }
+  }
+  if (e.entered) {
+    fprintf(out, "%s{\"kind\":\"entered\",\"room\":%d}", sep, r->index + 1);
+    sep = ",";
   }
   const struct { int occurred; const char *kind; } events[] = {
     {e.hurt, "hurt"}, {e.opened, "opened"}, {e.won, "won"}, {e.lost, "lost"}, {e.restarted, "restart"},
@@ -93,7 +100,7 @@ static void update(Game *game, const DungeonInput *input, AudioMixer *audio, Gam
     game->paused = 0;
     events = room_step(&game->room, &input->room);
     if (audio) {
-      if (events.restarted)
+      if (events.restarted || events.entered)
         audio_reset(audio);
       dungeon_sound(audio, &game->room, events);
     }
@@ -132,15 +139,14 @@ void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer 
 }
 
 int game_trace_format(const Game *game, uint32_t *seed) {
-  (void)game;
   *seed = 0;
-  return 1001; // Dungeon v1, fixed room.
+  return game->room.mode == VAULT_CLASSIC ? 1001 : 1003;
 }
 
 int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
   (void)dt;
   // A game tag prevents even all-zero controls from being read as a flight.
-  if (strncmp(line, "D1 ", 3))
+  if (strncmp(line, game->room.mode == VAULT_CLASSIC ? "D1 " : "D3 ", 3))
     return 0;
   line += 3;
   DungeonInput input = {0};
