@@ -328,6 +328,9 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland
     memory = compile_objects("test", Module(("tests/memory.c", "src/memory.c")))
     link(f"{out}/test/memory", memory, ())
     if mode == "hot":
+        if debug:
+            profile_test = compile_objects("test", Module(("tests/profile.c", "src/engine/profile.c")))
+            link(f"{out}/test/profile", profile_test, (), libraries(["engine"]))
         for variant, (name, _) in TEST_IMAGES.items():
             parts = compile_objects(name, modules[name], shared=True, variant=variant)
             link(f"{out}/test/{variant}{LIB_SUFFIX}", parts, (), shared_flags(name))
@@ -389,7 +392,9 @@ def main():
         w.rule("publish", shell([sys.executable, "misc/publish.py"]) + " $out $in",
                description="PUBLISH $out")
         tests = ["misc.test_bindings", "misc.test_watch", "misc.test_replay", "misc.test_flight_report"]
-        w.rule("smoke", shell([sys.executable, "-m", "unittest", *tests]) + " && " +
+        profile_test = "build/hot/test/profile" if args.profile != "release" else None
+        w.rule("smoke", (f"{profile_test} && " if profile_test else "") +
+               shell([sys.executable, "-m", "unittest", *tests]) + " && " +
                shell([sys.executable, "-m", "misc.check_build"]) + " $in",
                description="CHECK executables and module dependencies")
         wayland = None if DARWIN or args.no_wayland else wayland_protocol(w)
@@ -406,6 +411,8 @@ def main():
                       for game, tests in STATIC_TESTS.items() for test in tests),
                     *(f"build/{mode}/test/memory" for mode in MODES),
                     *(f"build/hot/test/{v}{LIB_SUFFIX}" for v in TEST_IMAGES)]
+        if profile_test:
+            fixtures.append(profile_test)
         w.build("check", "smoke", exes, implicit=["misc/check_build.py", "misc/test_bindings.py",
                                                  "watch.py", "misc/test_watch.py", "replay.py", "misc/replay.html",
                                                  "misc/test_replay.py", "misc/flight_report.py", "misc/test_flight_report.py",
