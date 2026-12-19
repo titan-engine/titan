@@ -1,4 +1,6 @@
+#ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
+#endif
 #include "engine.h"
 #include "window.h"
 #include "src/game/game.h"
@@ -8,7 +10,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef _WIN32
+#include <io.h>
+#else
 #include <unistd.h>
+#endif
 
 #ifdef TITAN_HOT
 #include "src/hot/image.h"
@@ -214,6 +220,25 @@ static int wait_for_input(EngineState *state) {
 }
 #endif
 
+static uint32_t live_seed(void) {
+  struct timespec now = {0};
+#ifdef _WIN32
+  timespec_get(&now, TIME_UTC);
+#else
+  clock_gettime(CLOCK_REALTIME, &now);
+#endif
+  uint32_t seed = (uint32_t)now.tv_sec ^ (uint32_t)now.tv_nsec;
+  return seed ? seed : 1;
+}
+
+static int interactive_stdin(void) {
+#ifdef _WIN32
+  return _isatty(_fileno(stdin));
+#else
+  return isatty(STDIN_FILENO);
+#endif
+}
+
 int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv, const WindowHint *hint) {
   EngineState *state = *root;
   if (!state) {
@@ -241,13 +266,8 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv,
       return ENGINE_ERROR;
     }
     // Supply a fresh seed only for live play. Games interpret zero on replay.
-    if (play && !seed) {
-      struct timespec now = {0};
-      clock_gettime(CLOCK_REALTIME, &now);
-      seed = (uint32_t)now.tv_sec ^ (uint32_t)now.tv_nsec;
-      if (!seed)
-        seed = 1;
-    }
+    if (play && !seed)
+      seed = live_seed();
     state = start_engine(seed, engine_fd);
     if (!state) {
       fprintf(stderr, "Engine startup failed.\n");
@@ -289,7 +309,7 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv,
       trace_begin(&state->trace, file, "observed", version, trace_seed);
     }
     *root = state;
-    if (!state->window && isatty(STDIN_FILENO))
+    if (!state->window && interactive_stdin())
       fprintf(stderr, "Titan | Enter: tick%s | q: quit\n",
               engine_fd >= 0 ? " | auto reload on | r [engine|game|physics|audio]: retry" : "");
   }

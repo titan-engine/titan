@@ -2,14 +2,25 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <unistd.h>
+#endif
 
 #define CHECK(condition) do { if (!(condition)) { \
   fprintf(stderr, "memory:%d: %s\n", __LINE__, #condition); return 1; \
 } } while (0)
 
 int main(void) {
+#ifdef _WIN32
+  SYSTEM_INFO info;
+  GetSystemInfo(&info);
+  long page_size = info.dwPageSize;
+#else
   long page_size = sysconf(_SC_PAGESIZE);
+#endif
   CHECK(page_size > 0);
   size_t page = page_size;
   VirtualMemory vm = {0};
