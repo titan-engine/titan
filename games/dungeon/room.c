@@ -28,6 +28,36 @@ void room_start(Room *r) {
     r->enemies[i].aim = unit(v2_sub(r->player, r->enemies[i].pos));
 }
 
+CrownPattern crown_pattern(int hp) {
+  if (hp > 2 * CROWN_HEALTH / 3)
+    return (CrownPattern){.phase=1, .windup=108, .recovery=114, .bolts=5};
+  if (hp > CROWN_HEALTH / 3)
+    return (CrownPattern){.phase=2, .windup=96, .recovery=72, .brands=3};
+  return (CrownPattern){.phase=3, .windup=90, .recovery=66, .bolts=7, .brands=1};
+}
+
+// Center first, then pairs on opposite sides of the lock.
+static int offset(int index) {
+  return index % 2 ? -(index+1)/2 : index/2;
+}
+
+Vec2 crown_bolt(Vec2 aim, int index) {
+  Vec2 angle = v2_dir(offset(index) * 0.19f);
+  return v2(aim.x*angle.x - aim.y*angle.y, aim.y*angle.x + aim.x*angle.y);
+}
+
+Vec2 crown_brand(Vec2 target, int index) {
+  return v2(target.x + offset(index)*3.5f, target.y);
+}
+
+static void start_crown(Room *r) {
+  *r = (Room){
+    .phase = ROOM_FIGHT, .player = {0, -5}, .aim = {0, 1}, .hp = ROOM_HEALTH,
+    .enemies = {{.pos={0, 3.8f}, .aim={0, -1}, .kind=ROOM_CROWN, .hp=CROWN_HEALTH,
+                 .cooldown=CROWN_BREAK_TICKS + crown_pattern(CROWN_HEALTH).windup}},
+  };
+}
+
 // Slide along walls and round pillars rather than stopping both axes.
 static Vec2 constrain(Vec2 pos, float radius) {
   pos.x = clampf(pos.x, radius - ROOM_X, ROOM_X - radius);
@@ -73,6 +103,8 @@ static void chase(Room *r, RoomEnemy *hound) {
 static void shoot(Room *r, Vec2 pos, Vec2 dir, int hostile) {
   // At most 16 player shots (two seconds) and three volleys per sentry
   // (five seconds) can coexist, even before accounting for wall impacts.
+  // Crown bolts hit a wall within 17 units (< 314 ticks); at most three
+  // seven-bolt fans fit alongside the player's shots.
   for (int i = 0; i < ROOM_SHOTS; i++) {
     if (r->shots[i].life)
       continue;
@@ -119,7 +151,8 @@ static void advance_shots(Room *r, RoomEvents *e, int hostile) {
     } else {
       for (int j = 0; j < ROOM_ENEMIES; j++) {
         RoomEnemy *enemy = &r->enemies[j];
-        if (!enemy->hp || !v2_in_circle(s->pos, enemy->pos, ROOM_ENEMY_RADIUS + ROOM_SHOT_RADIUS))
+        float radius = enemy->kind == ROOM_CROWN ? CROWN_RADIUS : ROOM_ENEMY_RADIUS;
+        if (!enemy->hp || !v2_in_circle(s->pos, enemy->pos, radius + ROOM_SHOT_RADIUS))
           continue;
         e->hits |= 1u << j;
         enemy->flash = 10;
@@ -145,11 +178,37 @@ static int volley(Room *r, RoomEnemy *sentry) {
   return 1;
 }
 
+static void crown_attack(Room *r, RoomEvents *e) {
+  RoomEnemy *boss = &r->enemies[0];
+  CrownPattern p = crown_pattern(boss->hp);
+  if (--boss->cooldown == p.windup) {
+    boss->aim = unit(v2_sub(r->player, boss->pos));
+    r->brand = r->player;
+    e->locked = 1;
+  } else if (!boss->cooldown) {
+    for (int i = 0; i < p.bolts; i++)
+      shoot(r, boss->pos, crown_bolt(boss->aim, i), 1);
+    for (int i = 0; i < p.brands; i++) {
+      if (v2_in_circle(r->player, crown_brand(r->brand, i), BRAND_RADIUS + ROOM_PLAYER_RADIUS))
+        hurt(r, e);
+    }
+    if (p.brands) r->burst = BRAND_BURST_TICKS;
+    boss->cooldown = p.windup + p.recovery;
+    e->volleys |= 1u;
+  }
+  if (v2_in_circle(r->player, boss->pos, ROOM_PLAYER_RADIUS + CROWN_RADIUS))
+    hurt(r, e);
+}
+
 static void attack(Room *r, RoomEvents *e) {
   for (int i = 0; i < ROOM_ENEMIES; i++) {
     RoomEnemy *enemy = &r->enemies[i];
     if (!enemy->hp)
       continue;
+    if (enemy->kind == ROOM_CROWN) {
+      crown_attack(r, e);
+      continue;
+    }
     if (enemy->kind == ROOM_HOUND)
       chase(r, enemy);
     else if (volley(r, enemy))
@@ -162,8 +221,13 @@ static void attack(Room *r, RoomEvents *e) {
 
 RoomEvents room_step(Room *r, const RoomInput *input) {
   RoomEvents e = {0};
-  if (input->restart) {
-    room_start(r);
+  RoomEnemy *boss = &r->enemies[0];
+  int crown = boss->kind == ROOM_CROWN;
+  if (input->restart || input->toggle_boss) {
+    if (crown != input->toggle_boss)
+      start_crown(r);
+    else
+      room_start(r);
     e.restarted = 1;
     return e;
   }
@@ -171,6 +235,8 @@ RoomEvents room_step(Room *r, const RoomInput *input) {
     return e;
 
   r->tick++;
+  if (r->shatter) r->shatter--;
+  if (r->burst) r->burst--;
   if (r->invulnerable) r->invulnerable--;
   if (r->cooldown) r->cooldown--;
   Vec2 move = input->move;
@@ -198,7 +264,18 @@ RoomEvents room_step(Room *r, const RoomInput *input) {
   }
   // Give the player the tie: a killing blow cancels that enemy's attack,
   // and clearing the room dispels every bolt still in flight.
+  int before = boss->hp;
   advance_shots(r, &e, 0);
+  // Breaking a crown dispels the outgoing pattern, including a release
+  // due this step. The new phase always starts with a full warning.
+  if (crown && (!boss->hp || crown_pattern(before).phase != crown_pattern(boss->hp).phase)) {
+    r->shatter = CROWN_BREAK_TICKS;
+    r->burst = 0;
+    e.shattered = 1;
+    boss->cooldown = boss->hp ? CROWN_BREAK_TICKS + crown_pattern(boss->hp).windup : 0;
+    for (int i = 0; i < ROOM_SHOTS; i++)
+      if (r->shots[i].hostile) r->shots[i].life = 0;
+  }
   int alive = 0;
   for (int i = 0; i < ROOM_ENEMIES; i++)
     alive += r->enemies[i].hp > 0;

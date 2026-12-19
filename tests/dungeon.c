@@ -217,8 +217,76 @@ static int check_playback(void) {
   return 0;
 }
 
+static int check_crown(void) {
+  Room r;
+  room_start(&r);
+  RoomInput swap = {.toggle_boss=1};
+  CHECK(room_step(&r, &swap).restarted);
+  RoomEnemy *boss = &r.enemies[0];
+  CHECK(boss->kind == ROOM_CROWN && boss->hp == CROWN_HEALTH);
+  steps(&r, (RoomInput){0}, ROOM_HZ*12);
+  CHECK(r.phase == ROOM_LOST);
+  CHECK(room_step(&r, &(RoomInput){.restart=1}).restarted && boss->kind == ROOM_CROWN);
+
+  // Breaking the first seal on the release tick cancels the fan and a
+  // lethal bolt. The brand then locks once, not every frame of the dodge.
+  r.hp = 1;
+  boss->hp = 2*CROWN_HEALTH/3 + 1;
+  boss->cooldown = 1;
+  r.shots[0] = (RoomShot){.pos=boss->pos, .life=2};
+  r.shots[1] = (RoomShot){.pos=r.player, .life=2, .hostile=1};
+  RoomEvents e = room_step(&r, &(RoomInput){0});
+  CHECK(e.shattered && !e.hurt && !e.volleys && !shots(&r, 1));
+  CrownPattern p = crown_pattern(boss->hp);
+  CHECK(p.phase == 2 && p.brands == 3 && !p.bolts);
+  steps(&r, (RoomInput){0}, boss->cooldown - p.windup - 1);
+  CHECK(room_step(&r, &(RoomInput){0}).locked && boss->cooldown == p.windup);
+  Vec2 target = r.player;
+  steps(&r, (RoomInput){.move={0, 1}}, p.windup);
+  CHECK(r.brand.y == target.y && r.burst && r.hp == 1 && !shots(&r, 1));
+  steps(&r, (RoomInput){0}, p.recovery + p.windup - 1);
+  CHECK(r.phase == ROOM_FIGHT && room_step(&r, &(RoomInput){0}).lost);
+  CHECK(room_step(&r, &swap).restarted && boss->kind == ROOM_HOUND);
+  return 0;
+}
+
+static int check_crown_win(void) {
+  Room r;
+  room_start(&r);
+  room_step(&r, &(RoomInput){.toggle_boss=1});
+  // Hold fire on the eye and use only WASD: strafe, step across each row
+  // of brands, strafe again, then return to the center and walk north.
+  int released = 0, breaks = 0, wins = 0;
+  for (int t = 1; t <= 18*ROOM_HZ; t++) {
+    RoomEnemy *boss = &r.enemies[0];
+    RoomInput input = {.fire=1, .aim=v2_sub(boss->pos, r.player)};
+    if ((t>=110 && t<214) || (t>=593 && t<697) || (t>=1200 && t<1300) || (t>=1510 && t<1670))
+      input.move.x = 1;
+    if ((t>=385 && t<593) || (t>=1345 && t<1505) || (t>=1670 && t<1770))
+      input.move.x = -1;
+    if ((t>=675 && t<740) || (t>=1015 && t<1065) || t>=1770)
+      input.move.y = 1;
+    if (t>=850 && t<915)
+      input.move.y = -1;
+    RoomEvents e = room_step(&r, &input);
+    if (e.volleys) {
+      CrownPattern p = crown_pattern(boss->hp);
+      CHECK(shots(&r, 1) >= p.bolts && !!r.burst == !!p.brands);
+      released |= 1 << (p.phase-1);
+    }
+    if (e.shattered) {
+      breaks++;
+      CHECK(!shots(&r, 1) && !r.burst && !e.volleys);
+      CHECK(e.opened == !boss->hp);
+    }
+    wins += e.won;
+  }
+  CHECK(released == 7 && breaks == 3 && wins == 1 && r.phase == ROOM_WON && r.hp > 0);
+  return 0;
+}
+
 int main(void) {
-  if (check_controls() || check_cover() || check_spacing() || check_sentry() ||
+  if (check_crown() || check_crown_win() || check_controls() || check_cover() || check_spacing() || check_sentry() ||
       check_door() || check_retry() || check_playback())
     return 1;
   puts("dungeon: ok");

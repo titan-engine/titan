@@ -37,6 +37,28 @@ void dungeon_sound(AudioMixer *audio, const Room *room, RoomEvents events) {
       audio_play(audio, &(AudioTone){1175, 880, 0.29f, .gain=0.08f, .pan=pan, .delay=0.05f});
     }
   }
+  const RoomEnemy *boss = &room->enemies[0];
+  if (boss->kind == ROOM_CROWN) {
+    CrownPattern p = crown_pattern(boss->hp);
+    if (room->phase == ROOM_FIGHT && boss->cooldown <= p.windup)
+      charge = 1 - (float)boss->cooldown / p.windup;
+    if (events.locked) {
+      audio_play(audio, &(AudioTone){110, 220*p.phase, 0.21f, .gain=0.19f});
+      if (p.brands)
+        audio_play(audio, &(AudioTone){1175, 880, 0.16f, .gain=0.13f, .delay=0.11f});
+    }
+    if (p.brands && events.volleys)
+      audio_play(audio, &(AudioTone){94, 37, 0.64f, .gain=0.32f, .noise=0.3f});
+    if (events.shattered) {
+      audio_play(audio, &(AudioTone){148, 32, 0.65f, .gain=0.28f, .noise=0.52f});
+      bell(audio, 740, 0.06f);
+      bell(audio, 1175, 0.18f);
+      if (events.opened) {
+        bell(audio, 1480, 0.33f);
+        bell(audio, 1760, 0.50f);
+      }
+    }
+  }
   audio_drone(audio, 220 + 440*charge*charge, 0.09f*charge, 0.12f);
 
   if (events.hurt) {

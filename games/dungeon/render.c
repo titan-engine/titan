@@ -3,6 +3,8 @@
 #include "presentation.h"
 #include "src/draw.h"
 
+#include <stdio.h>
+
 #define INK    0x0b0c1c
 #define IVORY  0xfff3cf
 #define BRASS  0xd69550
@@ -228,6 +230,140 @@ static void warning(const RoomEnemy *e) {
   }
 }
 
+static unsigned crown_color(int phase) {
+  return phase == 1 ? 0xff6131 : phase == 2 ? 0xe875ff : 0xffbe38;
+}
+
+static void brand(Vec2 pos, float charge, float burst, unsigned color) {
+  glPushMatrix();
+  glTranslatef(pos.x, pos.y, 0);
+  float radius = BRAND_RADIUS;
+  if (burst) {
+    draw_glow(0, 0, 2*radius, color, burst);
+    ring(0, 0, radius, radius, IVORY, burst*0.6f);
+    ring(0, 0, radius*(1.3f-0.6f*burst), 0.18f*burst, IVORY, burst);
+  } else {
+    ring(0, 0, radius, radius, color, 0.18f+0.20f*charge);
+    ring(0, 0, radius, 0.08f, color, 1);
+    ring(0, 0, radius*(1-0.9f*charge), 0.055f, IVORY, 0.84f);
+    glRotatef(charge*90, 0, 0, 1);
+    for (int i = 0; i < 8; i++) {
+      diamond(radius, 0, 0.22f, 0.095f, color);
+      diamond(radius, 0, 0.12f, 0.045f, IVORY);
+      glRotatef(45, 0, 0, 1);
+    }
+  }
+  glPopMatrix();
+}
+
+static void crown_warning(const Room *r, CrownPattern p, float charge, unsigned color) {
+  const RoomEnemy *boss = &r->enemies[0];
+  for (int i = 0; i < p.brands; i++)
+    brand(crown_brand(r->brand, i), charge, (float)r->burst/BRAND_BURST_TICKS, color);
+  if (r->burst) return;
+  for (int i = 0; i < p.bolts; i++) {
+    Vec2 dir = crown_bolt(boss->aim, i);
+    draw_push_facing(boss->pos, dir);
+    glBegin(GL_QUADS);
+    for (int k = 10; k*ROOM_SHOT_RADIUS < 2*(ROOM_X+ROOM_Y); k++) {
+      float d = k*ROOM_SHOT_RADIUS;
+      if (!on_target_plane(v2_add_scaled(boss->pos, dir, d))) break;
+      draw_tint(color, 0.14f+charge*0.16f);
+      draw_quad(d, -ROOM_SHOT_RADIUS, ROOM_SHOT_RADIUS, 2*ROOM_SHOT_RADIUS);
+      if (k%5 < 3) {
+        draw_tint(color, 0.68f+charge*0.32f);
+        draw_quad(d, -0.035f, ROOM_SHOT_RADIUS, 0.07f);
+      }
+    }
+    glEnd();
+    glPopMatrix();
+  }
+}
+
+// A suspended, three-pronged diadem. The player inherits it on defeat.
+static void diadem(float y, float scale, unsigned color) {
+  glPushMatrix();
+  glTranslatef(0, y, 0);
+  glScalef(scale, scale, 1);
+  for (int i = -1; i <= 1; i++) {
+    glPushMatrix();
+    glTranslatef(i*0.41f, 0, 0);
+    glRotatef(-i*22, 0, 0, 1);
+    float length = i ? 0.44f : 0.63f;
+    stone(0, 0, 0.27f, length, 0, 0.23f, 4, 0xffc763);
+    diamond(0, 0, 0.13f, length*0.72f, INK);
+    diamond(0, 0, 0.08f, length*0.51f, color);
+    diamond(0, length+0.13f, 0.065f, 0.095f, IVORY);
+    glPopMatrix();
+  }
+  glPopMatrix();
+}
+
+static void crown(const Room *r, float time) {
+  const RoomEnemy *boss = &r->enemies[0];
+  CrownPattern p = crown_pattern(boss->hp);
+  unsigned color = boss->hp ? crown_color(p.phase) : MINT;
+  float charge = fmaxf(0, 1-(float)boss->cooldown/p.windup);
+  if (boss->hp && (boss->cooldown <= p.windup || r->burst))
+    crown_warning(r, p, charge, color);
+  glPushMatrix();
+  glTranslatef(boss->pos.x, boss->pos.y, 0);
+  if (boss->hp) {
+    float lift = 0.10f*sinf(time*4);
+    draw_glow(0, -0.38f, 3.2f, INK, 1);
+    draw_glow(0, 0, 3.8f, color, 0.28f+charge*0.31f);
+    ring(0, 0, 1.77f, 0.035f, color, 0.72f);
+    ring(0, 0, 1.66f, 0.025f, BRASS, 0.78f);
+    diadem(1.81f+lift, 1.18f, color);
+    // Hinged vanes open on lock; the brass rim bounds the hittable face.
+    for (int s = -1; s <= 1; s += 2) {
+      glPushMatrix();
+      glScalef(s, 1, 1);
+      glTranslatef(1.04f, 0, 0);
+      glRotatef(11+charge*17+lift*32, 0, 0, 1);
+      for (int i = 0; i < 3; i++) {
+        float length = 1.04f-i*0.14f;
+        stone(length, 0.48f, length, 0.39f, -0.41f, 0.38f, 4, 0xffbf57);
+        diamond(length, 0.48f, length*0.85f, 0.27f, 0x321732);
+        diamond(length, 0.48f, length*0.65f, 0.12f, color);
+        diamond(2*length+0.1f, 0.48f, 0.08f, 0.09f, IVORY);
+        glRotatef(-31, 0, 0, 1);
+      }
+      glPopMatrix();
+    }
+    stone(0, 0, CROWN_RADIUS, CROWN_RADIUS, 0, 0.86f, 10, boss->flash > 6 ? IVORY : 0xffba57);
+    stone(0, 0, 1.25f, 1.25f, 0, 0.88f, 10, 0x602541);
+    for (int i = -1; i <= 1; i++) {
+      stone(i*0.44f, -0.79f, 0.35f, i ? 0.64f : 0.97f, 0, 0.32f, 4, BRASS);
+      diamond(i*0.44f, -0.79f, 0.19f, i ? 0.45f : 0.75f, INK);
+    }
+    ring(0, 0, 0.94f, 0.94f, INK, 1);
+    ring(0, 0, 0.87f, 0.05f, color, 1);
+    draw_glow(0, 0, 1.43f+charge, color, 0.8f);
+    float eye = 0.49f + 0.2f*charge;
+    diamond(0, 0, 0.94f, eye, boss->flash > 6 ? IVORY : color);
+    diamond(0, 0, 0.66f, eye*0.74f, IVORY);
+    diamond(boss->aim.x*0.22f, boss->aim.y*0.12f, 0.18f, 0.37f, INK);
+    if (charge > 0) ring(0, 0, 2.34f-charge*0.95f, 0.06f, IVORY, charge);
+  }
+  if (r->shatter) {
+    float f = (float)r->shatter/CROWN_BREAK_TICKS;
+    draw_glow(0, 0, 4.7f, IVORY, f*f);
+    ring(0, 0, 1+4*(1-f), 0.21f*f, color, f);
+    for (int i = 0; i < 32; i++) {
+      glRotatef(137, 0, 0, 1);
+      diamond(0.7f+(2+i%4)*(1-f), 0, 0.57f*f, 0.12f*f, i%2 ? color : IVORY);
+    }
+  }
+  glPopMatrix();
+  if (!boss->hp) {
+    glPushMatrix();
+    glTranslatef(r->player.x, r->player.y, 0);
+    diadem(1.08f+0.07f*sinf(time*6), 0.63f, MINT);
+    glPopMatrix();
+  }
+}
+
 static void enemy(const RoomEnemy *e) {
   if (!e->hp && !e->flash)
     return;
@@ -330,6 +466,28 @@ static void shot(const RoomShot *s) {
   glPopMatrix();
 }
 
+static void crown_hud(const Room *room) {
+  const RoomEnemy *boss = &room->enemies[0];
+  if (!boss->hp) {
+    draw_text_centered(0, 8.59f, 0.076f, MINT, room->phase == ROOM_WON ? "EMBER VAULT" : "EXIT NORTH");
+    draw_text_centered(9.4f, 8.53f, 0.061f, IVORY, "CROWN CLAIMED");
+    return;
+  }
+  CrownPattern p = crown_pattern(boss->hp);
+  unsigned color = crown_color(p.phase);
+  const char *names[] = {"CINDER CROWN   I", "CINDER CROWN   II", "CINDER CROWN   III"};
+  const char *moves[] = {"FAN / STRAFE", "BRAND / W OR S", "ECLIPSE / RUN"};
+  draw_text_centered(0, 8.86f, 0.064f, IVORY, names[p.phase-1]);
+  rect(-5.4f, 8.04f, 10.8f, 0.26f, 0x48405c);
+  rect(-5.4f, 8.04f, 10.8f*boss->hp/CROWN_HEALTH, 0.26f, color);
+  for (int s = -1; s <= 1; s += 2)
+    rect(s*1.8f-0.045f, 8.04f, 0.09f, 0.26f, INK);
+  char hp[24];
+  snprintf(hp, sizeof(hp), "%d/%d HP", boss->hp, CROWN_HEALTH);
+  draw_text_centered(9.4f, 8.85f, 0.051f, IVORY, hp);
+  draw_text_centered(9.4f, 8.36f, 0.051f, color, room->shatter ? "CROWN BREAK" : moves[p.phase-1]);
+}
+
 static void hud(const Room *room, int paused) {
   // Dim torch spill behind the lettering, not the playable floor.
   draw_tint(INK, 0.65f);
@@ -342,16 +500,21 @@ static void hud(const Room *room, int paused) {
     if (i < room->hp)
       stone(x, 8.32f, 0.30f, 0.32f, 0, 0.22f, 4, room->hp == 1 ? FLAME : ICE);
   }
-  int alive = 0;
-  for (int i = 0; i < ROOM_ENEMIES; i++)
-    alive += room->enemies[i].hp > 0;
-  draw_text(7.23f, 8.53f, 0.061f, IVORY, "FOES");
-  for (int i = 0; i < ROOM_ENEMIES; i++)
-    diamond(9.38f + i*0.57f, 8.32f, 0.19f, 0.27f, i < alive ? FLAME : 0x373149);
-  int clear = room->phase == ROOM_CLEAR;
-  draw_text_centered(0, 8.59f, 0.076f, clear ? MINT : 0xffc880, clear ? "EXIT NORTH" : "EMBER VAULT");
-  draw_text_centered(0, -8.13f, 0.054f, 0xcac9e4,
-                     "WASD MOVE   MOUSE AIM   LEFT CLICK FIRE   ESC/P PAUSE   R RETRY");
+  int boss = room->enemies[0].kind == ROOM_CROWN;
+  if (boss) {
+    crown_hud(room);
+  } else {
+    int alive = 0;
+    for (int i = 0; i < ROOM_ENEMIES; i++)
+      alive += room->enemies[i].hp > 0;
+    draw_text(7.23f, 8.53f, 0.061f, IVORY, "FOES");
+    for (int i = 0; i < ROOM_ENEMIES; i++)
+      diamond(9.38f + i*0.57f, 8.32f, 0.19f, 0.27f, i < alive ? FLAME : 0x373149);
+    int clear = room->phase == ROOM_CLEAR;
+    draw_text_centered(0, 8.59f, 0.076f, clear ? MINT : 0xffc880, clear ? "EXIT NORTH" : "EMBER VAULT");
+  }
+  draw_text(-12.48f, -8.13f, 0.052f, 0xcac9e4, "WASD MOVE   MOUSE AIM   LMB FIRE   ESC/P PAUSE   R RETRY");
+  draw_text(8.7f, -8.13f, 0.052f, 0xffc880, boss ? "B CLASSIC" : "B BOSS");
   if (!paused && room->phase != ROOM_WON && room->phase != ROOM_LOST)
     return;
   int won = room->phase == ROOM_WON;
@@ -363,7 +526,12 @@ static void hud(const Room *room, int paused) {
     rect(-6.5f, side*1.72f, 13, 0.04f, BRASS);
     diamond(0, side*1.72f, 0.33f, 0.19f, accent);
   }
-  draw_text_centered(0, 1.0f, 0.14f, accent, paused ? "PAUSED" : won ? "YOU ESCAPED" : "YOU FELL");
+  if (boss && won && !paused) {
+    diadem(2.64f, 1.45f, MINT);
+    draw_text_centered(0, 1.0f, 0.12f, MINT, "CROWN CLAIMED");
+  } else {
+    draw_text_centered(0, 1.0f, 0.14f, accent, paused ? "PAUSED" : won ? "YOU ESCAPED" : "YOU FELL");
+  }
   draw_text_centered(0, -0.53f, 0.068f, IVORY, paused ? "ESC/P RESUME   R RETRY" : "R RETRY");
 }
 
@@ -385,7 +553,9 @@ void dungeon_draw(const Room *room, int width, int height, int paused) {
 
   float time = (float)room->tick / ROOM_HZ;
   vault(room, time);
-  if (room->phase == ROOM_FIGHT || room->phase == ROOM_LOST) {
+  if (room->enemies[0].kind == ROOM_CROWN) {
+    crown(room, time);
+  } else if (room->phase == ROOM_FIGHT || room->phase == ROOM_LOST) {
     for (int i = 0; i < ROOM_ENEMIES; i++) {
       const RoomEnemy *e = &room->enemies[i];
       if (e->hp && e->kind == ROOM_SENTRY && e->cooldown <= ROOM_WINDUP_TICKS)

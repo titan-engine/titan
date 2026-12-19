@@ -44,9 +44,13 @@ static void record(GameTrace *trace, const DungeonInput *input, const Game *game
   const Room *r = &game->room;
   // Nine significant digits round-trip the unnormalized binary32 aim vector.
   fprintf(out, "{\"tick\":%" PRIu64 ",\"input\":{\"move_x\":%d,\"move_y\":%d,\"fire\":%d,\"pause\":%d,"
-               "\"restart\":%d,\"focus_lost\":%d,\"aim_x\":%.8e,\"aim_y\":%.8e},",
+               "\"restart\":%d,\"focus_lost\":%d,\"toggle_boss\":%d,\"aim_x\":%.8e,\"aim_y\":%.8e},",
           trace->tick, (int)c->move.x, (int)c->move.y, c->fire, input->pause, c->restart, input->focus_lost,
-          c->aim.x, c->aim.y);
+          c->toggle_boss, c->aim.x, c->aim.y);
+  const RoomEnemy *boss = &r->enemies[0];
+  if (boss->kind == ROOM_CROWN)
+    fprintf(out, "\"boss_hp\":%d,\"boss_phase\":%d,\"boss_cooldown\":%d,", boss->hp,
+            boss->hp ? crown_pattern(boss->hp).phase : 0, boss->cooldown);
   fprintf(out, "\"phase\":\"%s\",\"room_tick\":%u,\"hp\":%d,\"x\":%.9g,\"y\":%.9g,\"aim\":[%.9g,%.9g],\"events\":[",
           game->paused ? "paused" : phases[r->phase], r->tick, r->hp, r->player.x, r->player.y, r->aim.x, r->aim.y);
   const char *sep = "";
@@ -70,7 +74,8 @@ static void record(GameTrace *trace, const DungeonInput *input, const Game *game
     }
   }
   const struct { int occurred; const char *kind; } events[] = {
-    {e.hurt, "hurt"}, {e.opened, "opened"}, {e.won, "won"}, {e.lost, "lost"}, {e.restarted, "restart"},
+    {e.locked, "lock"}, {e.shattered, "shatter"}, {e.hurt, "hurt"}, {e.opened, "opened"},
+    {e.won, "won"}, {e.lost, "lost"}, {e.restarted, "restart"},
   };
   for (size_t i = 0; i < sizeof(events)/sizeof(events[0]); i++) {
     if (events[i].occurred) {
@@ -85,11 +90,12 @@ static void update(Game *game, const DungeonInput *input, AudioMixer *audio, Gam
   int was_paused = game->paused;
   RoomEvents events = {0};
   // Focus loss wins even if a click or shortcut arrived on refocus in this tick.
-  if (input->focus_lost || (input->pause && !input->room.restart)) {
+  int reset = input->room.restart || input->room.toggle_boss;
+  if (input->focus_lost || (input->pause && !reset)) {
     game->paused = input->focus_lost || !game->paused;
     if (game->paused && audio)
       audio_reset(audio);
-  } else if (!game->paused || input->room.restart) {
+  } else if (!game->paused || reset) {
     game->paused = 0;
     events = room_step(&game->room, &input->room);
     if (audio) {
@@ -109,6 +115,7 @@ void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer 
     switch (input->symbols[i]) {
     case TK_ESCAPE: case TK_P: controls.pause = 1; break;
     case TK_R: controls.room.restart = 1; break;
+    case TK_B: controls.room.toggle_boss = 1; break;
     }
   }
 
@@ -116,7 +123,7 @@ void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer 
   const TitanButton *fire = &input->mouse[MOUSE_LEFT];
   if (!fire->held || fire->released)
     game->wait_for_release = 0;
-  if (controls.focus_lost || controls.pause || controls.room.restart) {
+  if (controls.focus_lost || controls.pause || controls.room.restart || controls.room.toggle_boss) {
     game->wait_for_release = fire->held;
   } else if (!game->paused) {
     const TitanButton *keys = input->keys;
@@ -134,20 +141,22 @@ void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer 
 int game_trace_format(const Game *game, uint32_t *seed) {
   (void)game;
   *seed = 0;
-  return 1001; // Dungeon v1, fixed room.
+  return 1007; // Classic room plus an optional Crown challenge.
 }
 
 int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
   (void)dt;
   // A game tag prevents even all-zero controls from being read as a flight.
-  if (strncmp(line, "D1 ", 3))
+  int classic = !strncmp(line, "D1 ", 3);
+  if (!classic && strncmp(line, "D7 ", 3))
     return 0;
   line += 3;
   DungeonInput input = {0};
   int x, y;
-  int *fields[] = {&x, &y, &input.room.fire, &input.pause, &input.room.restart, &input.focus_lost};
+  int *fields[] = {&x, &y, &input.room.fire, &input.pause, &input.room.restart, &input.focus_lost,
+                   &input.room.toggle_boss};
   char *end;
-  for (size_t i = 0; i < sizeof(fields)/sizeof(fields[0]); i++) {
+  for (size_t i = 0; i < sizeof(fields)/sizeof(fields[0]) - classic; i++) {
     long value = strtol(line, &end, 10);
     if (end == line || *end != ' ' || value < (i < 2 ? -1 : 0) || value > 1)
       return 0;
