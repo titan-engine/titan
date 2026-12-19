@@ -20,6 +20,9 @@ Game *game_create(const TitanAllocator *allocator, uint32_t seed) {
     return NULL;
   *game = (Game){0};
   room_start(&game->room);
+#ifndef NDEBUG
+  game->editor.draft = room_default;
+#endif
   return game;
 }
 
@@ -104,6 +107,11 @@ static void update(Game *game, const DungeonInput *input, AudioMixer *audio, Gam
 
 void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer *audio, GameTrace *trace) {
   (void)dt;
+#ifndef NDEBUG
+  // Trace 1001 always starts from the fixed room and has no edit commands.
+  if ((!trace || !trace->file) && editor_update(game, input, audio))
+    return;
+#endif
   DungeonInput controls = {.focus_lost = input->focus_lost};
   for (int i = 0; i < input->symbol_count; i++) {
     switch (input->symbols[i]) {
@@ -170,7 +178,11 @@ int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
 }
 
 GameCursor game_draw(const Game *game, int width, int height, const Vec2 *pointer) {
-  dungeon_draw(&game->room, width, height, game->paused);
+  dungeon_draw(game, width, height);
+#ifndef NDEBUG
+  if (game->editor.mode == EDIT_LAYOUT)
+    return CURSOR_SYSTEM;
+#endif
   if (!pointer || game->paused || game->room.phase != ROOM_FIGHT)
     return CURSOR_SYSTEM;
   Vec2 target = viewport_world(width, height, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT, *pointer);

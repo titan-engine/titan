@@ -17,7 +17,13 @@ enum {
   ROOM_HZ = 120, ROOM_HEALTH = 4, ROOM_PILLARS = 2, ROOM_ENEMIES = 6, ROOM_SHOTS = 40,
   ROOM_FIRE_TICKS = 15, ROOM_INVULNERABLE_TICKS = 96, ROOM_WINDUP_TICKS = 48
 };
-extern const Vec2 room_pillars[ROOM_PILLARS];
+
+// Slot order fixes enemy kinds and first-volley timing. Only positions vary.
+typedef struct {
+  Vec2 player, enemies[ROOM_ENEMIES], pillars[ROOM_PILLARS];
+} RoomLayout;
+
+extern const RoomLayout room_default;
 
 typedef struct {
   Vec2 move; // World-space stick, length clamped to one.
@@ -42,6 +48,7 @@ typedef struct {
 
 // Caller-owned, no pointers into the reloadable image.
 typedef struct {
+  RoomLayout layout;
   enum RoomPhase phase;
   unsigned tick;
   Vec2 player, aim;
@@ -56,6 +63,8 @@ typedef struct {
 } RoomEvents;
 
 void room_start(Room *room);
+void room_start_layout(Room *room, RoomLayout layout);
+int room_blocks_shot(const Room *room, Vec2 pos);
 RoomEvents room_step(Room *room, const RoomInput *input); // Exactly 1/ROOM_HZ second.
 
 #endif

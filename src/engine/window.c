@@ -159,6 +159,10 @@ static enum TitanKey key_symbol(SDL_Keycode code) {
     return TK_A + (code - SDLK_a);
   if (code >= SDLK_0 && code <= SDLK_9)
     return TK_0 + (code - SDLK_0);
+#ifndef NDEBUG
+  if (code == SDLK_F3)
+    return TK_SYMBOL_F3;
+#endif
   if (code & SDLK_SCANCODE_MASK)
     return key_position(code & ~SDLK_SCANCODE_MASK);
   switch (code) {
