@@ -54,16 +54,16 @@ static int check_cover(void) {
   steps(&r, left, ROOM_HZ);
   CHECK(!shots(&r, 1) && !shots(&r, 0) && r.enemies[0].hp == 6 && r.hp == ROOM_HEALTH);
   float reach = ROOM_PILLAR_RADIUS + ROOM_PLAYER_RADIUS;
-  CHECK(fabsf(r.player.x - room_pillars[0].x - reach) < 0.0001f);
+  CHECK(fabsf(r.player.x - r.pillars[0].x - reach) < 0.0001f);
   steps(&r, (RoomInput){.move={-1, 1}}, 12);
-  CHECK(r.player.y > 0 && v2_len(v2_sub(r.player, room_pillars[0])) >= reach - 0.0001f);
+  CHECK(r.player.y > 0 && v2_len(v2_sub(r.player, r.pillars[0])) >= reach - 0.0001f);
 
   // A head-on chase must go around, not through, the same cover.
   r.player = v2(0, 0);
   r.enemies[0].kind = ROOM_HOUND;
   for (int i = 0; i < 6 * ROOM_HZ && r.hp == ROOM_HEALTH; i++) {
     room_step(&r, &(RoomInput){0});
-    CHECK(v2_len(v2_sub(r.enemies[0].pos, room_pillars[0])) >= ROOM_PILLAR_RADIUS + ROOM_ENEMY_RADIUS - 0.0001f);
+    CHECK(v2_len(v2_sub(r.enemies[0].pos, r.pillars[0])) >= ROOM_PILLAR_RADIUS + ROOM_ENEMY_RADIUS - 0.0001f);
   }
   CHECK(r.hp == ROOM_HEALTH - 1 && r.invulnerable == ROOM_INVULNERABLE_TICKS);
   steps(&r, (RoomInput){0}, ROOM_INVULNERABLE_TICKS - 1);
@@ -171,14 +171,85 @@ static int check_retry(void) {
   return 0;
 }
 
-static int check_playback(void) {
+static int check_seeds(void) {
+  Room r, classic;
+  room_start(&classic);
+  room_start_seeded(&r, 0);
+  CHECK(!memcmp(&r, &classic, sizeof(r)) && !r.seed && r.pillar_count == 2);
+  CHECK(r.pillars[0].x == -4.5f && r.pillars[1].x == 4.5f);
+
+  // Pin a 1004 layout, including the slot order used by trace events.
+  room_start_seeded(&r, 42);
+  CHECK(r.player.x == -0.75f && r.player.y == -5 && r.pillar_count == 3);
+  CHECK(r.pillars[0].x == -4 && r.pillars[0].y == -2.5f);
+  CHECK(r.pillars[1].x == -3.25f && r.pillars[1].y == 2.5f);
+  CHECK(r.pillars[2].x == 6.75f && r.pillars[2].y == 2.5f);
+  CHECK(r.enemies[4].kind == ROOM_HOUND && r.enemies[4].pos.y == 2);
+  CHECK(r.enemies[5].kind == ROOM_SENTRY && r.enemies[5].pos.x == -10);
+  CHECK(room_shot_blocked(&r, r.pillars[2]) && !room_shot_blocked(&classic, r.pillars[2]));
+
+  unsigned layouts = 0, mixes = 0;
+  for (uint32_t i = 0; i < 8192; i++) {
+    uint32_t seed = i ? i * 2654435761u : UINT32_MAX;
+    room_start_seeded(&r, seed);
+    CHECK(r.seed == seed && r.phase == ROOM_FIGHT && r.hp == ROOM_HEALTH);
+    CHECK(fabsf(r.player.x) <= ROOM_DOOR_X - ROOM_PLAYER_RADIUS);
+    CHECK(fabsf(r.player.y) <= ROOM_Y - ROOM_PLAYER_RADIUS);
+    CHECK(r.pillar_count >= 2 && r.pillar_count <= ROOM_MAX_PILLARS);
+    layouts |= 1u << r.pillar_count;
+    float reach = ROOM_PILLAR_RADIUS + ROOM_ENEMY_RADIUS;
+    for (int j = 0; j < r.pillar_count; j++) {
+      Vec2 p = r.pillars[j];
+      CHECK(fabsf(p.x) > ROOM_DOOR_X + ROOM_PILLAR_RADIUS);
+      CHECK(fabsf(p.x) + reach < ROOM_X - ROOM_ENEMY_RADIUS);
+      CHECK(fabsf(p.y) + reach < ROOM_Y - ROOM_ENEMY_RADIUS);
+      for (int k = 0; k < j; k++)
+        CHECK(v2_len(v2_sub(p, r.pillars[k])) > 2 * reach);
+    }
+    int sentries = 0;
+    for (int j = 0; j < ROOM_ENEMIES; j++) {
+      const RoomEnemy *e = &r.enemies[j];
+      CHECK(e->hp == (e->kind == ROOM_SENTRY ? 6 : 3));
+      if (e->kind == ROOM_SENTRY) {
+        CHECK(e->cooldown >= ROOM_HZ);
+        sentries++;
+      }
+      CHECK(fabsf(e->pos.x) < ROOM_X - ROOM_ENEMY_RADIUS);
+      CHECK(fabsf(e->pos.y) < ROOM_Y - ROOM_ENEMY_RADIUS);
+      CHECK(v2_len(v2_sub(e->pos, r.player)) >= 7);
+      for (int k = 0; k < r.pillar_count; k++)
+        CHECK(v2_len(v2_sub(e->pos, r.pillars[k])) > reach);
+      for (int k = 0; k < j; k++)
+        CHECK(v2_len(v2_sub(e->pos, r.enemies[k].pos)) > 2 * ROOM_ENEMY_RADIUS);
+    }
+    CHECK(sentries >= 1 && sentries <= 3);
+    mixes |= 1u << sentries;
+    Room start = r;
+    if (i < 256) {
+      steps(&r, (RoomInput){0}, ROOM_HZ);
+      CHECK(r.hp == ROOM_HEALTH);
+    }
+    // Remove only the opposition; walk the real collision path to the exit.
+    memset(r.enemies, 0, sizeof(r.enemies));
+    CHECK(room_step(&r, &(RoomInput){0}).opened);
+    steps(&r, (RoomInput){.move={0, 1}}, 3 * ROOM_HZ);
+    CHECK(r.phase == ROOM_WON && r.player.x == start.player.x);
+    CHECK(room_step(&r, &(RoomInput){.restart=1}).restarted);
+    CHECK(!memcmp(&r, &start, sizeof(r)));
+  }
+  CHECK(layouts == ((1u << 2) | (1u << 3) | (1u << 4)));
+  CHECK(mixes == ((1u << 1) | (1u << 2) | (1u << 3)));
+  return 0;
+}
+
+static int check_playback(uint32_t seed) {
   // Play a full room from spawn, then feed the same consumed controls to
   // an independent instance. No position, health or timer overrides.
   enum { LIMIT = 15 * ROOM_HZ };
   RoomInput tape[LIMIT];
   RoomEvents events[LIMIT];
   Room a;
-  room_start(&a);
+  room_start_seeded(&a, seed);
   unsigned hits = 0, kills = 0, volleys = 0;
   int opened = 0, count = 0;
   while (count < LIMIT && a.phase != ROOM_WON) {
@@ -208,7 +279,7 @@ static int check_playback(void) {
   CHECK(opened == 1 && a.phase == ROOM_WON && a.hp > 0);
 
   Room b;
-  room_start(&b);
+  room_start_seeded(&b, seed);
   for (int i = 0; i < count; i++) {
     RoomEvents e = room_step(&b, &tape[i]);
     CHECK(!memcmp(&e, &events[i], sizeof(e)));
@@ -219,7 +290,7 @@ static int check_playback(void) {
 
 int main(void) {
   if (check_controls() || check_cover() || check_spacing() || check_sentry() ||
-      check_door() || check_retry() || check_playback())
+      check_door() || check_retry() || check_seeds() || check_playback(0) || check_playback(3))
     return 1;
   puts("dungeon: ok");
   return 0;

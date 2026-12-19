@@ -79,6 +79,36 @@ class DungeonReplayTests(unittest.TestCase):
                             actual = {**actual, "aim": expected["aim"]}
                         self.assertEqual(actual, expected)
 
+    def test_seeded_room(self):
+        idle = "D4 0 0 0 0 0 0 0 0\n"
+        retry = "D4 0 0 0 0 1 0 0 0\n"
+        seed = 0xffffffff
+        inputs = idle * 300 + retry + idle * 300
+        header, *steps = simulate(inputs, "dungeon/static", seed)
+        self.assertEqual((header["trace"], header["seed"]), (1004, seed))
+        self.assertTrue(any(e["kind"] == "volley" for s in steps for e in s["events"]))
+        self.assertEqual(steps[300]["events"], [{"kind": "restart"}])
+        self.assertEqual(steps[:300], [{**s, "tick": s["tick"] - 301} for s in steps[301:]])
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)/"room"
+            src.write_text("".join(json.dumps(r) + "\n" for r in [header, *steps]))
+            with self.assertRaisesRegex(ValueError, "view only supports Drift"):
+                replay.timeline(src)
+            for mode in ("hot", "dynamic", "static"):
+                dst = Path(tmp)/mode
+                override = [] if mode == "hot" else ["--exe", f"build/dungeon/{mode}/titan"]
+                subprocess.run([sys.executable, "replay.py", "run", src, dst, *override], check=True, timeout=5)
+                start, *rows = replay.records(dst)
+                self.assertEqual(start, {**header, "mode": mode})
+                self.assertEqual([r for r in rows if "input" in r], steps)
+            classic = {k: v for k, v in header.items() if k != "seed"}
+            for bad in [classic, *({**header, "seed": n} for n in (0, -1, True, 2**32, 1.5))]:
+                src.write_text(json.dumps(bad) + "\n" + json.dumps(steps[0]) + "\n")
+                with self.assertRaisesRegex(ValueError, "invalid run seed"):
+                    list(replay.records(src))
+        with self.assertRaises(subprocess.CalledProcessError):
+            simulate(idle, "dungeon/static")  # No silent fallback to the classic layout.
+
     def test_combat_events(self):
         # Shoot the western hound, then stand still through a sentry attack.
         inputs = "D1 0 0 1 0 0 0 -9 3\n" * 120 + "D1 0 0 0 0 0 0 0 0\n" * 800

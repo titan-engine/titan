@@ -21,6 +21,8 @@ typedef struct {
 
 // Non-empty UTF-8 window title, borrowed until the game module unloads.
 TITAN_API const char *game_title(void);
+// Called only for --play without --seed. Unseeded replay always starts at zero.
+TITAN_API uint32_t game_default_seed(void);
 TITAN_API Game *game_create(const TitanAllocator *allocator, uint32_t seed);
 TITAN_API void game_destroy(Game *game, const TitanAllocator *allocator);
 TITAN_API uint64_t game_tick(Game *game, uint64_t step);

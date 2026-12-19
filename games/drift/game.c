@@ -1,8 +1,10 @@
+#define _POSIX_C_SOURCE 200809L
 #include "src/game/game.h"
 #include "flight.h"
 
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #ifndef GAME_SPEED
 #define GAME_SPEED 1
@@ -15,6 +17,13 @@ struct Game {
 
 const char *game_title(void) {
   return "Drift Salvage";
+}
+
+uint32_t game_default_seed(void) {
+  struct timespec now = {0};
+  clock_gettime(CLOCK_REALTIME, &now);
+  uint32_t seed = (uint32_t)now.tv_sec ^ (uint32_t)now.tv_nsec;
+  return seed ? seed : 1;
 }
 
 Game *game_create(const TitanAllocator *allocator, uint32_t seed) {

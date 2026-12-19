@@ -39,6 +39,7 @@ def play(work, video, *, dungeon=False):
     command = [hot / "titan", "--play"]
     bad = {"audio": work / "build/hot/test/audio_schema.so"}
     if dungeon:
+        command.extend(["--record", "classic.jsonl"])
         swaps = [{"game": libraries["game"]}, {"engine": libraries["engine"]}]
         # The second engine must not go live until we repair the audio image.
         bad["engine"] = libraries["engine"]
@@ -90,7 +91,10 @@ def play(work, video, *, dungeon=False):
             sys.exit("Expected exactly one incompatible audio rejection")
 
     if dungeon:
-        print("Dungeon crosshair, pause, pointer focus, movement, audio, reload and rollback: OK")
+        header, *_ = records(work / "classic.jsonl")
+        if header["trace"] != 1001 or "seed" in header:
+            sys.exit(f"Expected classic Dungeon without --seed: {header}")
+        print("Dungeon classic recording, crosshair, pause, pointer focus, movement, audio, reload and rollback: OK")
     else:
         check_recording(work / "run.jsonl", set(libraries))
 

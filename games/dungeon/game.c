@@ -13,13 +13,16 @@ const char *game_title(void) {
   return "Ember Vault";
 }
 
+uint32_t game_default_seed(void) {
+  return 0; // Classic layout unless --seed was supplied.
+}
+
 Game *game_create(const TitanAllocator *allocator, uint32_t seed) {
-  (void)seed;
   Game *game = allocator->allocate(sizeof(*game));
   if (!game)
     return NULL;
   *game = (Game){0};
-  room_start(&game->room);
+  room_start_seeded(&game->room, seed);
   return game;
 }
 
@@ -132,15 +135,14 @@ void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer 
 }
 
 int game_trace_format(const Game *game, uint32_t *seed) {
-  (void)game;
-  *seed = 0;
-  return 1001; // Dungeon v1, fixed room.
+  *seed = game->room.seed;
+  return *seed ? 1004 : 1001;
 }
 
 int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
   (void)dt;
-  // A game tag prevents even all-zero controls from being read as a flight.
-  if (strncmp(line, "D1 ", 3))
+  // Reject a seeded tape without its seed (and vice versa).
+  if (strncmp(line, game->room.seed ? "D4 " : "D1 ", 3))
     return 0;
   line += 3;
   DungeonInput input = {0};
