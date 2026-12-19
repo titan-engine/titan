@@ -11,14 +11,7 @@ static inline void input_button(TitanButton *button, int down) {
   button->held = down;
 }
 
-static inline void input_key(TitanInput *input, enum TitanKey key, enum TitanKey symbol, int down) {
-  if (key != TK_NONE) {
-    if (down && input->keys[key].held)
-      return;
-    input_button(&input->keys[key], down);
-  }
-  if (!down || symbol == TK_NONE)
-    return;
+static inline void input_press(TitanInput *input, int symbol) {
   // Coalesce repeated taps without losing the order of competing shortcuts.
   int i = 0;
   while (i < input->symbol_count && input->symbols[i] != symbol)
@@ -28,6 +21,22 @@ static inline void input_key(TitanInput *input, enum TitanKey key, enum TitanKey
   for (; i + 1 < input->symbol_count; i++)
     input->symbols[i] = input->symbols[i + 1];
   input->symbols[i] = symbol;
+}
+
+static inline void input_key(TitanInput *input, enum TitanKey key, enum TitanKey symbol, int down) {
+  if (key != TK_NONE) {
+    if (down && input->keys[key].held)
+      return;
+    input_button(&input->keys[key], down);
+  }
+  if (down && symbol != TK_NONE)
+    input_press(input, symbol);
+}
+
+static inline void input_mouse(TitanInput *input, enum TitanMouseButton button, int down) {
+  if (down && !input->mouse[button].held)
+    input_press(input, TK_COUNT + button);
+  input_button(&input->mouse[button], down);
 }
 
 static inline void input_pointer(TitanInput *input, int x, int y, int window_w, int window_h,

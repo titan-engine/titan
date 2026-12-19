@@ -115,6 +115,31 @@ Record a room in any build, then replay headlessly from the fixed layout:
 
 Dungeon v1 uses trace **1001**, without a seed. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
 
+## Keyboard and mouse bindings
+
+Use `--play --bindings FILE` with any build or with `watch.py`. Without a file, both games keep the controls above. For example:
+
+```sh
+printf 'thrust = I UP\nfire = LMB SPACE\nupgrade_1 = F\n' > drift.keys
+./watch.py --play drift --bindings drift.keys --seed 86
+
+printf 'move_up = W UP\nfire = SPACE RMB\npause = TAB ESC\n' > dungeon.keys
+./build/dungeon/dynamic/titan --play --bindings dungeon.keys
+```
+
+Each line replaces **all** buttons for one action: `action = PRIMARY [ALTERNATE]`. Names are case-sensitive. Whitespace around `=` is optional, `#` starts a comment, and blank lines are fine. Omitted actions keep their defaults. The HUD shows the first button. To swap two actions, set both in the same file.
+
+| Game | Held actions (physical positions) | One-shot actions (layout symbols) |
+| --- | --- | --- |
+| Drift | `turn_left`, `turn_right`, `thrust`, `brake`, `fire` | `pause`, `retry`, `new_run`, `advance`, `upgrade_1` through `upgrade_4` |
+| Dungeon | `move_up`, `move_left`, `move_down`, `move_right`, `fire` | `pause`, `retry` |
+
+- Keyboard: `A`–`Z` except `M` and `Q`, `0`–`9`, `KP0`–`KP9`, `LEFT`, `RIGHT`, `UP`, `DOWN`, `SPACE`, `ESC`, `ENTER`, `KPENTER`, `TAB`, `BACKSPACE`, `LSHIFT`, `RSHIFT`, `LCTRL`, `RCTRL`, `LALT`, `RALT`. Each is a single button, not a modifier chord. Mute, quit and the debug profiler are engine shortcuts, not game actions.
+- Mouse: `LMB`, `MMB`, `RMB` (left, middle, right) work in either column. Fire also catches quick taps. Dungeon always aims with the pointer and requires it inside the window to shoot.
+- Held keys use **US position names** in the file and HUD, even on other layouts. Shortcuts use the symbol the layout produces. A bound position wins a collision: the US A position on AZERTY moves left rather than quitting on Q. Use another binding for a shadowed shortcut or close the window to quit. Drift's default upgrade and advance shortcuts also accept the corresponding keypad keys. The last upgrade pressed in a tick wins, including mouse presses.
+
+Titan rejects unreadable files, lines over 255 bytes, unknown actions or buttons, duplicate actions and buttons used twice (including inherited defaults) before opening the window or creating a recording. Bindings load once per game instance and survive compatible code reloads; restart to pick up file edits. Recordings still store the resulting controls. Replay neither needs nor accepts a bindings file.
+
 ## Engine profiler
 
 Press **F1** while playing a debug build (the default for `hot` and `dynamic`). Sampling continues while hidden. The graph shows the last 120 frame intervals, newest on the right, with a 16.7 ms line. Amber bars exceed roughly one 60 Hz frame, red bars exceed two, and the graph clips at 40 ms.
@@ -208,6 +233,8 @@ ninja check
 ## Module APIs
 
 Keep each game's sources and private headers in its own directory, like [Drift](games/drift/) and [Dungeon](games/dungeon/). To add a game, implement [the shared game API](src/game/game.h) and add a `Module` to `GAMES` in [configure.py](configure.py) with `api=GAME_API`, its sources, direct Titan dependencies (`deps`) and system libraries (`libs`). This registers the Ninja targets and watcher name. `ninja check` also builds a [test-only counter](tests/fixture/game.c) in all three modes to check selection and hot manifest isolation. It isn't a playable game.
+
+Initialize the game's default controls in `game_create`. For live overrides, `game_load_bindings` receives the requested path and returns zero on failure. `game_uses_position` identifies physical keys that should not trigger layout shortcuts. The two games share [binding helpers](src/game/bindings.h) but keep their own action lists and instance state. Restart older processes after upgrading to this game API and input layout.
 
 Recording and replay are opt-in. Before opening a recording or emitting replay output, Titan asks the new game for `game_trace_format`: return a positive output version and set the header seed (zero to omit it). Return zero from both `game_trace_format` and `game_replay_step` to reject `--record` and `--replay`, as the fixture does. Restart running hot builds when moving to this API.
 

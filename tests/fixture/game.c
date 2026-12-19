@@ -21,6 +21,18 @@ void game_destroy(Game *game, const TitanAllocator *allocator) {
   allocator->release(game);
 }
 
+int game_load_bindings(Game *game, const char *path) {
+  (void)game;
+  (void)path;
+  return 0;
+}
+
+int game_uses_position(const Game *game, int key) {
+  (void)game;
+  (void)key;
+  return 0;
+}
+
 uint64_t game_tick(Game *game, uint64_t step) {
   game->ticks += 7 * step;
   return game->ticks;

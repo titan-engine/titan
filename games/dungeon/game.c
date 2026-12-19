@@ -9,6 +9,24 @@
 
 _Static_assert(GAME_HZ == ROOM_HZ, "one room step per engine tick");
 
+static const Binding defaults[DUNGEON_ACTIONS] = {
+  [MOVE_UP]    = {"move_up", TK_W, TK_NONE},
+  [MOVE_LEFT]  = {"move_left", TK_A, TK_NONE},
+  [MOVE_DOWN]  = {"move_down", TK_S, TK_NONE},
+  [MOVE_RIGHT] = {"move_right", TK_D, TK_NONE},
+  [FIRE]       = {"fire", TB_LEFT, TK_NONE},
+  [PAUSE]      = {"pause", TK_ESCAPE, TK_P},
+  [RETRY]      = {"retry", TK_R, TK_NONE},
+};
+
+int game_load_bindings(Game *game, const char *path) {
+  return bindings_load(game->bindings, defaults, DUNGEON_ACTIONS, path);
+}
+
+int game_uses_position(const Game *game, int key) {
+  return bindings_use_position(game->bindings, PAUSE, key);
+}
+
 const char *game_title(void) {
   return "Ember Vault";
 }
@@ -19,6 +37,7 @@ Game *game_create(const TitanAllocator *allocator, uint32_t seed) {
   if (!game)
     return NULL;
   *game = (Game){0};
+  memcpy(game->bindings, defaults, sizeof(game->bindings));
   room_start(&game->room);
   return game;
 }
@@ -104,28 +123,23 @@ static void update(Game *game, const DungeonInput *input, AudioMixer *audio, Gam
 
 void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer *audio, GameTrace *trace) {
   (void)dt;
-  DungeonInput controls = {.focus_lost = input->focus_lost};
-  for (int i = 0; i < input->symbol_count; i++) {
-    switch (input->symbols[i]) {
-    case TK_ESCAPE: case TK_P: controls.pause = 1; break;
-    case TK_R: controls.room.restart = 1; break;
-    }
-  }
+  const Binding *b = game->bindings;
+  DungeonInput controls = {.focus_lost = input->focus_lost, .pause = !!binding_press(input, b[PAUSE])};
+  controls.room.restart = !!binding_press(input, b[RETRY]);
 
   // Release gating belongs to the live device. Record the resulting fire control.
-  const TitanButton *fire = &input->mouse[MOUSE_LEFT];
-  if (!fire->held || fire->released)
-    game->wait_for_release = 0;
+  BindingState fire = binding_state(input, b[FIRE]);
+  game->wait_for_release &= fire.held & ~fire.released;
   if (controls.focus_lost || controls.pause || controls.room.restart) {
-    game->wait_for_release = fire->held;
+    game->wait_for_release = fire.held;
   } else if (!game->paused) {
-    const TitanButton *keys = input->keys;
-    controls.room.move = v2(keys[TK_D].held - keys[TK_A].held, keys[TK_W].held - keys[TK_S].held);
+    controls.room.move = v2(binding_held(input, b[MOVE_RIGHT]) - binding_held(input, b[MOVE_LEFT]),
+                            binding_held(input, b[MOVE_UP]) - binding_held(input, b[MOVE_DOWN]));
     if (input->mouse_inside) {
       Vec2 pixel = v2(input->mouse_x, input->mouse_y);
       Vec2 cursor = viewport_world(input->width, input->height, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT, pixel);
       controls.room.aim = v2_sub(cursor, game->room.player);
-      controls.room.fire = !game->wait_for_release && (fire->held || fire->pressed);
+      controls.room.fire = !!((fire.held | fire.pressed) & ~game->wait_for_release);
     }
   }
   update(game, &controls, audio, trace);
@@ -170,7 +184,7 @@ int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
 }
 
 GameCursor game_draw(const Game *game, int width, int height, const Vec2 *pointer) {
-  dungeon_draw(&game->room, width, height, game->paused);
+  dungeon_draw(game, width, height);
   if (!pointer || game->paused || game->room.phase != ROOM_FIGHT)
     return CURSOR_SYSTEM;
   Vec2 target = viewport_world(width, height, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT, *pointer);

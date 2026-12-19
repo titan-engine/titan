@@ -17,6 +17,12 @@ enum TitanKey {
 
 enum TitanMouseButton { MOUSE_LEFT, MOUSE_MIDDLE, MOUSE_RIGHT, MOUSE_COUNT };
 
+// Ordered shortcuts share one namespace across keyboard symbols and mouse.
+enum {
+  TB_LEFT = TK_COUNT + MOUSE_LEFT, TB_MIDDLE = TK_COUNT + MOUSE_MIDDLE,
+  TB_RIGHT = TK_COUNT + MOUSE_RIGHT, TB_COUNT = TK_COUNT + MOUSE_COUNT
+};
+
 // Edges accumulate until the next tick. A tap can set both with held == 0.
 typedef struct {
   uint8_t held, pressed, released;
@@ -26,9 +32,9 @@ typedef struct {
 // Incompatible changes require versioning both the engine state and game API.
 typedef struct {
   TitanButton keys[TK_COUNT], mouse[MOUSE_COUNT];
-  // Layout-aware shortcuts, distinct key symbols in order of last press.
+  // Layout-aware shortcuts, distinct symbols/buttons in order of last press.
   // Unlike physical positions these follow the user's keyboard layout.
-  uint8_t symbols[TK_COUNT];
+  uint8_t symbols[TB_COUNT];
   int symbol_count;
   // Latest position, not the location of each edge. Same full drawable in
   // pixels as game_draw, origin top left, +Y down. Coordinates are unclamped;

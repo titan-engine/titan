@@ -330,7 +330,7 @@ static void shot(const RoomShot *s) {
   glPopMatrix();
 }
 
-static void hud(const Room *room, int paused) {
+static void hud(const Room *room, int paused, const Binding *b) {
   // Dim torch spill behind the lettering, not the playable floor.
   draw_tint(INK, 0.65f);
   draw_rect(-13, 7.96f, 26, 1.04f);
@@ -350,8 +350,12 @@ static void hud(const Room *room, int paused) {
     diamond(9.38f + i*0.57f, 8.32f, 0.19f, 0.27f, i < alive ? FLAME : 0x373149);
   int clear = room->phase == ROOM_CLEAR;
   draw_text_centered(0, 8.59f, 0.076f, clear ? MINT : 0xffc880, clear ? "EXIT NORTH" : "EMBER VAULT");
-  draw_text_centered(0, -8.13f, 0.054f, 0xcac9e4,
-                     "WASD MOVE   MOUSE AIM   LEFT CLICK FIRE   ESC/P PAUSE   R RETRY");
+  const char *pause = binding_label(&b[PAUSE]), *retry = binding_label(&b[RETRY]);
+  char prompt[160];
+  snprintf(prompt, sizeof(prompt), "%s %s %s %s MOVE   MOUSE AIM   %s FIRE   %s %s   %s RETRY",
+           binding_label(&b[MOVE_UP]), binding_label(&b[MOVE_LEFT]), binding_label(&b[MOVE_DOWN]),
+           binding_label(&b[MOVE_RIGHT]), binding_label(&b[FIRE]), pause, paused ? "RESUME" : "PAUSE", retry);
+  draw_text_centered(0, -8.13f, draw_text_fit(0.054f, 25, prompt), 0xcac9e4, prompt);
   if (!paused && room->phase != ROOM_WON && room->phase != ROOM_LOST)
     return;
   int won = room->phase == ROOM_WON;
@@ -364,10 +368,15 @@ static void hud(const Room *room, int paused) {
     diamond(0, side*1.72f, 0.33f, 0.19f, accent);
   }
   draw_text_centered(0, 1.0f, 0.14f, accent, paused ? "PAUSED" : won ? "YOU ESCAPED" : "YOU FELL");
-  draw_text_centered(0, -0.53f, 0.068f, IVORY, paused ? "ESC/P RESUME   R RETRY" : "R RETRY");
+  if (paused)
+    snprintf(prompt, sizeof(prompt), "%s RESUME   %s RETRY", pause, retry);
+  else
+    snprintf(prompt, sizeof(prompt), "%s RETRY", retry);
+  draw_text_centered(0, -0.53f, draw_text_fit(0.068f, 12, prompt), IVORY, prompt);
 }
 
-void dungeon_draw(const Room *room, int width, int height, int paused) {
+void dungeon_draw(const Game *game, int width, int height) {
+  const Room *room = &game->room;
   if (!draw_ortho(width, height, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT, -4, 4))
     return;
   glClearColor(0.033f, 0.030f, 0.078f, 1);
@@ -398,5 +407,5 @@ void dungeon_draw(const Room *room, int width, int height, int paused) {
   for (int i = 0; i < ROOM_SHOTS; i++)
     if (room->shots[i].life)
       shot(&room->shots[i]);
-  hud(room, paused);
+  hud(room, game->paused, game->bindings);
 }

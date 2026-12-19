@@ -35,6 +35,12 @@ static void key(SDL_Scancode code, SDL_Keycode symbol, int down) {
   check(SDL_PushEvent(&event) == 1, SDL_GetError());
 }
 
+static void mouse(Uint8 button, int down) {
+  SDL_Event event = {.button = {.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP,
+                                .button = button, .state = down ? SDL_PRESSED : SDL_RELEASED}};
+  check(SDL_PushEvent(&event) == 1, SDL_GetError());
+}
+
 SDL_AudioDeviceID SDL_OpenAudioDevice(const char *name, int capture, const SDL_AudioSpec *want,
                                       SDL_AudioSpec *got, int flags) {
   check(!output && !capture && want->format == AUDIO_F32SYS && !flags, "expected one float output");
@@ -99,11 +105,11 @@ void SDL_GL_SwapWindow(SDL_Window *window) {
   check(get_error() == GL_NO_ERROR, "OpenGL error swapping buffers");
 
   if (!frame) {
-    key(SDL_SCANCODE_W, SDLK_w, 1);
-    key(SDL_SCANCODE_SPACE, SDLK_SPACE, 1);
-    key(SDL_SCANCODE_SPACE, SDLK_SPACE, 0);
+    key(SDL_SCANCODE_I, SDLK_q, 1); // Bound position wins over layout quit.
+    mouse(SDL_BUTTON_LEFT, 1);
+    mouse(SDL_BUTTON_LEFT, 0);
     key(SDL_SCANCODE_4, SDLK_4, 1);
-    key(SDL_SCANCODE_KP_2, SDLK_KP_2, 1);
+    mouse(SDL_BUTTON_RIGHT, 1);
   }
   // Hold the clock at each checkpoint until real non-silent samples were queued.
   // Block here while the parent publishes, before Titan polls the next marker.
@@ -121,7 +127,7 @@ void SDL_GL_SwapWindow(SDL_Window *window) {
     }
     stage++;
     if (!quitting)
-      key(SDL_SCANCODE_SPACE, SDLK_SPACE, stage % 2);
+      mouse(SDL_BUTTON_LEFT, stage % 2);
     audible = 0;
   }
 }

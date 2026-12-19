@@ -20,6 +20,49 @@ def simulate(inputs, mode="hot", seed=None):
     return [json.loads(line) for line in result.stdout.splitlines()]
 
 
+class LiveBindingTests(unittest.TestCase):
+    def test_bad_config_before_window_or_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, output = Path(tmp)/"bindings", Path(tmp)/"trace"
+            for mode in ("static", "dynamic", "hot"):
+                for game, wrong in (("", "move_up"), ("dungeon/", "thrust")):
+                    exe = f"build/{game}{mode}/titan"
+                    for bad in (f"{wrong} = X", "fire = X\nfire = Y", "fire = X X", "fire = R", "fire = Q",
+                                "fire = M", "fire = F1", "fire = X Y Z", "fire =", "fire X", "fire = X\0Y",
+                                "fire = X #" + " " * 255):
+                        with self.subTest(exe=exe, bad=bad):
+                            path.write_text(bad)
+                            result = subprocess.run([exe, "--play", "--record", output, "--bindings", path],
+                                                    capture_output=True, text=True, timeout=5)
+                            self.assertNotEqual(result.returncode, 0)
+                            self.assertIn(f"{path}:", result.stderr)
+                            self.assertFalse(output.exists())
+            for args in (["--play", "--bindings"], ["--replay", "--bindings", path],
+                         ["--play", "--bindings", path, "--bindings", path]):
+                result = subprocess.run(["build/static/titan", *args], capture_output=True, timeout=5)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"Usage:", result.stderr)
+
+    def test_remapped_round_trip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"controls"
+            path.write_bytes(b"# exchange defaults\r\nmove_down=W\nmove_up = I S\n"
+                             b"fire = SPACE RMB # alternate\npause = TAB MMB")
+            capture = subprocess.check_output(["build/dungeon/static/test/dungeon_game", "--bindings", path],
+                                              timeout=5)
+            steps = [json.loads(line) for line in capture.splitlines()]
+            self.assertEqual(steps[0]["input"]["move_y"], 1)
+            self.assertEqual([s["input"]["pause"] for s in steps], [0, 1, 1, 0, 0, 0])
+            self.assertEqual([s["input"]["fire"] for s in steps], [0, 0, 0, 0, 1, 0])
+            path.unlink()
+            src, dst = Path(tmp)/"room", Path(tmp)/"rerun"
+            header = {"trace": 1001, "hz": 120, "mode": "static", "source": "observed"}
+            src.write_bytes(json.dumps(header).encode() + b"\n" + capture)
+            subprocess.run([sys.executable, "replay.py", "run", src, dst, "--exe", "build/dungeon/static/titan"],
+                           check=True, timeout=5)
+            self.assertEqual(list(replay.records(dst))[1:], steps)
+
+
 class DungeonReplayTests(unittest.TestCase):
     def test_live_round_trip(self):
         # Real live controls (including a high-DPI pointer, catch-up, focus

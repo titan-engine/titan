@@ -32,7 +32,7 @@ static int bind_import(const Image *image, const char *symbol, uint64_t abi, con
 
 // Bump for incompatible changes, even when sizeof(EngineState) is unchanged.
 #ifndef ENGINE_STATE_VERSION
-#define ENGINE_STATE_VERSION 12 // 10 is reserved for the incompatible test image.
+#define ENGINE_STATE_VERSION 13 // 10 is reserved for the incompatible test image.
 #endif
 
 // This prefix stays readable across all engine state versions.
@@ -219,13 +219,15 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv,
   if (!state) {
     int play = argc >= 2 && !strcmp(argv[1], "--play");
     int simulate = argc >= 2 && !strcmp(argv[1], "--replay");
-    const char *record = NULL;
+    const char *record = NULL, *bindings = NULL;
     uint32_t seed = 0;
     int arg = play || simulate ? 2 : 1;
     while (arg + 1 < argc) {
       const char *option = argv[arg], *value = argv[arg+1];
       if (play && !record && !strcmp(option, "--record")) {
         record = value;
+      } else if (play && !bindings && !strcmp(option, "--bindings")) {
+        bindings = value;
       } else if ((play || simulate) && !seed && !strcmp(option, "--seed")) {
         unsigned long long parsed = strtoull(value, NULL, 10);
         if (!parsed || parsed > UINT32_MAX || value[strspn(value, "0123456789")])
@@ -237,7 +239,7 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv,
       arg += 2;
     }
     if (arg != argc) {
-      fprintf(stderr, "Usage: %s [--play [--record FILE] [--seed 1..4294967295] | --replay [--seed N]]\n", argv[0]);
+      fprintf(stderr, "Usage: %s [--play [--bindings FILE] [--record FILE] [--seed 1..4294967295] | --replay [--seed N]]\n", argv[0]);
       return ENGINE_ERROR;
     }
     // Supply a fresh seed only for live play. Games interpret zero on replay.
@@ -251,6 +253,11 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv,
     state = start_engine(seed, engine_fd);
     if (!state) {
       fprintf(stderr, "Engine startup failed.\n");
+      return ENGINE_ERROR;
+    }
+    if (bindings && !game_load_bindings(state->game, bindings)) {
+      fprintf(stderr, "Cannot load game bindings: %s\n", bindings);
+      shutdown_engine(state);
       return ENGINE_ERROR;
     }
     int version = 0;

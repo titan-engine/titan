@@ -2,6 +2,7 @@
 #define TITAN_FLIGHT_H
 
 #include "src/game/game.h"
+#include "src/game/bindings.h"
 #include "src/physics/physics.h"
 #include "src/titan_math.h"
 
@@ -114,12 +115,17 @@ static inline int tractor_reaches(const Flight *f, float distance_sq) {
   return distance_sq < range*range;
 }
 
-GameInput flight_controls(const TitanInput *input);
+enum FlightAction {
+  TURN_LEFT, TURN_RIGHT, THRUST, BRAKE, FIRE,
+  PAUSE, RETRY, NEW_RUN, ADVANCE, UPGRADE_1, UPGRADE_2, UPGRADE_3, UPGRADE_4, FLIGHT_ACTIONS
+};
+extern const Binding flight_defaults[FLIGHT_ACTIONS];
+GameInput flight_controls(const TitanInput *input, const Binding *bindings);
 // Seed zero preserves the original, hand-placed field for v1 recordings.
 void flight_start(Flight *flight, uint32_t seed, int sector);
 FlightEvents flight_update(Flight *flight, const GameInput *input, float dt);
 void flight_sound(AudioMixer *mixer, const Flight *flight, FlightEvents events);
 void flight_record(GameTrace *trace, const GameInput *input, const Flight *flight, FlightEvents events);
-void flight_draw(const Flight *flight, int width, int height);
+void flight_draw(const Flight *flight, const Binding *bindings, int width, int height);
 
 #endif

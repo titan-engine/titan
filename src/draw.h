@@ -123,6 +123,12 @@ static inline void draw_text(float x, float y, float size, unsigned color, const
   glEnd();
 }
 
+// Keep variable-length prompts inside their HUD panel.
+static inline float draw_text_fit(float size, float width, const char *s) {
+  float actual = draw_text_width(size, s);
+  return actual > width ? size * width / actual : size;
+}
+
 static inline void draw_text_centered(float x, float y, float size, unsigned color, const char *s) {
   draw_text(x - 0.5f*draw_text_width(size, s), y, size, color, s);
 }

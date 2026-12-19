@@ -26,7 +26,7 @@ static void push(SDL_Event event) {
   check(SDL_PushEvent(&event) == 1, "could not inject input");
 }
 
-// Move the pointer while W is held, on a frame without a simulation step.
+// Move the pointer while I is held, on a frame without a simulation step.
 Uint64 SDL_GetPerformanceCounter(void) {
   return (frame == 2 ? 1 : frame) * SDL_GetPerformanceFrequency() / 60;
 }
@@ -58,7 +58,7 @@ int SDL_QueueAudio(SDL_AudioDeviceID device, const void *data, Uint32 bytes) {
 }
 
 // Follow the lower edge of the player's blue halo along the center column.
-// A reset or lost W press would put it back at spawn or stop its advance.
+// A reset or lost I press would put it back at spawn or stop its advance.
 static void check_player(int w, int h, float scale) {
   int rows = 6 * scale;
   unsigned char pixels[rows][4];
@@ -68,7 +68,7 @@ static void check_player(int w, int h, float scale) {
     y++;
   static float previous = -6;
   float height = (y - rows) / scale;
-  check(y < rows && height > previous + 0.3f, "player not advancing with W held");
+  check(y < rows && height > previous + 0.3f, "player not advancing with I held");
   previous = height;
 }
 
@@ -108,8 +108,8 @@ void SDL_GL_SwapWindow(SDL_Window *window) {
     // Initialize the keyboard member, not just the union's type: nonzero
     // repeat would silently discard the simulated press.
     SDL_Event key = {.key = {.type = SDL_KEYDOWN, .state = SDL_PRESSED,
-                             .keysym = {.scancode = frame ? SDL_SCANCODE_P : SDL_SCANCODE_W,
-                                        .sym = frame ? SDLK_p : SDLK_w}}};
+                             .keysym = {.scancode = frame ? SDL_SCANCODE_E : SDL_SCANCODE_I,
+                                        .sym = frame ? SDLK_p : SDLK_z}}};
     push(key);
     if (frame) {
       key.key.type = SDL_KEYUP;
@@ -117,7 +117,7 @@ void SDL_GL_SwapWindow(SDL_Window *window) {
       push(key);
     }
   } else if (frame == FIRE_FRAME) {
-    push((SDL_Event){.button = {.type = SDL_MOUSEBUTTONDOWN, .button = SDL_BUTTON_LEFT, .state = SDL_PRESSED}});
+    push((SDL_Event){.button = {.type = SDL_MOUSEBUTTONDOWN, .button = SDL_BUTTON_RIGHT, .state = SDL_PRESSED}});
   } else if (checkpoint) {
     if (!audible)
       return;
