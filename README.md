@@ -194,7 +194,7 @@ Ninja regenerates its graph when the generator changes and tracks C headers thro
 
 [GitHub Actions](.github/workflows/ci.yml) runs `ninja check` on macOS (Apple Clang) and Linux x86-64 and ARM64 (GCC, Clang and TinyCC) for pull requests and pushes to `main`. These jobs check static, dynamic and hot builds, including reload and rollback. GCC and Clang use LTO for static builds. TinyCC runs without LTO. Linux also runs Clang debug builds with AddressSanitizer and UndefinedBehaviorSanitizer.
 
-A Linux-only job exercises the window, audio device and hot swaps together. Run `python3 -m misc.check_window` locally. This [offscreen Linux smoke test](tests/window.md) uses a private build and doesn't touch a live game.
+CI also runs both games with OpenGL, dummy audio and live swaps in hidden Cocoa windows on macOS and offscreen on Linux. Run `python3 -m misc.check_window` locally. The [window smoke test](tests/window.md) uses a private build and doesn't touch a live game.
 
 To reproduce the sanitizer checks on Linux with Clang or GCC (`--sanitize` is disabled on macOS because Homebrew's SDL2 compatibility library can show a startup error dialog under ASan):
 
