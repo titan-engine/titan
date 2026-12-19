@@ -90,9 +90,8 @@ static inline float draw_text_width(float size, const char *s) {
   return n ? ((n-1)*DRAW_GLYPH_ADVANCE + DRAW_GLYPH_WIDTH) * size : 0;
 }
 
-// Top-left origin, Y up, size per pixel. Each byte gets one cell; spaces
-// and unsupported bytes have blank glyphs. Low bit is the top of a column.
-static inline void draw_text(float x, float y, float size, unsigned color, const char *s) {
+// Spaces and unsupported bytes are blank. Low bit is the top of a column.
+static inline const unsigned char *draw_glyph(unsigned char c) {
   static const unsigned char glyphs[UCHAR_MAX+1][DRAW_GLYPH_WIDTH] = {
     ['A'] = {126,9,9,9,126},    ['B'] = {127,73,73,73,54},  ['C'] = {62,65,65,65,34},
     ['D'] = {127,65,65,34,28},  ['E'] = {127,73,73,73,65},  ['F'] = {127,9,9,9,1},
@@ -109,10 +108,15 @@ static inline void draw_text(float x, float y, float size, unsigned color, const
     ['9'] = {6,73,73,73,62},    ['/'] = {64,32,8,2,1},      ['-'] = {8,8,8,8,8},
     ['.'] = {0,0,96,96,0},      ['+'] = {8,8,62,8,8},        ['%'] = {67,35,8,98,97},
   };
+  return glyphs[c];
+}
+
+// Top-left origin, Y up, size per pixel. Each byte gets one cell.
+static inline void draw_text(float x, float y, float size, unsigned color, const char *s) {
   draw_tint(color, 1);
   glBegin(GL_QUADS);
   for (; *s; s++, x += size*DRAW_GLYPH_ADVANCE) {
-    const unsigned char *glyph = glyphs[(unsigned char)*s];
+    const unsigned char *glyph = draw_glyph((unsigned char)*s);
     for (int i = 0; i < DRAW_GLYPH_WIDTH; i++) {
       for (int j = 0; j < 7; j++) {
         if (glyph[i] & (1 << j))

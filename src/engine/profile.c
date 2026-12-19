@@ -4,6 +4,7 @@
 #include "src/audio/audio.h"
 #include "src/draw.h"
 #include <SDL2/SDL_timer.h>
+#include <ctype.h>
 #include <stdio.h>
 
 double profile_ms(void) {
@@ -40,11 +41,40 @@ static void metric(int x, int y, const char *label, double value, const char *fo
   right(x+166, y, WHITE, text);
 }
 
+#ifdef TITAN_HOT
+static void rejection(const ReloadError *error) {
+  static const struct { const char *reason; int restart; } details[] = {
+    [RELOAD_OPEN]     = {"OPEN FAILED", 0},
+    [RELOAD_STAT]     = {"FILE CHECK FAILED", 0},
+    [RELOAD_STALE]    = {"STALE MANIFEST", 0},
+    [RELOAD_LOAD]     = {"LOAD FAILED", 0},
+    [RELOAD_QUERY]    = {"MISSING API", 0},
+    [RELOAD_API]      = {"API MISMATCH", 1},
+    [RELOAD_STATE]    = {"STATE MISMATCH", 1},
+    [RELOAD_IMPORTS]  = {"IMPORT MISMATCH", 1},
+    [RELOAD_REGISTRY] = {"REGISTRY MISMATCH", 1},
+  };
+  char text[48];
+  unsigned code = error->reason;
+  // A newer candidate may have reported a reason this engine doesn't know.
+  if (code >= sizeof(details)/sizeof(details[0]))
+    code = RELOAD_LOAD;
+  snprintf(text, sizeof(text), "%s - %s", error->module, details[code].reason);
+  for (char *c = text; *c; c++)
+    *c = toupper((unsigned char)*c);
+  draw_tint(0x274159, 1);
+  draw_rect(16, -342, 360, 2);
+  draw_text(16, -352, 2, RED, text);
+  draw_text(16, -378, 2, GOLD, details[code].restart ? "RESTART TITAN" : "REBUILD TO RETRY");
+}
+#endif
+
 void profile_draw(const Profile *p, int width, int height, int audio, int muted) {
 #ifdef TITAN_HOT
   const char *mode = "HOT";
-  unsigned accent = p->rejected ? RED : p->attempts ? 0x54f3b4 : CYAN;
-  int height_px = 338;
+  int rejected = p->error.reason != RELOAD_OK;
+  unsigned accent = rejected ? RED : p->attempts ? 0x54f3b4 : CYAN;
+  int height_px = rejected ? 406 : 338;
 #else
 #ifdef TITAN_DYNAMIC
   const char *mode = "DYNAMIC";
@@ -64,7 +94,7 @@ void profile_draw(const Profile *p, int width, int height, int audio, int muted)
   glPushMatrix();
   glLoadIdentity();
   float scale = width/1280.0f < height/800.0f ? width/1280.0f : height/800.0f;
-  if (scale < 1 && width >= 820 && height >= 420)
+  if (scale < 1 && width >= 820 && height >= height_px + 82)
     scale = 1;
   glOrtho(0, width/scale, -height/scale, 0, -1, 1);
   glMatrixMode(GL_MODELVIEW);
@@ -128,10 +158,12 @@ void profile_draw(const Profile *p, int width, int height, int audio, int muted)
   metric(210, 264, "GAME", p->generation[1], "%.0f");
   metric(16, 290, "PHYSICS", p->generation[2], "%.0f");
   metric(210, 290, "AUDIO", p->generation[3], "%.0f");
-  snprintf(text, sizeof(text), "%s %.2f MS", p->rejected ? "FAILED" : "RELOAD", p->reload_ms);
+  snprintf(text, sizeof(text), "%s %.2f MS", rejected ? "FAILED" : "RELOAD", p->reload_ms);
   draw_text(16, -316, 2, accent, p->attempts ? text : "NO RELOAD");
   snprintf(text, sizeof(text), "REJECT %u", p->failures);
   right(376, 316, p->failures ? RED : DIM, text);
+  if (rejected)
+    rejection(&p->error);
 #endif
   glPopMatrix();
   glMatrixMode(GL_PROJECTION);

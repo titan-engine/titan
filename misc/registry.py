@@ -20,20 +20,24 @@ def generate(graph):
         contract = f"(({contract} * UINT64_C(1099511628211)) ^ {abi})"
         includes.append(f'#include "{name}_api.h"')
         slots.append(f"  Image {name}_image;\n  {prefix}_api {name};")
-        checks = [f"!{prefix}_valid(&api)",
-                  f"(live->handle && api.state_version != modules->{name}.state_version)"]
+        checks = [(f"!{prefix}_valid(&api)", "RELOAD_API"),
+                  (f"live->handle && api.state_version != modules->{name}.state_version", "RELOAD_STATE")]
         for dep in graph[name]:
             # Bind to persistent slot addresses, never to temporary candidate tables.
-            checks.append(f'!bind_import(&next, "titan_{dep}_bind", TITAN_{dep.upper()}_ABI, &modules->{dep})')
-        incompatible = " ||\n      ".join(checks)
-        stages.append(f'''static enum ImageResult stage_{name}(Modules *modules, Modules *pending, int manifest) {{
+            bind = f'bind_import(&next, "titan_{dep}_bind", TITAN_{dep.upper()}_ABI, &modules->{dep})'
+            checks.append((f"!{bind}", "RELOAD_IMPORTS"))
+        validate = "\n  else ".join(f"if ({test})\n    reason = {why};" for test, why in checks)
+        stages.append(f'''static enum ImageResult stage_{name}(Modules *modules, Modules *pending, int manifest, ReloadError *error) {{
   Image *live = &modules->{name}_image;
   Image next;
   {prefix}_api api = {{0}};
-  enum ImageResult result = image_open(&next, live, "{name}", {abi}, sizeof(api), &api, manifest);
+  enum ImageResult result = image_open(&next, live, "{name}", {abi}, sizeof(api), &api, manifest, error);
   if (result != IMAGE_READY)
     return result;
-  if ({incompatible}) {{
+  enum ReloadReason reason = RELOAD_OK;
+  {validate}
+  if (reason != RELOAD_OK) {{
+    reload_error(error, "{name}", reason);
     fprintf(stderr, "{name}: incompatible API, state version or imports.\\n");
     image_close(&next);
     return IMAGE_FAILED;
@@ -44,7 +48,7 @@ def generate(graph):
 }}
 ''')
         reloads.append(f'''  if (!name || !strcmp(name, "{name}")) {{
-    enum ImageResult status = stage_{name}(modules, &pending, manifest);
+    enum ImageResult status = stage_{name}(modules, &pending, manifest, error);
     if (status == IMAGE_FAILED)
       goto reject;
     if (name || status == IMAGE_READY)
@@ -54,7 +58,7 @@ def generate(graph):
     modules->{name} = pending.{name};
     image_commit(&modules->{name}_image, pending.{name}_image);
   }}''')
-        startup.append(f'modules_reload(modules, "{name}", manifest) == IMAGE_READY')
+        startup.append(f'modules_reload(modules, "{name}", manifest, NULL) == IMAGE_READY')
         shutdown.append(f"  image_close(&modules->{name}_image);")
 
     bindings = [f"titan_{dep}_bind(TITAN_{dep.upper()}_ABI, &modules->{dep})"
@@ -64,7 +68,7 @@ def generate(graph):
         f"#define TITAN_REGISTRY_ABI {contract}", "", "typedef struct {", *slots, "} Modules;", "",
         *stages, "static void modules_close(Modules *modules) {", *reversed(shutdown), "}", "",
         "// A NULL name stages the whole publication before changing any live slot.",
-        "static enum ImageResult modules_reload(Modules *modules, const char *name, int manifest) {",
+        "static enum ImageResult modules_reload(Modules *modules, const char *name, int manifest, ReloadError *error) {",
         "  Modules pending = {0};",
         "  enum ImageResult result = name ? IMAGE_FAILED : IMAGE_UNCHANGED;",
         *reloads, *commits, "  return result;", "reject:", "  modules_close(&pending);",

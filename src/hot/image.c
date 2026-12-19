@@ -173,8 +173,15 @@ static void *load_generation(const char *name, int fd) {
   return handle;
 }
 
+void reload_error(ReloadError *error, const char *name, enum ReloadReason reason) {
+  if (error) {
+    snprintf(error->module, sizeof(error->module), "%s", name);
+    error->reason = reason;
+  }
+}
+
 enum ImageResult image_open(Image *next, const Image *live, const char *name,
-                            uint64_t abi, size_t size, void *table, int manifest) {
+                            uint64_t abi, size_t size, void *table, int manifest, ReloadError *error) {
   // Pin the exact inode before checking it. A later link may already have
   // replaced a sibling, even if the next build hasn't published a marker.
   char filename[PATH_MAX];
@@ -182,9 +189,11 @@ enum ImageResult image_open(Image *next, const Image *live, const char *name,
   int fd = open_sibling(filename);
   if (fd < 0) {
     perror(filename);
+    reload_error(error, name, RELOAD_OPEN);
     return IMAGE_FAILED;
   }
   if (!check_publication(manifest, name, fd)) {
+    reload_error(error, name, RELOAD_STALE);
     close(fd);
     return IMAGE_FAILED;
   }
@@ -192,6 +201,8 @@ enum ImageResult image_open(Image *next, const Image *live, const char *name,
     // Don't let dlopen cache a second path as an alias of the live image.
     int same = same_file(live->fd, fd);
     if (same != 0) {
+      if (same < 0)
+        reload_error(error, name, RELOAD_STAT);
       close(fd);
       return same > 0 ? IMAGE_UNCHANGED : IMAGE_FAILED;
     }
@@ -199,6 +210,7 @@ enum ImageResult image_open(Image *next, const Image *live, const char *name,
 
   void *handle = load_generation(name, fd);
   if (!handle) {
+    reload_error(error, name, RELOAD_LOAD);
     close(fd);
     return IMAGE_FAILED;
   }
@@ -210,6 +222,7 @@ enum ImageResult image_open(Image *next, const Image *live, const char *name,
   if (query && query(abi, size, table))
     return IMAGE_READY;
   fprintf(stderr, "%s: %s\n", name, query ? "incompatible API" : dlerror());
+  reload_error(error, name, query ? RELOAD_API : RELOAD_QUERY);
   image_close(next);
   return IMAGE_FAILED;
 }
