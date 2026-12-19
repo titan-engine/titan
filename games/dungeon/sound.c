@@ -43,6 +43,13 @@ void dungeon_sound(AudioMixer *audio, const Room *room, RoomEvents events) {
     audio_play(audio, &(AudioTone){360, 65, 0.24f, .gain=0.32f, .noise=0.55f});
     audio_play(audio, &(AudioTone){103, 38, 0.45f, .gain=0.28f, .delay=0.08f});
   }
+  if (events.healed)
+    bell(audio, 988, 0);
+  if (events.offered) {
+    bell(audio, 659, 0);
+    bell(audio, 784, 0.12f);
+    bell(audio, 988, 0.24f);
+  }
   if (events.opened) {
     bell(audio, 587, 0);
     bell(audio, 880, 0.15f);

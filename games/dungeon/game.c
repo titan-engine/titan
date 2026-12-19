@@ -14,12 +14,11 @@ const char *game_title(void) {
 }
 
 Game *game_create(const TitanAllocator *allocator, uint32_t seed) {
-  (void)seed;
   Game *game = allocator->allocate(sizeof(*game));
   if (!game)
     return NULL;
   *game = (Game){0};
-  room_start(&game->room);
+  room_start(&game->room, seed);
   return game;
 }
 
@@ -38,15 +37,21 @@ typedef struct {
 } DungeonInput;
 
 static void record(GameTrace *trace, const DungeonInput *input, const Game *game, int was_paused, RoomEvents e) {
-  static const char phases[][sizeof("fight")] = {"fight", "clear", "won", "lost"};
+  static const char phases[][sizeof("reward")] = {"fight", "reward", "clear", "won", "lost"};
+  // ARM64 TinyCC misrelocates static string pointers in shared builds.
+  static const char rewards[][sizeof("multishot")] = {"none", "piercing", "multishot", "lifesteal"};
   FILE *out = trace->file;
   const RoomInput *c = &input->room;
   const Room *r = &game->room;
   // Nine significant digits round-trip the unnormalized binary32 aim vector.
   fprintf(out, "{\"tick\":%" PRIu64 ",\"input\":{\"move_x\":%d,\"move_y\":%d,\"fire\":%d,\"pause\":%d,"
-               "\"restart\":%d,\"focus_lost\":%d,\"aim_x\":%.8e,\"aim_y\":%.8e},",
-          trace->tick, (int)c->move.x, (int)c->move.y, c->fire, input->pause, c->restart, input->focus_lost,
-          c->aim.x, c->aim.y);
+               "\"restart\":%d,\"focus_lost\":%d,",
+          trace->tick, (int)c->move.x, (int)c->move.y, c->fire, input->pause, c->restart, input->focus_lost);
+  if (r->seed)
+    fprintf(out, "\"reward\":%d,", c->reward);
+  fprintf(out, "\"aim_x\":%.8e,\"aim_y\":%.8e},", c->aim.x, c->aim.y);
+  if (r->seed)
+    fprintf(out, "\"encounter\":%d,\"reward\":\"%s\",", r->encounter, rewards[r->reward]);
   fprintf(out, "\"phase\":\"%s\",\"room_tick\":%u,\"hp\":%d,\"x\":%.9g,\"y\":%.9g,\"aim\":[%.9g,%.9g],\"events\":[",
           game->paused ? "paused" : phases[r->phase], r->tick, r->hp, r->player.x, r->player.y, r->aim.x, r->aim.y);
   const char *sep = "";
@@ -69,7 +74,12 @@ static void record(GameTrace *trace, const DungeonInput *input, const Game *game
       sep = ",";
     }
   }
+  if (e.picked) {
+    fprintf(out, "%s{\"kind\":\"picked\",\"reward\":\"%s\"}", sep, rewards[r->reward]);
+    sep = ",";
+  }
   const struct { int occurred; const char *kind; } events[] = {
+    {e.healed, "healed"}, {e.offered, "offered"}, {e.advanced, "advanced"},
     {e.hurt, "hurt"}, {e.opened, "opened"}, {e.won, "won"}, {e.lost, "lost"}, {e.restarted, "restart"},
   };
   for (size_t i = 0; i < sizeof(events)/sizeof(events[0]); i++) {
@@ -106,7 +116,10 @@ void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer 
   (void)dt;
   DungeonInput controls = {.focus_lost = input->focus_lost};
   for (int i = 0; i < input->symbol_count; i++) {
-    switch (input->symbols[i]) {
+    int key = input->symbols[i];
+    switch (key) {
+    case TK_1: case TK_2: case TK_3: controls.room.reward = key - TK_1 + 1; break;
+    case TK_KP_1: case TK_KP_2: case TK_KP_3: controls.room.reward = key - TK_KP_1 + 1; break;
     case TK_ESCAPE: case TK_P: controls.pause = 1; break;
     case TK_R: controls.room.restart = 1; break;
     }
@@ -116,12 +129,14 @@ void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer 
   const TitanButton *fire = &input->mouse[MOUSE_LEFT];
   if (!fire->held || fire->released)
     game->wait_for_release = 0;
-  if (controls.focus_lost || controls.pause || controls.room.restart) {
+  if (controls.focus_lost || controls.pause || controls.room.restart || game->room.phase == ROOM_REWARD) {
     game->wait_for_release = fire->held;
   } else if (!game->paused) {
     const TitanButton *keys = input->keys;
     controls.room.move = v2(keys[TK_D].held - keys[TK_A].held, keys[TK_W].held - keys[TK_S].held);
-    if (input->mouse_inside) {
+    if (game->room.phase != ROOM_FIGHT) {
+      game->wait_for_release = fire->held;
+    } else if (input->mouse_inside) {
       Vec2 pixel = v2(input->mouse_x, input->mouse_y);
       Vec2 cursor = viewport_world(input->width, input->height, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT, pixel);
       controls.room.aim = v2_sub(cursor, game->room.player);
@@ -132,24 +147,25 @@ void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer 
 }
 
 int game_trace_format(const Game *game, uint32_t *seed) {
-  (void)game;
-  *seed = 0;
-  return 1001; // Dungeon v1, fixed room.
+  *seed = game->room.seed;
+  return *seed ? 1008 : 1001;
 }
 
 int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
   (void)dt;
   // A game tag prevents even all-zero controls from being read as a flight.
-  if (strncmp(line, "D1 ", 3))
+  if (strncmp(line, game->room.seed ? "D8 " : "D1 ", 3))
     return 0;
   line += 3;
   DungeonInput input = {0};
   int x, y;
-  int *fields[] = {&x, &y, &input.room.fire, &input.pause, &input.room.restart, &input.focus_lost};
+  int *fields[] = {&x, &y, &input.room.fire, &input.pause, &input.room.restart, &input.focus_lost, &input.room.reward};
+  size_t count = sizeof(fields)/sizeof(fields[0]) - !game->room.seed; // D1 has no reward key.
   char *end;
-  for (size_t i = 0; i < sizeof(fields)/sizeof(fields[0]); i++) {
+  for (size_t i = 0; i < count; i++) {
     long value = strtol(line, &end, 10);
-    if (end == line || *end != ' ' || value < (i < 2 ? -1 : 0) || value > 1)
+    int max = fields[i] == &input.room.reward ? ROOM_LIFESTEAL : 1;
+    if (end == line || *end != ' ' || value < (i < 2 ? -1 : 0) || value > max)
       return 0;
     *fields[i] = (int)value;
     line = end + 1;

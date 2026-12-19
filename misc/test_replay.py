@@ -27,7 +27,7 @@ class DungeonReplayTests(unittest.TestCase):
         capture = subprocess.check_output(["build/dungeon/static/test/dungeon_game", "--record"], timeout=5)
         steps = [json.loads(line) for line in capture.splitlines()]
         self.assertEqual(steps[0]["input"], dict(move_x=-1, move_y=1, fire=1, pause=0, restart=0,
-                                                 focus_lost=0, aim_x=4, aim_y=0))
+                                                 focus_lost=0, reward=0, aim_x=4, aim_y=0))
         self.assertEqual(steps[1]["input"]["fire"], 0)
         focus = next(i for i, s in enumerate(steps) if s["input"]["focus_lost"])
         self.assertEqual([s["phase"] for s in steps[focus:focus+3]], ["paused", "paused", "fight"])
@@ -38,9 +38,14 @@ class DungeonReplayTests(unittest.TestCase):
         for retry in retries:
             self.assertEqual(retry["room_tick"], 0)
             self.assertFalse(steps[retry["tick"]]["input"]["fire"])
-        self.assertEqual(steps[-1]["input"]["aim_y"], 0)  # Outside the window.
+        self.assertEqual(steps[retries[-1]["tick"] + 1]["input"]["aim_y"], 0)  # Outside the window.
+        kinds = [e for s in steps for e in s["events"]]
+        self.assertIn({"kind": "offered"}, kinds)
+        self.assertIn({"kind": "picked", "reward": "multishot"}, kinds)
+        self.assertIn({"kind": "advanced"}, kinds)
+        self.assertEqual((steps[-1]["encounter"], steps[-1]["reward"]), (2, "multishot"))
 
-        header = {"trace": 1001, "hz": 120, "mode": "hot", "source": "observed"}
+        header = {"trace": 1008, "seed": 42, "hz": 120, "mode": "hot", "source": "observed"}
         original = [header, {"tick": 0, "build": {"game": "first"}}, {**steps[0], "hp": -1, "x": 999},
                     {"tick": 1, "build": {"game": "second"}}, *steps[1:]]
         cli = [sys.executable, "replay.py"]
@@ -78,6 +83,32 @@ class DungeonReplayTests(unittest.TestCase):
                                 self.assertAlmostEqual(actual["aim"][axis], expected["aim"][axis], places=6)
                             actual = {**actual, "aim": expected["aim"]}
                         self.assertEqual(actual, expected)
+
+            # The same first encounter and northward exit on 1001 still win
+            # immediately, even when re-recorded by the new executable.
+            classic = {"trace": 1001, "hz": 120}
+            for row in steps:
+                del row["input"]["reward"]
+            src.write_text("".join(json.dumps(r) + "\n" for r in [classic, *steps]))
+            dst = Path(tmp)/"classic"
+            subprocess.run([*cli, "run", src, dst], check=True, timeout=5)
+            start, *rows = replay.records(dst)
+            self.assertEqual(start["trace"], 1001)
+            self.assertEqual(rows[-1]["phase"], "won")
+
+    def test_reward_controls(self):
+        idle = "D8 0 0 0 0 0 0 0 0 0\n"
+        header, row = simulate(idle, "dungeon/static", 42)
+        for bad in ("D8 0 0 0 0 0 0 4 0 0\n", "D8 0 0 0 0 0 0 -1 0 0\n", "D1 0 0 0 0 0 0 0 0\n"):
+            with self.assertRaises(subprocess.CalledProcessError):
+                simulate(bad, "dungeon/static", 42)
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)/"room"
+            for value in (True, -1, 4):
+                row["input"]["reward"] = value
+                src.write_text(json.dumps(header) + "\n" + json.dumps(row) + "\n")
+                with self.assertRaisesRegex(ValueError, "invalid input"):
+                    list(replay.records(src))
 
     def test_combat_events(self):
         # Shoot the western hound, then stand still through a sentry attack.

@@ -12,9 +12,10 @@ static Vec2 unit(Vec2 v) {
   return unit_from_length(v, v2_len(v));
 }
 
-void room_start(Room *r) {
+static void enter(Room *r, uint32_t seed, int encounter, int hp, enum RoomReward reward) {
   *r = (Room){
-    .phase = ROOM_FIGHT, .player = {0, -5}, .aim = {0, 1}, .hp = ROOM_HEALTH,
+    .seed = seed, .encounter = encounter, .hp = hp, .reward = reward,
+    .phase = ROOM_FIGHT, .player = {0, -5}, .aim = {0, 1},
     .enemies = {
       {.pos={-9, -2}, .kind=ROOM_HOUND, .hp=3},
       {.pos={ 9, -2}, .kind=ROOM_HOUND, .hp=3},
@@ -24,8 +25,21 @@ void room_start(Room *r) {
       {.pos={ 9,  5}, .kind=ROOM_SENTRY, .hp=6, .cooldown=210},
     },
   };
+  if (encounter == 2) {
+    // Two ranks of hounds give piercing a clean line from spawn.
+    r->enemies[0].pos = v2(-1, 0);
+    r->enemies[1].pos = v2(1, 0);
+    if (seed & 1) {
+      r->enemies[4].cooldown = 210;
+      r->enemies[5].cooldown = 120;
+    }
+  }
   for (int i = 0; i < ROOM_ENEMIES; i++)
     r->enemies[i].aim = unit(v2_sub(r->player, r->enemies[i].pos));
+}
+
+void room_start(Room *r, uint32_t seed) {
+  enter(r, seed, 1, ROOM_HEALTH, ROOM_NONE);
 }
 
 // Slide along walls and round pillars rather than stopping both axes.
@@ -71,8 +85,7 @@ static void chase(Room *r, RoomEnemy *hound) {
 }
 
 static void shoot(Room *r, Vec2 pos, Vec2 dir, int hostile) {
-  // At most 16 player shots (two seconds) and three volleys per sentry
-  // (five seconds) can coexist, even before accounting for wall impacts.
+  // Up to 16 triple casts plus three triple volleys per sentry.
   for (int i = 0; i < ROOM_SHOTS; i++) {
     if (r->shots[i].life)
       continue;
@@ -119,14 +132,24 @@ static void advance_shots(Room *r, RoomEvents *e, int hostile) {
     } else {
       for (int j = 0; j < ROOM_ENEMIES; j++) {
         RoomEnemy *enemy = &r->enemies[j];
-        if (!enemy->hp || !v2_in_circle(s->pos, enemy->pos, ROOM_ENEMY_RADIUS + ROOM_SHOT_RADIUS))
+        unsigned bit = 1u << j;
+        if (!enemy->hp || (s->hit_mask & bit) ||
+            !v2_in_circle(s->pos, enemy->pos, ROOM_ENEMY_RADIUS + ROOM_SHOT_RADIUS))
           continue;
-        e->hits |= 1u << j;
+        e->hits |= bit;
         enemy->flash = 10;
-        if (--enemy->hp == 0)
-          e->kills |= 1u << j;
-        s->life = 0;
-        break;
+        if (--enemy->hp == 0) {
+          e->kills |= bit;
+          if (r->reward == ROOM_LIFESTEAL && r->hp < ROOM_HEALTH) {
+            r->hp++;
+            e->healed++;
+          }
+        }
+        if (r->reward != ROOM_PIERCING) {
+          s->life = 0;
+          break;
+        }
+        s->hit_mask |= bit;
       }
     }
   }
@@ -163,12 +186,21 @@ static void attack(Room *r, RoomEvents *e) {
 RoomEvents room_step(Room *r, const RoomInput *input) {
   RoomEvents e = {0};
   if (input->restart) {
-    room_start(r);
+    room_start(r, r->seed);
     e.restarted = 1;
     return e;
   }
   if (r->phase == ROOM_WON || r->phase == ROOM_LOST)
     return e;
+
+  if (r->phase == ROOM_REWARD) {
+    if (input->reward >= ROOM_PIERCING && input->reward <= ROOM_LIFESTEAL) {
+      r->reward = input->reward;
+      r->phase = ROOM_CLEAR;
+      e.picked = e.opened = 1;
+    }
+    return e;
+  }
 
   r->tick++;
   if (r->invulnerable) r->invulnerable--;
@@ -180,11 +212,17 @@ RoomEvents room_step(Room *r, const RoomInput *input) {
   if (v2_len_sq(input->aim) > 0)
     r->aim = unit(input->aim);
 
+  int has_next = r->seed && r->encounter == 1;
   if (r->phase == ROOM_CLEAR) {
     if (move.y > 0 && r->player.y >= ROOM_Y - ROOM_PLAYER_RADIUS &&
         fabsf(r->player.x) <= ROOM_DOOR_X - ROOM_PLAYER_RADIUS) {
-      r->phase = ROOM_WON;
-      e.won = 1;
+      if (has_next) {
+        enter(r, r->seed, r->encounter + 1, r->hp, r->reward);
+        e.advanced = 1;
+      } else {
+        r->phase = ROOM_WON;
+        e.won = 1;
+      }
     }
     return e;
   }
@@ -193,6 +231,11 @@ RoomEvents room_step(Room *r, const RoomInput *input) {
     if (r->enemies[i].flash) r->enemies[i].flash--;
   if (input->fire && !r->cooldown) {
     shoot(r, r->player, r->aim, 0);
+    if (r->reward == ROOM_MULTISHOT) {
+      Vec2 side = v2(-r->aim.y, r->aim.x);
+      for (int i = -1; i <= 1; i += 2)
+        shoot(r, r->player, unit(v2_add_scaled(r->aim, side, i*0.22f)), 0);
+    }
     r->cooldown = ROOM_FIRE_TICKS;
     e.fired = 1;
   }
@@ -204,8 +247,13 @@ RoomEvents room_step(Room *r, const RoomInput *input) {
     alive += r->enemies[i].hp > 0;
   if (!alive) {
     memset(r->shots, 0, sizeof(r->shots));
-    r->phase = ROOM_CLEAR;
-    e.opened = 1;
+    if (has_next) {
+      r->phase = ROOM_REWARD;
+      e.offered = 1;
+    } else {
+      r->phase = ROOM_CLEAR;
+      e.opened = 1;
+    }
   } else {
     attack(r, &e);
     if (!r->hp) {
