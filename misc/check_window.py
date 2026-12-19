@@ -23,9 +23,10 @@ def build(work):
     shutil.copy(ROOT / "configure.py", work)
     cc = os.environ.get("CC", "cc")
     subprocess.run([sys.executable, "configure.py", "--cc", cc], cwd=work, check=True, timeout=30)
-    subprocess.run(["ninja", "--quiet", "hot", "dungeon-hot", "build/hot/test/audio_schema.so"],
+    subprocess.run(["ninja", "--quiet", "hot", "dungeon-hot", "build/hot/test/audio_schema.so",
+                    "build/hot/test/schema.so"],
                    cwd=work, check=True, timeout=120)
-    subprocess.run([cc, "-Wall", "-Wextra", "-shared", "-fPIC", ROOT / "tests/window.c",
+    subprocess.run([cc, "-Wall", "-Wextra", "-shared", "-fPIC", "-I.", ROOT / "tests/window.c",
                     "-o", "probe.so", "-ldl", "-lm"], cwd=work, check=True, timeout=30)
     subprocess.run([cc, "-Wall", "-Wextra", "-shared", "-fPIC", "-I.", ROOT / "tests/dungeon_cursor.c",
                     "-o", "cursor.so", "-ldl", "-lGL", "-lm"], cwd=work, check=True, timeout=30)
@@ -37,14 +38,9 @@ def play(work, video, *, dungeon=False):
     probe = "./cursor.so" if dungeon else "./probe.so"
     env = dict(os.environ, LD_PRELOAD=probe, SDL_VIDEODRIVER=video, SDL_AUDIODRIVER="dummy")
     command = [hot / "titan", "--play"]
-    bad = {"audio": work / "build/hot/test/audio_schema.so"}
-    if dungeon:
-        swaps = [{"game": libraries["game"]}, {"engine": libraries["engine"]}]
-        # The second engine must not go live until we repair the audio image.
-        bad["engine"] = libraries["engine"]
-    else:
+    bad_audio = work / "build/hot/test/audio_schema.so"
+    if not dungeon:
         command.extend(["--record", "run.jsonl", "--seed", "42"])
-        swaps = [libraries]
     shutil.copy(libraries["audio"], work / "good.so")
     with (work / "game.log").open("w+") as log, subprocess.Popen(
             command, cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -62,18 +58,40 @@ def play(work, video, *, dungeon=False):
             if live != expected:
                 sys.exit(f"{hot}: expected live image inodes {expected}, got {live}")
 
+        def replace(name, source):
+            shutil.copy(source, work / "candidate")
+            (work / "candidate").replace(libraries[name])
+
+        def swap(replacements, *, reject=False, overtake=None):
+            nonlocal expected
+            for name, source in replacements.items():
+                replace(name, source)
+            publish(hot / "titan.ready", libraries.values())
+            if overtake:
+                replace("engine", overtake)
+            if not reject:
+                expected = {p.stat().st_ino for p in libraries.values()}
+            game.stdin.write(b"r")
+            checkpoint(expected)
+
         try:
             expected = {p.stat().st_ino for p in libraries.values()}
             checkpoint(expected)
-            for replacements in (*swaps, bad, {"audio": work / "good.so"}):
-                for name, source in replacements.items():
-                    shutil.copy(source, work / "candidate")
-                    (work / "candidate").replace(libraries[name])
-                publish(hot / "titan.ready", libraries.values())
-                if replacements is not bad:
-                    expected = {p.stat().st_ino for p in libraries.values()}
-                game.stdin.write(b"r")
-                checkpoint(expected)
+            if dungeon:
+                swap({"game": libraries["game"]})
+                swap({"engine": libraries["engine"]})
+                swap({"engine": libraries["engine"], "audio": bad_audio}, reject=True)
+            else:
+                swap(libraries)
+                swap({"audio": bad_audio}, reject=True)
+                swap({"audio": work / "good.so"})
+                # Reject in candidate resume, then in the bootstrap, then in a
+                # candidate's child. Repairing only audio must commit both.
+                shutil.copy(libraries["engine"], work / "engine.so")
+                swap({"engine": hot / "test/schema.so"}, reject=True)
+                swap({}, reject=True, overtake=work / "engine.so")
+                swap({"audio": bad_audio}, reject=True)
+            swap({"audio": work / "good.so"})
             closed, _ = game.communicate(b"q", timeout=10)
         finally:
             if game.poll() is None:
@@ -86,8 +104,15 @@ def play(work, video, *, dungeon=False):
                 print("SDL offscreen GL unavailable; see tests/window.md for the Xvfb fallback.", file=sys.stderr)
         if game.returncode or closed not in (b"AG", b"GA"):
             sys.exit(f"Expected clean audio and GL shutdown, got {closed!r}, exit {game.returncode}")
-        if messages.count("Reload rejected") != 1 or "audio: incompatible" not in messages:
-            sys.exit("Expected exactly one incompatible audio rejection")
+        diagnostics = {"audio: incompatible": 1} if dungeon else {
+            "audio: incompatible": 2,
+            "Incompatible engine state": 1,
+            "engine: not from the published build": 1,
+        }
+        diagnostics["Reload rejected"] = sum(diagnostics.values())
+        for message, count in diagnostics.items():
+            if messages.count(message) != count:
+                sys.exit(f"Expected {count} occurrences of {message!r}")
 
     if dungeon:
         print("Dungeon crosshair, pause, pointer focus, movement, audio, reload and rollback: OK")
@@ -111,14 +136,15 @@ def check_recording(path, modules):
             if row["input"]["upgrade"] != (0 if controls else 2):
                 sys.exit(f"Unexpected upgrade input at tick {row['tick']}: {row['input']}")
             controls.append((len(changes), row["input"]["thrust"], row["input"]["fire"]))
-    if changes != [modules, modules, {"audio"}]:
+    if changes != [modules, modules, {"audio"}, {"engine", "audio"}]:
         sys.exit(f"Unexpected recorded build changes: {changes}")
-    # (live generation, thrust, fire): the rejection must leave generation 2 live.
+    # (live generation, thrust, fire): rejections must not advance the build.
     # The first Space tap crosses a zero-step frame, then fires just once.
     if controls[:2] != [(1, 1, 1), (1, 1, 0)]:
         sys.exit(f"Lost or repeated a pending tap during catch-up: {controls[:2]}")
     stages = [keys for keys, _ in groupby(controls[1:])]
-    if stages != [(1, 1, 0), (2, 1, 1), (2, 1, 0), (3, 1, 1)]:
+    if stages != [(1, 1, 0), (2, 1, 1), (2, 1, 0), (3, 1, 1),
+                  (3, 1, 0), (3, 1, 1), (3, 1, 0), (4, 1, 1)]:
         sys.exit(f"Unexpected recorded input stages: {stages}")
     print(f"Window, GL, audio, reload, rollback and recording ({len(controls)} steps): OK")
 

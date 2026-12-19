@@ -123,7 +123,9 @@ Press **F1** while playing a debug build (the default for `hot` and `dynamic`). 
 - **Steps** is the current frame's simulation tick count. **Drop** totals time discarded by the 100 ms catch-up cap. **Queue** is audio left before refill. **Empty** counts observations of an empty queue after startup or unmuting, not an exact device underrun count.
 - In `hot` mode the four module numbers are live generations, starting at one. Green means the latest swap succeeded; red means it was rejected. The last reload time excludes compilation. Rejected builds increment **Reject** without advancing any generation.
 
-F1 never enters game input or recordings. Release builds omit profiling. Restart once when upgrading from a pre-profiler engine or switching between debug and release hot builds.
+After a rejection, open F1 to see the failing module, reason and next step. For example, `AUDIO - STATE MISMATCH` means audio blocked the swap, even if the build also replaced the engine. **Restart Titan** to adopt incompatible state, API, import or registry changes. **Rebuild to retry** means the image couldn't be opened, checked or loaded, its API was missing, or it didn't match the published manifest. Check stderr for details, fix the build and publish again. The old build keeps running; the next successful swap clears the message, not the rejection count.
+
+F1 never enters game input or recordings. Release builds omit profiling. Restart once when upgrading from a build without reload diagnostics (the bootstrap interface changed) or switching between debug and release hot builds.
 
 ## Record and compare a flight
 

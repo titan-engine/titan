@@ -32,7 +32,7 @@ static int bind_import(const Image *image, const char *symbol, uint64_t abi, con
 
 // Bump for incompatible changes, even when sizeof(EngineState) is unchanged.
 #ifndef ENGINE_STATE_VERSION
-#define ENGINE_STATE_VERSION 12 // 10 is reserved for the incompatible test image.
+#define ENGINE_STATE_VERSION 13 // 10 is reserved for the incompatible test image.
 #endif
 
 // This prefix stays readable across all engine state versions.
@@ -59,23 +59,28 @@ typedef struct {
 #endif
 } EngineState;
 
-int engine_resume(void *root, int manifest) {
+int engine_resume(void *root, EngineReload *reload) {
   const StateHeader *header = root;
   if (!header || header->version != ENGINE_STATE_VERSION || header->size != sizeof(EngineState)) {
+#ifdef TITAN_HOT
+    reload_error(&reload->error, "engine", RELOAD_STATE);
+#endif
     fprintf(stderr, "Incompatible engine state.\n");
     return 0;
   }
 #ifdef TITAN_HOT
   EngineState *state = root;
   if (state->registry_abi != TITAN_REGISTRY_ABI || !modules_bind(&state->modules)) {
+    reload_error(&reload->error, "engine", RELOAD_REGISTRY);
     fprintf(stderr, "Incompatible engine registry.\n");
     return 0;
   }
   // The bootstrap has validated this engine. Check the rest of the same
   // publication before committing anything. Manual engine swaps skip this.
-  return manifest < 0 || modules_reload(&state->modules, NULL, manifest) != IMAGE_FAILED;
+  return reload->manifest < 0 ||
+         modules_reload(&state->modules, NULL, reload->manifest, &reload->error) != IMAGE_FAILED;
 #else
-  (void)manifest;
+  (void)reload;
   return 1;
 #endif
 }
@@ -98,7 +103,7 @@ static void trace_begin(GameTrace *trace, FILE *file, const char *source, int ve
 #ifdef TITAN_HOT
 // Both diagnostics use live images, never the latest files on disk. A new
 // image is pinned before its predecessor closes, so the two fds must differ.
-static void observe_build(EngineState *state, int engine_fd, int accepted) {
+static void observe_build(EngineState *state, int engine_fd, const ReloadError *error) {
   const struct { const char *name; int fd; } images[] = {
     {"engine", engine_fd}, {"game", state->modules.game_image.fd},
     {"physics", state->modules.physics_image.fd}, {"audio", state->modules.audio_image.fd},
@@ -111,8 +116,8 @@ static void observe_build(EngineState *state, int engine_fd, int accepted) {
     if (state->live_engine_fd >= 0) {
       p->reload_ms = profile_ms() - p->started_ms;
       p->attempts++;
-      p->rejected = !accepted;
-      p->failures += p->rejected;
+      p->error = error ? *error : (ReloadError){0};
+      p->failures += error != NULL;
     }
     for (size_t i = 0; i < sizeof(images)/sizeof(images[0]); i++) {
       if (!p->generation[i] || p->fd[i] != images[i].fd) {
@@ -122,11 +127,11 @@ static void observe_build(EngineState *state, int engine_fd, int accepted) {
     }
   }
 #endif
-  if (accepted && state->window && state->live_engine_fd >= 0)
+  if (!error && state->window && state->live_engine_fd >= 0)
     window_refresh_title(state->window);
   state->live_engine_fd = engine_fd;
   FILE *out = state->trace.file;
-  if (!out || !accepted)
+  if (!out || error)
     return;
   fprintf(out, "{\"tick\":%" PRIu64 ",\"build\":{", state->trace.tick);
   for (size_t i = 0; i < sizeof(images)/sizeof(images[0]); i++) {
@@ -214,7 +219,7 @@ static int wait_for_input(EngineState *state) {
 }
 #endif
 
-int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv, const WindowHint *hint) {
+int engine_run(void **root, int engine_fd, EngineReload *reload, int argc, char **argv, const WindowHint *hint) {
   EngineState *state = *root;
   if (!state) {
     int play = argc >= 2 && !strcmp(argv[1], "--play");
@@ -266,7 +271,7 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv,
     if (simulate) {
       trace_begin(&state->trace, stdout, "replay", version, trace_seed);
 #ifdef TITAN_HOT
-      observe_build(state, engine_fd, 1);
+      observe_build(state, engine_fd, NULL);
 #endif
       int result = replay(state);
       shutdown_engine(state);
@@ -300,7 +305,7 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv,
 #endif
 #ifdef TITAN_HOT
   // On a rejected engine swap we resume with exactly the same pinned fd.
-  observe_build(state, engine_fd, state->live_engine_fd != engine_fd);
+  observe_build(state, engine_fd, state->live_engine_fd == engine_fd ? &reload->error : NULL);
 #endif
   char command[64];
   int result = ENGINE_EXIT;
@@ -312,12 +317,12 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv,
         profile->started_ms = profile_ms();
 #endif
       if (!build_matches(state->manifest, "engine", engine_fd)) {
-        *manifest = state->manifest;
+        reload->manifest = state->manifest;
         return ENGINE_RELOAD;
       }
-      enum ImageResult update = modules_reload(&state->modules, NULL, state->manifest);
+      enum ImageResult update = modules_reload(&state->modules, NULL, state->manifest, &reload->error);
       if (update != IMAGE_UNCHANGED)
-        observe_build(state, engine_fd, update == IMAGE_READY);
+        observe_build(state, engine_fd, update == IMAGE_FAILED ? &reload->error : NULL);
       if (update == IMAGE_FAILED)
         fprintf(stderr, "Reload rejected; continuing with the previous build.\n");
       else if (update == IMAGE_READY)
@@ -352,7 +357,7 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv,
     state->used -= len;
     memmove(state->input, state->input + len, state->used);
 #else
-    (void)manifest;
+    (void)reload;
     if (!fgets(command, sizeof(command), stdin)) {
       result = ferror(stdin) ? ENGINE_ERROR : ENGINE_EXIT;
       break;
@@ -378,16 +383,16 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv,
       fprintf(stderr, "Reload requires a hot build.\n");
       continue;
     }
+#ifdef TITAN_HOT
     if (!target || !strcmp(target, "engine")) {
-      *manifest = -1;
+      reload->manifest = -1;
       return ENGINE_RELOAD;
     }
-#ifdef TITAN_HOT
-    enum ImageResult reload = modules_reload(&state->modules, target, -1);
-    if (reload == IMAGE_FAILED)
+    enum ImageResult update = modules_reload(&state->modules, target, -1, NULL);
+    if (update == IMAGE_FAILED)
       fprintf(stderr, "Reload rejected: %s.\n", target);
     else
-      fprintf(stderr, "%s %s.\n", target, reload == IMAGE_READY ? "reloaded" : "unchanged");
+      fprintf(stderr, "%s %s.\n", target, update == IMAGE_READY ? "reloaded" : "unchanged");
 #endif
   }
 

@@ -4,6 +4,9 @@
 typedef struct Profile Profile;
 
 #ifndef NDEBUG
+#ifdef TITAN_HOT
+#include "src/hot/image.h"
+#endif
 
 enum { PROFILE_FRAMES = 120 };
 
@@ -20,7 +23,7 @@ struct Profile {
   unsigned queued, empty;
   int primed;
 #ifdef TITAN_HOT
-  int rejected;
+  ReloadError error;
   double started_ms, reload_ms;
   unsigned attempts, failures;
   int fd[4];

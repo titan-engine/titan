@@ -1,6 +1,6 @@
 // Preload only in the private --play process started by misc/check_window.py.
 #define _GNU_SOURCE
-#include <GL/gl.h>
+#include "src/draw.h"
 #include <SDL2/SDL.h>
 #include <dlfcn.h>
 #include <math.h>
@@ -55,30 +55,60 @@ int SDL_QueueAudio(SDL_AudioDeviceID device, const void *data, Uint32 bytes) {
   return result;
 }
 
-// The overlay's solid status stripe is cyan at startup, green after a swap
-// and red on rollback. Check real pixels without comparing font rasterization.
+typedef void (*ReadPixels)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
+
+// Read one row of the overlay. Compare glyph centers, not just the status
+// color: a rejected candidate engine must report its child, not itself.
+static void check_line(ReadPixels read_pixels, int w, int h, float scale, int y,
+                       const char *expected, int green) {
+  check(scale >= 1 && (!expected || draw_text_width(2, expected) <= 360), "invalid diagnostic bounds");
+  int rows = 14*scale, cols = 360*scale;
+  unsigned char pixels[rows][cols][4];
+  read_pixels(w - 392*scale, h - (76+y)*scale - rows, cols, rows, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+  const char *line = expected ? expected : "     ";
+  for (int i = 0; line[i]; i++) {
+    const unsigned char *glyph = draw_glyph(line[i]);
+    for (int x = 0; x < DRAW_GLYPH_WIDTH; x++) {
+      int col = (2*(DRAW_GLYPH_ADVANCE*i + x) + 1)*scale;
+      for (int bit = 0; bit < 7; bit++) {
+        int row = rows - 1 - (int)((2*bit + 1)*scale);
+        const unsigned char *p = pixels[row][col];
+        int ink = p[0] > 250 && abs(p[1] - green) < 3;
+        check(ink == ((glyph[x] >> bit) & 1), expected ? expected : "stale diagnostic after recovery");
+      }
+    }
+  }
+}
+
 static void check_profile(SDL_Window *window) {
-  if (frame == 1 || frame == 29)
+  // Hide during engine rejection, reopen after the candidate has unloaded.
+  if (frame == 1 || frame == 31 || frame == 34 || frame == 61)
     key(SDL_SCANCODE_F1, SDLK_F1, 1);
-  if (frame != stage * 8 + 4 && frame != 31)
+  if (frame != stage * 8 + 4 && frame != 63)
     return;
   int w, h;
   SDL_GL_GetDrawableSize(window, &w, &h);
   float scale = fminf(w/1280.0f, h/800.0f);
-  void (*read_pixels)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *) =
-      SDL_GL_GetProcAddress("glReadPixels");
+  ReadPixels read_pixels = SDL_GL_GetProcAddress("glReadPixels");
   unsigned char pixel[4];
   check(read_pixels != NULL, "glReadPixels unavailable");
   read_pixels(w - 200*scale, h - 78*scale, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
   int green = pixel[0] < 120 && pixel[1] > 210 && pixel[2] > 150 && pixel[2] < 210;
-  if (frame == 31)
+  if (frame == 63) {
     check(!green, "F1 did not hide the profiler");
-  else if (stage == 0)
+  } else if (stage == 0) {
     check(pixel[0] < 120 && pixel[1] > 210 && pixel[2] > 220, "F1 did not open the profiler");
-  else if (stage == 2)
+  } else if (stage == 2 || (stage >= 4 && stage <= 6)) {
     check(pixel[0] > 220 && pixel[1] < 150, "profiler missed a rejected reload");
-  else
+    const char *reason = stage == 4 ? "ENGINE - STATE MISMATCH" :
+                         stage == 5 ? "ENGINE - STALE MANIFEST" : "AUDIO - STATE MISMATCH";
+    check_line(read_pixels, w, h, scale, 352, reason, 0x72);
+    check_line(read_pixels, w, h, scale, 378, stage == 5 ? "REBUILD TO RETRY" : "RESTART TITAN", 0xc4);
+  } else {
     check(green, "profiler missed an accepted reload");
+    check_line(read_pixels, w, h, scale, 352, NULL, 0x72);
+    check_line(read_pixels, w, h, scale, 378, NULL, 0xc4);
+  }
 }
 
 void SDL_GL_SwapWindow(SDL_Window *window) {
