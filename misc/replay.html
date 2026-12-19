@@ -67,6 +67,24 @@ function draw(run, i, tick) {
     ctx.save(); ctx.scale(1,-1); ctx.font = '.42px monospace'; ctx.textAlign = 'center';
     ctx.fillStyle = hp ? tint : '#101927'; ctx.fillText(id,x,-y+.14); ctx.restore();
   });
+  const skiff = s.scavenger;
+  if (skiff) {
+    ctx.save();
+    ctx.strokeStyle = skiff.stun ? '#958597' : '#ff5066';
+    ctx.lineWidth = .09;
+    if (skiff.target >= 0) {
+      const [x,y] = s.rocks[skiff.target];
+      ctx.beginPath(); ctx.moveTo(skiff.x,skiff.y); ctx.lineTo(x,y); ctx.stroke();
+    }
+    ctx.translate(skiff.x,skiff.y); ctx.rotate(skiff.heading);
+    ctx.beginPath(); ctx.moveTo(.75,.55); ctx.lineTo(-.5,.4);
+    ctx.lineTo(-.5,-.4); ctx.lineTo(.75,-.55); ctx.stroke();
+    if (skiff.cargo >= 0) {
+      ctx.fillStyle = s.rocks[skiff.cargo][4] === 'rich' ? '#dc96ff' : '#ffe791';
+      ctx.fillRect(-.12,-.22,.44,.44);
+    }
+    ctx.restore();
+  }
   ctx.strokeStyle = color;
   ctx.lineWidth = .075;
   for (const dir of [-1,1]) {
@@ -100,6 +118,7 @@ function draw(run, i, tick) {
   if (s.dock) line.textContent += `\n    bay ${s.dock.open?'open':'locked'} · max speed ${f(s.dock.speed_limit)} · haul ${s.haul} · bank ${s.bank}`;
   if (s.upgrades) line.textContent += ` · installed ${upgrades.filter((_,idx)=>s.upgrades & (1<<idx)).join(', ')}`;
   if (s.selected) line.textContent += ` · selected ${upgrades[s.selected-1]}`;
+  if (skiff) line.textContent += `\n    scavenger ${skiff.hp} HP · target ${skiff.target} · snare ${f(skiff.lock)}s · cargo ${skiff.cargo} · stun ${f(skiff.stun)}s`;
   document.querySelector('#info').append(line);
 }
 function show(t) {

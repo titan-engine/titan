@@ -33,6 +33,7 @@ typedef struct {
   int turn, thrust, brake, fire;
   int pause, restart, focus_lost, new_run, advance;
   int upgrade; // Number key pressed this step (1-4), zero otherwise.
+  int solo; // Replay compatibility: launch without a scavenger.
 } GameInput;
 
 typedef struct {
@@ -45,6 +46,15 @@ typedef struct {
 typedef struct {
   float x, y, vx, vy, life;
 } Particle;
+
+#define SNARE_TIME 1.2f
+
+typedef struct {
+  Vec2 pos;
+  float heading, lock, stun;
+  int hp, side;
+  int target, cargo; // Original rock slots, -1 if empty.
+} Scavenger;
 
 typedef struct {
   enum Phase phase;
@@ -61,6 +71,7 @@ typedef struct {
   int selected; // Pending choice at the carrier. Enter commits it.
   Rock rocks[ROCK_SLOTS]; // hp > 0: solid, 0: exposed core, -1: gone
   Particle shots[SHOTS], sparks[SPARKS];
+  Scavenger scavenger;
 } Flight;
 
 // One simulation step shared by audio and recording. Rock masks use one bit per slot.
@@ -70,6 +81,8 @@ typedef struct {
   int purchased, selection_changed;
   float approach_speed;
   uint64_t hits, destroyed, collisions, damage, pickups;
+  int scavenger_hit;
+  uint64_t snared, stolen, dropped;
 } FlightEvents;
 
 enum { CORE_POINTS = 100, EXTRA_POINTS = 250, RICH_BONUS = 200 };
@@ -114,6 +127,8 @@ static inline int tractor_reaches(const Flight *f, float distance_sq) {
   return distance_sq < range*range;
 }
 
+void scavenger_start(Flight *flight);
+void scavenger_update(Flight *flight, FlightEvents *events, float dt);
 GameInput flight_controls(const TitanInput *input);
 // Seed zero preserves the original, hand-placed field for v1 recordings.
 void flight_start(Flight *flight, uint32_t seed, int sector);

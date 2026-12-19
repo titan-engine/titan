@@ -124,6 +124,16 @@ int main(void) {
   flight_sound(m, &f, (FlightEvents){0});
   CHECK(energy(m) > 0);
 
+  flight_start(&f, 42, 3);
+  FlightEvents cues[] = {{.snared=1}, {.stolen=1}, {.scavenger_hit=1}, {.dropped=1}};
+  for (size_t i = 0; i < sizeof(cues)/sizeof(cues[0]); i++) {
+    audio_reset(m);
+    flight_sound(m, &f, cues[i]);
+    for (int j = 0; j < 8; j++)
+      CHECK(energy(m) >= 0);
+    CHECK(energy(m) > 0);
+  }
+
   Game *game = game_create(&allocator, 42);
   CHECK(game);
   const float dt = 1.0f/GAME_HZ;
@@ -144,7 +154,7 @@ int main(void) {
   CHECK(energy(m) == 0);
   game_update_live(game, &restart, dt, NULL, NULL);
   CHECK(!game_replay_step(game, "0 1 0 1 0 0 0 0 0 5", dt, &trace));
-  CHECK(game_replay_step(game, "0 0 0 1 0 0 0 0 0 0", dt, &trace));
+  CHECK(game_replay_step(game, "0 0 0 1 0 0 0 0 0 0 0", dt, &trace));
   rewind(trace.file);
   char live[4096], replay[4096];
   CHECK(fgets(live, sizeof(live), trace.file) && fgets(replay, sizeof(replay), trace.file));

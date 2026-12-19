@@ -11,6 +11,7 @@
 #define GOLD 0xffbd56
 #define VIOLET 0xe58aff
 #define WHITE 0xe9f7ff
+#define SCARLET 0xff5066
 
 static unsigned hash(unsigned v) {
   v ^= v >> 16;
@@ -112,7 +113,9 @@ static void ship(const Flight *f) {
   float turn = align > 0 ? remainderf(TITAN_TAU/2 - f->heading, TITAN_TAU) : 0;
   unsigned paint = f->phase != RECOVERED && f->shield > 0 && sinf(26*f->shield) > 0 ? 0xff6655 : WHITE;
   glPushMatrix();
-  glTranslatef(x, y, -1.4f*align);
+  // Keep the pilot visible when crossing the skiff's flight path.
+  float layer = f->scavenger.hp && f->phase != RECOVERED ? 3 : 0;
+  glTranslatef(x, y, layer - 1.4f*align);
   glRotatef((f->heading + turn*align) * (360 / TITAN_TAU) - 90, 0, 0, 1);
   glScalef(1 - 0.1f*align, 1 - 0.1f*align, 1);
   glRotatef(-f->bank * 28, 0, 1, 0);
@@ -278,6 +281,99 @@ static void core(const Flight *f, const Rock *rock) {
   glPopMatrix();
 }
 
+// A segmented sight closes around the prize. The dotted intercept course
+// becomes a solid tow beam during the final, interruptible snare.
+static void snare(const Flight *f) {
+  const Scavenger *s = &f->scavenger;
+  Vec2 p = body_pos(&f->rocks[s->target].body);
+  Vec2 delta = v2_sub(p, s->pos);
+  float distance = v2_len(delta);
+  draw_push_facing(s->pos, delta);
+  draw_tint(SCARLET, 0.88f);
+  if (s->lock > 0) {
+    for (int i = -1; i <= 1; i += 2)
+      draw_rect(0, i*0.13f, distance, 0.042f);
+  } else {
+    for (float x = 1; x < distance-0.8f; x += 0.52f)
+      draw_rect(x, -0.024f, 0.24f, 0.048f);
+  }
+  glPopMatrix();
+  glPushMatrix();
+  glTranslatef(p.x, p.y, 0);
+  for (int i = 0; i < 24; i++) {
+    int filled = i < 24 * s->lock / SNARE_TIME;
+    draw_tint(filled ? WHITE : SCARLET, filled || i%6 < 4 ? 1 : 0.25f);
+    draw_rect(-0.066f, 0.57f, 0.132f, filled ? 0.16f : 0.09f);
+    glRotatef(-15, 0, 0, 1);
+  }
+  glPopMatrix();
+}
+
+static void scavenger(const Flight *f) {
+  const Scavenger *s = &f->scavenger;
+  int loaded = s->cargo >= 0;
+  unsigned armor = s->stun > 0 ? 0x85788b : 0xff263c;
+  glDisable(GL_LIGHTING);
+  glPushMatrix();
+  glTranslatef(0, 0, 2);
+  glDepthMask(GL_FALSE);
+  if (s->target >= 0)
+    snare(f);
+  glTranslatef(s->pos.x, s->pos.y, 0);
+  glPushMatrix();
+  glRotatef(s->heading * (360/TITAN_TAU) - 90, 0, 0, 1);
+  draw_glow(0, 0, 1.36f, SCARLET, 0.32f);
+  // Hinged harvesting claws close over the cargo well.
+  for (int side = -1; side <= 1; side += 2) {
+    float x = side*0.49f;
+    if (!s->stun) {
+      draw_glow(x, -0.59f, 0.45f, SCARLET, 0.96f);
+      hull(x, -0.49f, -0.98f-0.09f*sinf(f->time*52), 0, 0.11f, 0.01f, 0.02f, 0xffc096);
+    }
+    glDepthMask(GL_TRUE);
+    glEnable(GL_LIGHTING);
+    hull(x, 0.22f, -0.62f, 0.08f, 0.31f, 0.14f, 0.17f, 0x523e62);
+    glPushMatrix();
+    glTranslatef(x, -0.25f, 0.14f);
+    glRotatef(-side*(loaded ? 7 : 20 - 13*s->lock/SNARE_TIME), 0, 0, 1);
+    hull(0, 0.65f, -0.2f, 0, 0.18f, 0.25f, 0.18f, armor);
+    glTranslatef(0, 0.6f, 0);
+    glRotatef(side*32, 0, 0, 1);
+    hull(0, 0.64f, -0.11f, 0, 0.01f, 0.19f, 0.12f, armor);
+    glPopMatrix();
+    glDisable(GL_LIGHTING);
+    glDepthMask(GL_FALSE);
+  }
+  glDepthMask(GL_TRUE);
+  glEnable(GL_LIGHTING);
+  hull(0, 0.28f, -0.55f, 0.12f, 0.37f, 0.58f, 0.21f, 0x38334d);
+  hull(0, 0, -0.47f, 0.26f, 0.46f, 0.23f, 0.15f, armor);
+  glDisable(GL_LIGHTING);
+  glDepthMask(GL_FALSE);
+  glTranslatef(0, 0, 0.45f);
+  draw_tint(s->stun > 0 ? 0x523e62 : WHITE, 1);
+  draw_rect(-0.21f, -0.18f, 0.42f, 0.08f);
+  if (loaded) {
+    unsigned color = f->rocks[s->cargo].kind == RICH ? VIOLET : GOLD;
+    draw_glow(0, 0.47f, 0.75f, color, 0.9f);
+    glBegin(GL_QUADS);
+    draw_tint(color, 1);
+    draw_diamond_quad(0, 0.47f, 0.27f, 0.35f);
+    draw_tint(WHITE, 1);
+    draw_diamond_quad(0, 0.47f, 0.10f, 0.23f);
+    glEnd();
+  }
+  glPopMatrix();
+  glTranslatef(0, s->pos.y > 7 ? -1.3f : 1.22f, 0.6f);
+  for (int i = 0; i < 2; i++) {
+    draw_tint(i < s->hp ? SCARLET : 0x65394f, 1);
+    draw_rect(-0.43f+i*0.46f, 0, 0.4f, 0.10f);
+  }
+  glPopMatrix();
+  glDepthMask(GL_TRUE);
+  glEnable(GL_LIGHTING);
+}
+
 static void effects(const Flight *f) {
   glBlendFunc(GL_SRC_ALPHA, GL_ONE);
   for (int i = 0; i < SHOTS; i++) {
@@ -315,8 +411,12 @@ static void approach(const Flight *f) {
   char label[40];
   snprintf(label,sizeof(label),"SPEED %.1f / %.1f",ceilf(speed*10)/10,DOCK_SPEED);
   draw_text(0.65f,-8.99f,0.06f,color,label);
-  snprintf(label,sizeof(label),"EXTRA CORE  %d PTS",EXTRA_POINTS);
-  draw_text(8.65f,-9.02f,0.052f,GOLD,label);
+  if (f->scavenger.hp && f->scavenger.cargo >= 0)
+    draw_text(8.65f,-9.02f,0.052f,SCARLET,"SHOOT TO RECOVER");
+  else {
+    snprintf(label,sizeof(label),"EXTRA CORE  %d PTS",EXTRA_POINTS);
+    draw_text(8.65f,-9.02f,0.052f,GOLD,label);
+  }
 }
 
 // Keep text inline: older ARM64 TinyCC misrelocates static string pointers.
@@ -405,7 +505,18 @@ static void hud(const Flight *f) {
   }
   if (f->phase == FLYING && f->cargo >= QUOTA)
     approach(f);
-  else if (f->phase == RECOVERED)
+  else if (f->scavenger.hp && (f->phase == READY || f->phase == FLYING)) {
+    const Scavenger *s = &f->scavenger;
+    draw_text(-15.45f,-8.99f,0.06f,s->stun ? ICE : SCARLET,
+              s->stun ? "STUNNED" : s->cargo >= 0 ? "CORE STOLEN" :
+              s->lock ? "SNARE ACTIVE" : s->target >= 0 ? "CORE TARGETED" : "SCAVENGER");
+    draw_text(-8.65f,-8.99f,0.06f,WHITE,
+              s->stun ? "ONE MORE HIT TO DESTROY" :
+              s->cargo >= 0 ? "SHOOT THE SCAVENGER TO RELEASE THE CORE" :
+              s->target >= 0 ? "FLY NEAR THE CORE OR SHOOT THE SCAVENGER" :
+              "SHOOT THE RED SHIP TO PROTECT CORES");
+    draw_text(10.65f,-9.02f,0.052f,ICE,"SPACE  FIRE");
+  } else if (f->phase == RECOVERED)
     draw_text_centered(0,-9.01f,0.055f,0xb6ccda,"R  RETRY SECTOR     N  NEW RUN     Q  QUIT");
   else
     draw_text_centered(0,-9.01f,0.05f,0xb6ccda,
@@ -496,6 +607,8 @@ void flight_draw(const Flight *f, int width, int height) {
   for (int i = 0; i < f->rock_count; i++)
     if (f->rocks[i].hp > 0)
       asteroid(&f->rocks[i], 100*i);
+  if (f->scavenger.hp)
+    scavenger(f);
   if (f->phase != LOST)
     ship(f);
   glDisable(GL_LIGHTING);

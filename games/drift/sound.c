@@ -22,6 +22,18 @@ void flight_sound(AudioMixer *m, const Flight *f, FlightEvents events) {
 
   if (events.fired)
     audio_play(m, &(AudioTone){960, 125, 0.13f, .gain=0.15f, .noise=0.12f});
+  float skiff_pan = 0.65f * f->scavenger.pos.x / FIELD_X;
+  if (events.snared) {
+    for (int i = 0; i < 3; i++)
+      audio_play(m, &(AudioTone){380+110*i, 270, 0.11f, .gain=0.11f, .pan=skiff_pan, .delay=i*0.14f});
+  }
+  if (events.stolen)
+    audio_play(m, &(AudioTone){880, 95, 0.52f, .gain=0.19f, .pan=skiff_pan});
+  if (events.scavenger_hit)
+    audio_play(m, &(AudioTone){270, 42, f->scavenger.hp ? 0.21f : 0.62f,
+                               .gain=0.32f, .noise=0.62f, .pan=skiff_pan});
+  if (events.dropped)
+    audio_play(m, &(AudioTone){490, 1320, 0.32f, .gain=0.13f, .pan=skiff_pan, .delay=0.08f});
   if (events.damage) {
     audio_play(m, &(AudioTone){170, 34, 0.42f, .gain=0.40f, .noise=0.45f});
     audio_play(m, &(AudioTone){2100, 110, 0.13f, .gain=0.15f, .noise=0.96f});
