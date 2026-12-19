@@ -36,6 +36,8 @@ GAMES = {
                        "games/dungeon/sound.c"), deps=("audio",), api=GAME_API, libs=("GL", "m"),
                       defines=("TITAN_GAME_STATE_VERSION=0xD001",)),
 }
+# Only the executable stays resident in hot builds.
+EXECUTABLE = Module(("src/bootstrap/main.c",), deps=("engine",))
 # Exercise a different implementation and import graph without offering it for play.
 FIXTURE = Module(("tests/fixture/game.c",), deps=("audio",), api=GAME_API)
 STATIC_TESTS = {
@@ -44,23 +46,44 @@ STATIC_TESTS = {
 }
 
 
+def reachable(modules, roots):
+    # Keep first-visit order for diagnostics; the hot registry loads dependencies first.
+    selected = {}
+    visiting = set()
+
+    def visit(name):
+        if name in visiting:
+            raise ValueError(f"cyclic module dependency: {name}")
+        if name in selected:
+            return
+        if name not in modules:
+            raise ValueError(f"unknown module: {name}")
+        visiting.add(name)
+        selected[name] = modules[name]
+        for dep in modules[name].deps:
+            visit(dep)
+        visiting.remove(name)
+
+    for root in roots:
+        visit(root)
+    return selected
+
+
 def modules_for(game):
     # The engine always imports "game". Select its provider at build time.
-    return {
+    return reachable({
         "engine": Module(("src/engine/engine.c", "src/engine/window.c", "src/engine/profile.c"),
                          deps=("game", "audio"), api="src/engine/engine.h", libs=("SDL2", "GL")),
         "game": game,
         "audio": Module(("src/audio/audio.c",), api="src/audio/audio.h", libs=("m",)),
         "physics": Module(("src/physics/physics.c",), api="src/physics/physics.h", libs=("m",)),
-    }
+    }, EXECUTABLE.deps)
 
 
 def output_dir(game, mode):
     return f"build/{mode}" if game == DEFAULT_GAME else f"build/{game}/{mode}"
 
 
-# Only the executable stays resident in hot builds.
-EXECUTABLE = Module(("src/bootstrap/main.c",), deps=("engine",))
 # Test-only generations, built by `ninja check` without touching the live library.
 TEST_IMAGES = {
     "step": ("engine", "ENGINE_STEP=10"),
@@ -213,7 +236,8 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland
             w.build(outputs, "bindings", module.api, implicit=["misc/bindings.py", "misc/tokenizer.py"],
                     variables={"module": name, "dir": generated, "imports": shell(module.deps)})
         graph = [f"{name}:{' '.join(module.deps)}" for name, module in modules.items()]
-        w.build(f"{generated}/registry.h", "registry", implicit="misc/registry.py",
+        registry = [f"{generated}/registry.h", f"{generated}/module_list.h"]
+        w.build(registry, "registry", implicit="misc/registry.py",
                 variables={"graph": shell(graph)})
 
     def compile_objects(name, module, shared=False, variant=""):
@@ -240,7 +264,7 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland
             if name in ("main", "engine"):
                 sources.append("src/hot/image.c")
             if name == "engine":
-                headers.append(f"{generated}/registry.h")
+                headers.extend(registry)
                 headers.extend(f"{generated}/{dep}_api.h" for dep in modules
                                if dep not in module.deps and dep != name)
             if shared:
@@ -315,7 +339,7 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland
         w.build(f"{game}-{mode}", "phony", exe)
 
     if mode == "static" and game in STATIC_TESTS:
-        test_modules = ("game", *modules["game"].deps)
+        test_modules = reachable(modules, ("game",))
         parts = [obj for name in test_modules for obj in module_objects[name]]
         for test in STATIC_TESTS[game]:
             tests = compile_objects("test", Module((f"tests/{test}.c",)))

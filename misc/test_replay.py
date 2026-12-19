@@ -68,7 +68,7 @@ class DungeonReplayTests(unittest.TestCase):
                     if mode == "hot":
                         build = rows.pop(0)
                         self.assertEqual(build["tick"], 0)
-                        self.assertEqual(set(build["build"]), {"engine", "game", "physics", "audio"})
+                        self.assertEqual(set(build["build"]), {"engine", "game", "audio"})
                     self.assertEqual(len(rows), len(steps))
                     for actual, expected in zip(rows, steps):
                         # Fused multiply-add can change the last bit of normalized aim

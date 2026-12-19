@@ -5,6 +5,10 @@ typedef struct Profile Profile;
 
 #ifndef NDEBUG
 
+#ifdef TITAN_HOT
+#include "module_list.h"
+#endif
+
 enum { PROFILE_FRAMES = 120 };
 
 typedef struct {
@@ -23,8 +27,8 @@ struct Profile {
   int rejected;
   double started_ms, reload_ms;
   unsigned attempts, failures;
-  int fd[4];
-  unsigned generation[4];
+  int fd[TITAN_MODULE_COUNT];
+  unsigned generation[TITAN_MODULE_COUNT];
 #endif
 };
 

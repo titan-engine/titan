@@ -33,17 +33,19 @@ def build(work):
 
 def play(work, video, *, dungeon=False):
     hot = work / ("build/dungeon/hot" if dungeon else "build/hot")
-    libraries = {p.stem.removeprefix("libtitan_"): p for p in hot.glob("libtitan_*.so")}
+    modules = ("engine", "game", "audio") if dungeon else ("engine", "game", "physics", "audio")
+    libraries = {name: hot / f"libtitan_{name}.so" for name in modules}
     probe = "./cursor.so" if dungeon else "./probe.so"
     env = dict(os.environ, LD_PRELOAD=probe, SDL_VIDEODRIVER=video, SDL_AUDIODRIVER="dummy")
-    command = [hot / "titan", "--play"]
+    recording = hot / "run.jsonl"
+    command = [hot / "titan", "--play", "--record", recording]
     bad = {"audio": work / "build/hot/test/audio_schema.so"}
     if dungeon:
         swaps = [{"game": libraries["game"]}, {"engine": libraries["engine"]}]
         # The second engine must not go live until we repair the audio image.
         bad["engine"] = libraries["engine"]
     else:
-        command.extend(["--record", "run.jsonl", "--seed", "42"])
+        command.extend(["--seed", "42"])
         swaps = [libraries]
     shutil.copy(libraries["audio"], work / "good.so")
     with (work / "game.log").open("w+") as log, subprocess.Popen(
@@ -89,30 +91,34 @@ def play(work, video, *, dungeon=False):
         if messages.count("Reload rejected") != 1 or "audio: incompatible" not in messages:
             sys.exit("Expected exactly one incompatible audio rejection")
 
-    if dungeon:
-        print("Dungeon crosshair, pause, pointer focus, movement, audio, reload and rollback: OK")
-    else:
-        check_recording(work / "run.jsonl", set(libraries))
+    check_recording(recording, set(modules), dungeon)
 
 
-def check_recording(path, modules):
+def check_recording(path, modules, dungeon):
     rows = records(path)
     header = next(rows)
-    if header.get("seed") != 42 or header.get("source") != "observed" or header.get("mode") != "hot":
+    if (header.get("seed") != (None if dungeon else 42) or header.get("source") != "observed"
+            or header.get("mode") != "hot"):
         sys.exit(f"Unexpected recording: {header}")
     previous, changes, controls = {}, [], []
     for row in rows:
         if "build" in row:
             current = row["build"]
+            if current.keys() != modules:
+                sys.exit(f"Unexpected recorded modules: {current}")
             changes.append({k for k in current if current[k] != previous.get(k)})
             previous = current
-        else:
+        elif not dungeon:
             # Both upgrade keys stay held. Only the last press wins, once.
             if row["input"]["upgrade"] != (0 if controls else 2):
                 sys.exit(f"Unexpected upgrade input at tick {row['tick']}: {row['input']}")
             controls.append((len(changes), row["input"]["thrust"], row["input"]["fire"]))
-    if changes != [modules, modules, {"audio"}]:
+    expected = [modules, {"game"}, {"engine"}, {"engine", "audio"}] if dungeon else [modules, modules, {"audio"}]
+    if changes != expected:
         sys.exit(f"Unexpected recorded build changes: {changes}")
+    if dungeon:
+        print("Dungeon crosshair, pause, pointer focus, movement, audio, reload, rollback and recording: OK")
+        return
     # (live generation, thrust, fire): the rejection must leave generation 2 live.
     # The first Space tap crosses a zero-step frame, then fires just once.
     if controls[:2] != [(1, 1, 1), (1, 1, 0)]:

@@ -44,7 +44,9 @@ void profile_draw(const Profile *p, int width, int height, int audio, int muted)
 #ifdef TITAN_HOT
   const char *mode = "HOT";
   unsigned accent = p->rejected ? RED : p->attempts ? 0x54f3b4 : CYAN;
-  int height_px = 338;
+  static const char *const labels[] = TITAN_MODULE_LABELS;
+  int reload_y = 264 + 26 * ((TITAN_MODULE_COUNT + 1) / 2);
+  int height_px = reload_y + 22;
 #else
 #ifdef TITAN_DYNAMIC
   const char *mode = "DYNAMIC";
@@ -64,7 +66,7 @@ void profile_draw(const Profile *p, int width, int height, int audio, int muted)
   glPushMatrix();
   glLoadIdentity();
   float scale = width/1280.0f < height/800.0f ? width/1280.0f : height/800.0f;
-  if (scale < 1 && width >= 820 && height >= 420)
+  if (scale < 1 && width >= 820 && height >= 420 && height >= 76 + height_px)
     scale = 1;
   glOrtho(0, width/scale, -height/scale, 0, -1, 1);
   glMatrixMode(GL_MODELVIEW);
@@ -124,14 +126,12 @@ void profile_draw(const Profile *p, int width, int height, int audio, int muted)
 #ifdef TITAN_HOT
   draw_tint(0x274159, 1);
   draw_rect(16, -254, 360, 2);
-  metric(16, 264, "ENGINE", p->generation[0], "%.0f");
-  metric(210, 264, "GAME", p->generation[1], "%.0f");
-  metric(16, 290, "PHYSICS", p->generation[2], "%.0f");
-  metric(210, 290, "AUDIO", p->generation[3], "%.0f");
+  for (int i = 0; i < TITAN_MODULE_COUNT; i++)
+    metric(i % 2 ? 210 : 16, 264 + 26 * (i / 2), labels[i], p->generation[i], "%.0f");
   snprintf(text, sizeof(text), "%s %.2f MS", p->rejected ? "FAILED" : "RELOAD", p->reload_ms);
-  draw_text(16, -316, 2, accent, p->attempts ? text : "NO RELOAD");
+  draw_text(16, -reload_y, 2, accent, p->attempts ? text : "NO RELOAD");
   snprintf(text, sizeof(text), "REJECT %u", p->failures);
-  right(376, 316, p->failures ? RED : DIM, text);
+  right(376, reload_y, p->failures ? RED : DIM, text);
 #endif
   glPopMatrix();
   glMatrixMode(GL_PROJECTION);

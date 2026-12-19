@@ -1,7 +1,29 @@
 import unittest
 
+from configure import Module, reachable
 from .bindings import generate
 from .tokenizer import Function, parse
+
+
+class ModuleGraphTests(unittest.TestCase):
+    def test_transitive_imports_in_first_visit_order(self):
+        modules = {
+            "shared": Module(()),
+            "unused": Module((), deps=("missing",)),
+            "engine": Module((), deps=("game", "shared")),
+            "game": Module((), deps=("renderer",)),
+            "renderer": Module((), deps=("shared",)),
+        }
+        self.assertEqual(list(reachable(modules, ("engine",))), ["engine", "game", "renderer", "shared"])
+        self.assertEqual(list(reachable(modules, ("game",))), ["game", "renderer", "shared"])
+
+    def test_invalid_imports(self):
+        modules = {"a": Module((), deps=("b",))}
+        with self.assertRaisesRegex(ValueError, "unknown module: b"):
+            reachable(modules, ("a",))
+        modules["b"] = Module((), deps=("a",))
+        with self.assertRaisesRegex(ValueError, "cyclic module dependency: a"):
+            reachable(modules, ("a",))
 
 
 class BindingTests(unittest.TestCase):
