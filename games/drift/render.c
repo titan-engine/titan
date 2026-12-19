@@ -11,6 +11,7 @@
 #define GOLD 0xffbd56
 #define VIOLET 0xe58aff
 #define WHITE 0xe9f7ff
+#define BLUE 0x68caff
 
 static unsigned hash(unsigned v) {
   v ^= v >> 16;
@@ -110,7 +111,9 @@ static void ship(const Flight *f) {
   float align = smooth01(f->dock_time / DOCK_ALIGN);
   float x = lerpf(f->ship.x, DOCK_X, align), y = f->ship.y*(1-align);
   float turn = align > 0 ? remainderf(TITAN_TAU/2 - f->heading, TITAN_TAU) : 0;
-  unsigned paint = f->phase != RECOVERED && f->shield > 0 && sinf(26*f->shield) > 0 ? 0xff6655 : WHITE;
+  unsigned paint = WHITE;
+  if (f->phase != RECOVERED && f->shield > 0 && sinf(26*f->shield) > 0)
+    paint = shield_blocking(f) ? BLUE : 0xff6655;
   glPushMatrix();
   glTranslatef(x, y, -1.4f*align);
   glRotatef((f->heading + turn*align) * (360 / TITAN_TAU) - 90, 0, 0, 1);
@@ -127,8 +130,14 @@ static void ship(const Flight *f) {
     jet(x, 0.26f, 0, 1, f->brake_forward);
     float drive = f->thrust + fmaxf(0, -f->brake_forward);
     float plume = (1-align)*(0.08f + drive * (1.05f + 0.14f*sinf(f->time*80)));
-    draw_glow(x, -0.78f, 0.33f + plume*0.35f, 0x1defff, (1-align)*(0.28f + drive*0.45f));
-    hull(x, -0.68f, -0.68f-plume, 0.08f, 0.13f, 0.005f, 0.01f, ICE);
+    int hot = f->boost_ticks && f->phase != RECOVERED;
+    if (hot) {
+      plume += 1.4f + 0.24f*sinf(f->time*100);
+      draw_glow(x, -1.14f, 1.32f, 0xff5320, 0.72f);
+      hull(x, -0.68f, -0.68f-plume, 0.08f, 0.19f, 0.005f, 0.01f, 0xff631a);
+    }
+    draw_glow(x, -0.78f, 0.33f + plume*0.35f, hot ? GOLD : 0x1defff, (1-align)*(0.28f + drive*0.45f));
+    hull(x, -0.68f, -0.68f-plume*(hot ? 0.7f : 1), 0.08f, 0.13f, 0.005f, 0.01f, hot ? WHITE : ICE);
   }
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   glDepthMask(GL_TRUE);
@@ -258,7 +267,7 @@ static void core(const Flight *f, const Rock *rock) {
   unsigned color = rich ? VIOLET : GOLD;
   Vec2 pull = v2_sub(body_pos(&f->ship), body_pos(b));
   if (tractor_reaches(f, v2_len_sq(pull))) {
-    draw_tint(ICE, 0.9f);
+    draw_tint(pulse_active(f) ? VIOLET : ICE, 0.9f);
     glBegin(GL_LINES);
     glVertex2f(b->x,b->y); glVertex2f(f->ship.x,f->ship.y);
     glEnd();
@@ -276,6 +285,23 @@ static void core(const Flight *f, const Rock *rock) {
   }
   glEnd();
   glPopMatrix();
+}
+
+// A segmented band with a bright outer edge, drawn above the ship.
+static void field_ring(Vec2 center, float radius, float width, unsigned color, float alpha) {
+  glBegin(GL_QUADS);
+  for (int i = 0; i < 96; i++) {
+    if (i%12 == 0)
+      continue;
+    Vec2 a = v2_dir(i * (TITAN_TAU/96)), b = v2_dir((i+1) * (TITAN_TAU/96));
+    draw_tint(color, alpha);
+    glVertex2f(center.x + radius*a.x, center.y + radius*a.y);
+    glVertex2f(center.x + radius*b.x, center.y + radius*b.y);
+    draw_tint(color, 0);
+    glVertex2f(center.x + (radius-width)*b.x, center.y + (radius-width)*b.y);
+    glVertex2f(center.x + (radius-width)*a.x, center.y + (radius-width)*a.y);
+  }
+  glEnd();
 }
 
 static void effects(const Flight *f) {
@@ -300,9 +326,23 @@ static void effects(const Flight *f) {
     glVertex2f(p->x-p->vx*0.05f,p->y-p->vy*0.05f);
   }
   glEnd();
-  if (f->phase != RECOVERED && (f->shield > 0 || f->pickup > 0))
-    draw_glow(f->ship.x, f->ship.y, 1.7f, f->shield > 0 ? 0xff3434 : f->mineral_flash > 0.5f ? VIOLET : GOLD,
+  if (f->phase == FLYING || f->phase == READY || f->phase == PAUSED) {
+    Vec2 pos = body_pos(&f->ship);
+    if (installed(f, SHIELDS) && !f->shield_cd)
+      field_ring(pos, 1.25f, 0.11f, BLUE, 0.7f);
+    if (shield_blocking(f))
+      field_ring(pos, 1.35f + (HIT_GRACE-f->shield), 0.38f, BLUE, f->shield);
+    if (pulse_active(f)) {
+      float t = (PULSE_RECHARGE-f->pulse_cd) / (float)PULSE_DURATION;
+      field_ring(pos, PULSE_RANGE, 0.12f, VIOLET, 0.65f);
+      field_ring(pos, lerpf(PULSE_RANGE, 0.8f, t), 0.36f, VIOLET, 0.85f);
+    }
+  }
+  if (f->phase != RECOVERED && (f->shield > 0 || f->pickup > 0)) {
+    unsigned hit = shield_blocking(f) ? BLUE : 0xff3434;
+    draw_glow(f->ship.x, f->ship.y, 1.7f, f->shield > 0 ? hit : f->mineral_flash > 0.5f ? VIOLET : GOLD,
               f->pickup + 0.3f*f->shield);
+  }
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
 
@@ -321,40 +361,49 @@ static void approach(const Flight *f) {
 
 // Keep text inline: older ARM64 TinyCC misrelocates static string pointers.
 static const char equipment[UPGRADE_COUNT][20] = {
-  "", "REINFORCED HULL", "IMPROVED TRACTOR", "RAPID CANNON", "MANEUVERING JETS"
+  "", "REINFORCED HULL", "IMPROVED TRACTOR", "RAPID CANNON", "MANEUVERING JETS",
+  "SHIELDS", "TRACTOR PULSE", "AFTERBURNER"
 };
 
 static void shipyard(const Flight *f) {
-  static const char benefit[UPGRADE_COUNT][20] = {
-    "", "+1 HULL POINT", "RANGE 3.6 TO 4.3", "20% LESS COOLDOWN", "20% MORE BRAKING"
+  static const char benefit[UPGRADE_COUNT][24] = {
+    "", "+1 HULL POINT", "RANGE 3.6 TO 4.3", "20% LESS COOLDOWN", "20% MORE BRAKING",
+    "BLOCK 1 HIT / 10S", "E  RANGE 7.5 / 5S", "SHIFT  BOOST / 3S"
   };
   int bank = flight_score(f);
-  char text[64];
-  draw_tint(0x07111f,0.96f);
-  draw_rect(-11.6f,-6.12f,23.2f,12.24f);
-  draw_text(-10.53f,5.25f,0.124f,ICE,"CARGO SECURED");
+  char text[80];
+  draw_tint(0x07111f,0.97f);
+  draw_rect(-12.4f,-7.45f,24.8f,14.9f);
+  draw_text(-11.55f,6.78f,0.128f,ICE,"SHIPYARD");
   snprintf(text,sizeof(text),"BANK  %d",bank);
-  draw_text(10.5f-draw_text_width(0.081f,text),5.08f,0.081f,GOLD,text);
-  snprintf(text,sizeof(text),"%d BASE  /  %d BONUS",QUOTA*CORE_POINTS,flight_haul(f)-QUOTA*CORE_POINTS);
-  draw_text(-10.5f,3.8f,0.056f,WHITE,text);
-  draw_text(-10.5f,2.52f,0.052f,0x93afc7,"SHIPYARD  /  1-4 TO SELECT ONE UPGRADE");
-  draw_text(9.07f,2.52f,0.052f,0x93afc7,"COST");
+  draw_text(11.55f-draw_text_width(0.09f,text),6.65f,0.09f,GOLD,text);
+  snprintf(text,sizeof(text),"CARGO SECURED   /   %d BASE   +   %d BONUS",QUOTA*CORE_POINTS,flight_haul(f)-QUOTA*CORE_POINTS);
+  draw_text(-11.55f,5.42f,0.056f,WHITE,text);
+  draw_text(-11.55f,4.27f,0.052f,0x99b7d0,"1-7  SELECT ONE PART");
+  draw_text(-3.48f,4.27f,0.052f,0x99b7d0,"EFFECT / RECHARGE");
+  draw_text(5.47f,4.27f,0.052f,0x99b7d0,"COST");
+  draw_text(9.47f,4.27f,0.052f,0x99b7d0,"STATUS");
   for (int id = ARMOR; id < UPGRADE_COUNT; id++) {
-    float y = 1.16f - (id-1)*1.24f;
+    float y = 3.25f - (id-1)*1.27f;
     int cost = upgrade_price(id), owned = installed(f, id), selected = f->selected == id;
     int available = can_buy(f, id);
-    unsigned color = selected ? ICE : available ? WHITE : 0x8295a9;
-    draw_tint(selected ? 0x164248 : 0x101f31,1);
-    draw_rect(-10.85f,y-0.79f,21.7f,1.08f);
+    unsigned color = selected ? ICE : available ? WHITE : 0x99afc5;
+    draw_tint(selected ? 0x16494e : 0x101f31,1);
+    draw_rect(-11.95f,y-0.79f,23.9f,1.12f);
+    draw_tint(selected ? ICE : available ? 0x255163 : 0x233349,1);
+    draw_rect(-11.68f,y-0.6f,0.75f,0.78f);
     snprintf(text,sizeof(text),"%d",id);
-    draw_text(-10.45f,y,0.068f,available ? ICE : color,text);
-    draw_text(-9.45f,y,0.064f,color,equipment[id]);
-    draw_text(-1.22f,y-0.04f,0.055f,color,benefit[id]);
-    if (owned)
-      snprintf(text,sizeof(text),"FITTED");
+    draw_text(-11.46f,y,0.062f,selected ? 0x07111f : available ? ICE : color,text);
+    draw_text(-10.54f,y,0.059f,color,equipment[id]);
+    draw_text(-3.48f,y,0.057f,color,benefit[id]);
+    snprintf(text,sizeof(text),"%d",cost);
+    draw_text(6.84f-draw_text_width(0.06f,text),y,0.06f,available ? GOLD : color,text);
+    if (owned || available)
+      snprintf(text,sizeof(text),"%s",owned ? "FITTED" : selected ? "SELECTED" : "READY");
     else
-      snprintf(text,sizeof(text),"%d",cost);
-    draw_text(10.42f-draw_text_width(0.064f,text),y,0.064f,available ? GOLD : color,text);
+      snprintf(text,sizeof(text),"SHORT %d",cost-bank);
+    unsigned status = owned ? BLUE : available ? ICE : 0xff9675;
+    draw_text(11.55f-draw_text_width(0.055f,text),y,0.055f,status,text);
   }
   if (f->selected) {
     snprintf(text,sizeof(text),"ENTER BUY AND LAUNCH   /   %d UNDO   /   BANK LEFT %d",
@@ -362,7 +411,25 @@ static void shipyard(const Flight *f) {
   } else {
     snprintf(text,sizeof(text),"ENTER  LAUNCH WITHOUT PURCHASE");
   }
-  draw_text_centered(0,-4.45f,0.052f,ICE,text);
+  draw_text_centered(0,-5.99f,0.058f,ICE,text);
+}
+
+static void charge(float x, const char *name, int cooldown, const char *active, unsigned color) {
+  char text[32];
+  if (!cooldown || active)
+    snprintf(text,sizeof(text),"%s  %s",name,active ? active : "READY");
+  else
+    snprintf(text,sizeof(text),"%s  %.1fS",name,ceilf(cooldown*10.0f/GAME_HZ)/10);
+  draw_text_centered(x,-9.41f,0.052f,active ? WHITE : color,text);
+}
+
+static void equipment_hud(const Flight *f) {
+  if (installed(f, SHIELDS))
+    charge(-10,"SHIELDS",f->shield_cd,shield_blocking(f) ? "BLOCKED" : NULL,BLUE);
+  if (installed(f, PULSE))
+    charge(0,"E  PULSE",f->pulse_cd,pulse_active(f) ? "ACTIVE" : NULL,VIOLET);
+  if (installed(f, AFTERBURNER))
+    charge(10,"SHIFT  BOOST",f->boost_cd,f->boost_ticks ? "ACTIVE" : NULL,GOLD);
 }
 
 static void hud(const Flight *f) {
@@ -403,6 +470,13 @@ static void hud(const Flight *f) {
     }
     return;
   }
+  int systems = (f->phase == FLYING || f->phase == READY || f->phase == PAUSED) &&
+                (installed(f, SHIELDS) || installed(f, PULSE) || installed(f, AFTERBURNER));
+  if (systems) {
+    equipment_hud(f);
+    glPushMatrix();
+    glTranslatef(0,0.32f,0);
+  }
   if (f->phase == FLYING && f->cargo >= QUOTA)
     approach(f);
   else if (f->phase == RECOVERED)
@@ -410,6 +484,8 @@ static void hud(const Flight *f) {
   else
     draw_text_centered(0,-9.01f,0.05f,0xb6ccda,
                        "A D TURN   W THRUST   S BRAKE   SPACE FIRE   R RETRY   N NEW RUN   ESC PAUSE   Q QUIT");
+  if (systems)
+    glPopMatrix();
   if (f->phase == READY) {
     draw_tint(0x07111f,0.88f);
     draw_rect(-5.3f,-4.85f,10.6f,2.17f);

@@ -190,7 +190,7 @@ class ReplayTests(unittest.TestCase):
         inputs = idle + burn * 45 + retry + new + burn * 10 + retry
         seed = 4294967295
         header, build, *steps = simulate(inputs, seed=seed)
-        self.assertEqual((header["trace"], header["seed"]), (3, seed))
+        self.assertEqual((header["trace"], header["seed"]), (8, seed))
         self.assertFalse(steps[0]["dock"]["open"])
         self.assertGreater(steps[0]["dock"]["speed_limit"], 0)
         self.assertEqual((steps[0]["haul"], steps[0]["bank"]), (0, 0))
@@ -208,26 +208,39 @@ class ReplayTests(unittest.TestCase):
 
     def test_upgrade_inputs(self):
         # Outside the shipyard, record presses but don't install anything.
-        inputs = "".join(f"0 0 0 0 0 0 0 0 0 {i}\n" for i in range(5))
+        inputs = "".join(f"0 0 0 0 0 0 0 0 0 {i} {i%2} {i//4}\n" for i in range(8))
         header, build, *steps = simulate(inputs, seed=42)
-        self.assertEqual([s["input"]["upgrade"] for s in steps], list(range(5)))
+        self.assertEqual([s["input"]["upgrade"] for s in steps], list(range(8)))
+        self.assertEqual([s["input"]["pulse"] for s in steps], [0, 1]*4)
+        self.assertEqual([s["input"]["boost"] for s in steps], [0]*4 + [1]*4)
+        self.assertTrue(all(not s["events"] and not s["pulse_cd"] and not s["boost_cd"] for s in steps))
         self.assertTrue(all(not s["upgrades"] and not s["selected"] for s in steps))
         with tempfile.TemporaryDirectory() as tmp:
             src, dst, html = (Path(tmp)/name for name in ("old", "new", "view"))
-            row = steps[0]
-            old = {**row, "input": {k: v for k, v in row["input"].items() if k != "upgrade"}}
-            src.write_text(json.dumps({**header, "trace": 2}) + "\n" + json.dumps(old) + "\n")
             cli = [sys.executable, "replay.py"]
+            src.write_text("".join(json.dumps(r) + "\n" for r in [header, *steps]))
             subprocess.run([*cli, "run", src, dst], check=True, timeout=5)
-            self.assertEqual(list(replay.records(dst)), [header, build, row])
-            subprocess.run([*cli, "view", src, html, "--compare", dst], check=True, timeout=5)
-            row["input"]["upgrade"] = 5
-            src.write_text(json.dumps(header) + "\n" + json.dumps(row) + "\n")
-            with self.assertRaisesRegex(ValueError, "invalid input"):
-                list(replay.records(src))
-        with self.assertRaises(subprocess.CalledProcessError) as invalid:
-            simulate("0 0 0 0 0 0 0 0 0 5\n", seed=42)
-        self.assertIn("Invalid replay input", invalid.exception.stderr)
+            self.assertEqual(list(replay.records(dst)), [header, build, *steps])
+            row = steps[0]
+            for version in (2, 3):
+                dst = Path(tmp)/f"v{version}"
+                old = {**row, "input": dict.fromkeys(replay.TRACE_FIELDS[version], 0)}
+                src.write_text(json.dumps({**header, "trace": version}) + "\n" + json.dumps(old) + "\n")
+                subprocess.run([*cli, "run", src, dst], check=True, timeout=5)
+                self.assertEqual(list(replay.records(dst)), [header, build, row])
+                subprocess.run([*cli, "view", src, html, "--compare", dst], check=True, timeout=5)
+                html.unlink()
+            for version, key, value in ((3, "upgrade", 5), (8, "upgrade", 8), (8, "pulse", True), (8, "boost", 2)):
+                controls = dict.fromkeys(replay.TRACE_FIELDS[version], 0)
+                controls[key] = value
+                src.write_text(json.dumps({**header, "trace": version}) + "\n" +
+                               json.dumps({**row, "input": controls}) + "\n")
+                with self.assertRaisesRegex(ValueError, "invalid input"):
+                    list(replay.records(src))
+        for suffix in ("5", "1 0", "8 0 0", "7 2 0", "7 0 -1"):
+            with self.assertRaises(subprocess.CalledProcessError) as invalid:
+                simulate(f"0 0 0 0 0 0 0 0 0 {suffix}\n", seed=42)
+            self.assertIn("Invalid replay input", invalid.exception.stderr)
 
     def test_mineral_run(self):
         # Seed 86 puts a rich asteroid directly in the firing lane.
