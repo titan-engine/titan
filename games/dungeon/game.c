@@ -38,7 +38,8 @@ typedef struct {
 
 static void record(GameTrace *trace, const DungeonInput *input, const Game *game, int was_paused, RoomEvents e) {
   static const char phases[][sizeof("reward")] = {"fight", "reward", "clear", "won", "lost"};
-  static const char *const rewards[] = {"none", "piercing", "multishot", "lifesteal"};
+  // ARM64 TinyCC misrelocates static string pointers in shared builds.
+  static const char rewards[][sizeof("multishot")] = {"none", "piercing", "multishot", "lifesteal"};
   FILE *out = trace->file;
   const RoomInput *c = &input->room;
   const Room *r = &game->room;

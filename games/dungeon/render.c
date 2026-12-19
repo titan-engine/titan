@@ -316,8 +316,9 @@ void dungeon_crosshair(Vec2 target) {
   glPopMatrix();
 }
 
+// Keep text inline for ARM64 TinyCC shared builds, as in the trace labels.
 static const struct {
-  const char *name, *line1, *line2;
+  char name[12], line1[16], line2[16];
   unsigned color;
 } gifts[] = {
   [ROOM_PIERCING] = {"PIERCING", "BOLTS PASS", "THROUGH FOES", ICE},
