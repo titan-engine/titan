@@ -21,7 +21,7 @@ static int shots(const Room *r, int hostile) {
 
 static int check_controls(void) {
   Room r;
-  room_start(&r);
+  room_start(&r, 42);
   Vec2 start = r.player;
   RoomInput input = {.move={1, 1}, .aim={-3, 0}, .fire=1};
   RoomEvents e = room_step(&r, &input);
@@ -43,7 +43,7 @@ static int check_controls(void) {
 
 static int check_cover(void) {
   Room r;
-  room_start(&r);
+  room_start(&r, 42);
   memset(r.enemies, 0, sizeof(r.enemies));
   r.enemies[0] = (RoomEnemy){.pos={-9, 0}, .aim={1, 0}, .kind=ROOM_SENTRY, .hp=6, .cooldown=1};
   r.player = v2(0, 0);
@@ -75,7 +75,7 @@ static int check_cover(void) {
 
 static int check_spacing(void) {
   Room r;
-  room_start(&r);
+  room_start(&r, 42);
   memset(r.enemies, 0, sizeof(r.enemies));
   // Already in bite range: only pack separation can move this hound.
   r.player = v2(0, 0);
@@ -108,7 +108,7 @@ static int check_spacing(void) {
 
 static int check_sentry(void) {
   Room r;
-  room_start(&r);
+  room_start(&r, 42);
   memset(r.enemies, 0, sizeof(r.enemies));
   r.player = v2(0, -2);
   r.enemies[0] = (RoomEnemy){.pos={0, 5}, .kind=ROOM_SENTRY, .hp=6, .cooldown=ROOM_WINDUP_TICKS+1};
@@ -126,7 +126,7 @@ static int check_sentry(void) {
 
 static int check_door(void) {
   Room r;
-  room_start(&r);
+  room_start(&r, 0);
   r.player = v2(0, ROOM_Y - ROOM_PLAYER_RADIUS);
   RoomInput up = {.move={0, 1}};
   steps(&r, up, 10);
@@ -152,7 +152,7 @@ static int check_door(void) {
 
 static int check_retry(void) {
   Room r;
-  room_start(&r);
+  room_start(&r, 42);
   Room start = r;
   int lost = 0, hurt = 0;
   for (int i = 0; i < 10 * ROOM_HZ; i++) {
@@ -171,16 +171,80 @@ static int check_retry(void) {
   return 0;
 }
 
-static int check_playback(void) {
-  // Play a full room from spawn, then feed the same consumed controls to
-  // an independent instance. No position, health or timer overrides.
-  enum { LIMIT = 15 * ROOM_HZ };
+static int check_rewards(void) {
+  Room r;
+  room_start(&r, 19);
+  Room start = r;
+  memset(r.enemies, 0, sizeof(r.enemies));
+  r.hp = 2;
+  r.shots[0] = (RoomShot){.life=100, .hostile=1};
+  RoomInput input = {.move={0, 1}, .fire=1, .reward=ROOM_MULTISHOT};
+  RoomEvents e = room_step(&r, &input);
+  CHECK(e.offered && !e.picked && !e.opened && !r.reward && r.phase == ROOM_REWARD);
+  CHECK(!shots(&r, 0) && !shots(&r, 1));
+  Room frozen = r;
+  input.reward = 4;
+  steps(&r, input, 10);
+  CHECK(!memcmp(&r, &frozen, sizeof(r)));
+  input.reward = ROOM_PIERCING;
+  e = room_step(&r, &input);
+  CHECK(e.picked && e.opened && !e.fired && r.phase == ROOM_CLEAR && r.reward == ROOM_PIERCING);
+  CHECK(r.tick == frozen.tick && r.player.y == frozen.player.y);
+  input.reward = ROOM_LIFESTEAL;
+  r.player = v2(0, ROOM_Y - ROOM_PLAYER_RADIUS);
+  e = room_step(&r, &input);
+  CHECK(e.advanced && !e.won && !e.picked && !r.tick && !r.cooldown && r.hp == 2);
+  CHECK(r.encounter == 2 && r.phase == ROOM_FIGHT && r.reward == ROOM_PIERCING);
+  e = room_step(&r, &(RoomInput){.restart=1, .reward=ROOM_MULTISHOT});
+  CHECK(e.restarted && !memcmp(&start, &r, sizeof(r)));
+
+  // Two stationary targets, both wide enough to overlap a bolt for multiple ticks.
+  memset(r.enemies, 0, sizeof(r.enemies));
+  for (int i = 0; i < 2; i++)
+    r.enemies[i] = (RoomEnemy){.pos={0, i*3}, .kind=ROOM_SENTRY, .hp=3, .cooldown=120};
+  Room targets = r;
+  RoomInput fire = {.fire=1};
+  r.reward = ROOM_PIERCING;
+  room_step(&r, &fire);
+  steps(&r, (RoomInput){0}, 60);
+  CHECK(r.enemies[0].hp == 2 && r.enemies[1].hp == 2 && r.shots[0].hit_mask == 3);
+  steps(&r, (RoomInput){0}, 20);
+  CHECK(!shots(&r, 0));
+  room_step(&r, &fire);
+  CHECK(!r.shots[0].hit_mask);
+
+  r = targets;
+  r.reward = ROOM_MULTISHOT;
+  e = room_step(&r, &fire);
+  CHECK(e.fired && shots(&r, 0) == 3 && !r.shots[0].velocity.x);
+  CHECK(r.shots[1].velocity.x > 0 && r.shots[1].velocity.x == -r.shots[2].velocity.x);
+  CHECK(!room_step(&r, &fire).fired && shots(&r, 0) == 3);
+
+  r = targets;
+  r.reward = ROOM_LIFESTEAL;
+  r.hp--;
+  r.enemies[0].hp = 2;
+  r.enemies[1].hp = 1;
+  int healed = 0;
+  for (int i = 0; i < ROOM_HZ; i++) {
+    e = room_step(&r, &fire);
+    if (e.hits && !e.kills) CHECK(!e.healed && r.hp == ROOM_HEALTH - 1);
+    healed += e.healed;
+  }
+  CHECK(healed == 1 && r.hp == ROOM_HEALTH && !r.enemies[1].hp);
+  return 0;
+}
+
+static int check_playback(uint32_t seed, int reward) {
+  // Play from spawn, then feed the same consumed controls to an independent
+  // instance. No position, health or timer overrides.
+  enum { LIMIT = 30 * ROOM_HZ };
   RoomInput tape[LIMIT];
   RoomEvents events[LIMIT];
   Room a;
-  room_start(&a);
+  room_start(&a, seed);
   unsigned hits = 0, kills = 0, volleys = 0;
-  int opened = 0, count = 0;
+  int opened = 0, picked = 0, count = 0;
   while (count < LIMIT && a.phase != ROOM_WON) {
     RoomInput input = {0};
     for (int j = 0; j < ROOM_ENEMIES; j++) {
@@ -193,6 +257,8 @@ static int check_playback(void) {
         input.move.y = 1;
       break;
     }
+    if (a.phase == ROOM_REWARD)
+      input.reward = reward;
     if (a.phase == ROOM_CLEAR)
       input.move.y = 1;
     tape[count] = input;
@@ -203,12 +269,16 @@ static int check_playback(void) {
     kills |= e.kills;
     volleys |= e.volleys;
     opened += e.opened;
+    picked += e.picked;
+    if (e.opened) {
+      CHECK(hits == (1u << ROOM_ENEMIES) - 1 && hits == kills && volleys);
+      hits = kills = volleys = 0;
+    }
   }
-  CHECK(hits == (1u << ROOM_ENEMIES) - 1 && hits == kills && volleys);
-  CHECK(opened == 1 && a.phase == ROOM_WON && a.hp > 0);
+  CHECK(picked == !!seed && opened == 1 + !!seed && a.phase == ROOM_WON && a.hp > 0);
 
   Room b;
-  room_start(&b);
+  room_start(&b, seed);
   for (int i = 0; i < count; i++) {
     RoomEvents e = room_step(&b, &tape[i]);
     CHECK(!memcmp(&e, &events[i], sizeof(e)));
@@ -219,7 +289,9 @@ static int check_playback(void) {
 
 int main(void) {
   if (check_controls() || check_cover() || check_spacing() || check_sentry() ||
-      check_door() || check_retry() || check_playback())
+      check_door() || check_retry() || check_rewards() || check_playback(0, 0) ||
+      check_playback(42, ROOM_PIERCING) || check_playback(19, ROOM_MULTISHOT) ||
+      check_playback(42, ROOM_LIFESTEAL))
     return 1;
   puts("dungeon: ok");
   return 0;

@@ -40,9 +40,10 @@ int main(int argc, char **argv) {
   Game *game = game_create(&allocator, 42);
   CHECK(game && audio && !game->paused && !game->room.tick);
   uint32_t seed = 42;
-  CHECK(game_trace_format(game, &seed) == 1001 && !seed);
+  CHECK(game_trace_format(game, &seed) == 1008 && seed == 42);
   CHECK(!game_replay_step(game, "", 1.f / GAME_HZ, NULL));
-  CHECK(!game_replay_step(game, "D1 1 1 1 1 0 0 0 NaN", 1.f / GAME_HZ, &trace));
+  CHECK(!game_replay_step(game, "D8 1 1 1 1 0 0 0 0 NaN", 1.f / GAME_HZ, &trace));
+  CHECK(!game_replay_step(game, "D8 0 0 0 0 0 0 4 0 0", 1.f / GAME_HZ, &trace));
   CHECK(!game->paused && !game->room.tick && !trace.tick);
   Room *r = &game->room;
   Vec2 spawn = r->player;
@@ -114,6 +115,43 @@ int main(int argc, char **argv) {
   step(game, &input, NULL);
   CHECK(!r->cooldown && r->aim.x == aim.x && r->aim.y == aim.y);
 
+  // Clear a real encounter via live controls, keeping the trigger held.
+  input_key(&input, TK_S, TK_NONE, 0);
+  input_key(&input, TK_D, TK_NONE, 0);
+  input_key(&input, TK_3, TK_3, 1); // Must not select later on its own.
+  for (int i = 0; i < 15 * ROOM_HZ && r->phase == ROOM_FIGHT; i++) {
+    for (int j = 0; j < ROOM_ENEMIES; j++) {
+      RoomEnemy *enemy = &r->enemies[j];
+      if (!enemy->hp) continue;
+      input_pointer(&input, 700 + 50*enemy->pos.x, 450 - 50*enemy->pos.y, 1400, 900, 1400, 900, 1);
+      input_key(&input, TK_W, TK_W, enemy->kind == ROOM_SENTRY && r->player.y < 4);
+      break;
+    }
+    step(game, &input, NULL);
+  }
+  CHECK(r->phase == ROOM_REWARD);
+  step(game, &input, NULL);
+  tap(&input, TK_P);
+  tap(&input, TK_1);
+  step(game, &input, NULL);
+  CHECK(game->paused && !r->reward);
+  tap(&input, TK_P);
+  step(game, &input, NULL);
+  CHECK(!game->paused && r->phase == ROOM_REWARD);
+  tap(&input, TK_1);
+  tap(&input, TK_KP_2);
+  step(game, &input, audio);
+  CHECK(r->phase == ROOM_CLEAR && r->reward == ROOM_MULTISHOT && audible(audio));
+  input_key(&input, TK_W, TK_W, 1);
+  for (int i = 0; i < ROOM_HZ && r->phase == ROOM_CLEAR; i++)
+    step(game, &input, NULL);
+  CHECK(r->encounter == 2 && r->phase == ROOM_FIGHT);
+  step(game, &input, NULL);
+  CHECK(!r->cooldown);
+  input_button(left, 0);
+  input_button(left, 1);
+  step(game, &input, NULL);
+  CHECK(r->shots[2].life && r->cooldown);
   game_destroy(game, &allocator);
   audio_destroy(audio, &allocator);
   if (!trace.file)

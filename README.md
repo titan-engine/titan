@@ -103,9 +103,15 @@ ninja dungeon-dynamic
 ./build/dungeon/dynamic/titan --play
 ```
 
-Clear all six enemies, then walk north through the open door. Use the pillars for cover. Move with **WASD**, aim the in-game crosshair with the **mouse**, and tap or hold the **left button** to fire. **Esc** or **P** pauses and resumes. Losing focus pauses automatically; release the mouse button before firing again. **R** retries the room, even while paused. **M** toggles sound and **Q** quits.
+Move with **WASD**, aim with the **mouse**, and tap or hold the **left button** to fire. Use the pillars for cover. Clear the first room and press **1**, **2** or **3** (number row or keypad) to claim one gift:
 
-Record a room in any build, then replay headlessly from the fixed layout:
+- **1 Piercing** — each bolt hits every foe in its path once, up to a wall or pillar.
+- **2 Multishot** — fire three bolts in a fan at the normal firing rate.
+- **3 Lifesteal** — recover one health per kill, up to four.
+
+Walk north through the open gate. Your gift and remaining health carry into the second fight. Clear it and exit north to escape. **Esc** or **P** pauses and resumes. Losing focus pauses automatically. Release the mouse button before firing again after a pause or room change. **R** retries the entire run without a gift, even when paused. **M** toggles sound and **Q** quits.
+
+Record a run in any build, then replay headlessly:
 
 ```sh
 ./watch.py --play dungeon --record build/vault.jsonl   # Q to finish
@@ -113,7 +119,7 @@ Record a room in any build, then replay headlessly from the fixed layout:
 ./replay.py run build/vault.jsonl build/rerun.jsonl    # defaults to build/dungeon/hot/titan
 ```
 
-Dungeon v1 uses trace **1001**, without a seed. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
+Dungeon trace **1008** records the run seed (which sentry fires first in room two) and the reward key (`0` for none, `1`–`3` for a choice). Unseeded **1001** recordings still replay the original single room and win at its north gate. Restart any hot build from before this change. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
 
 ## Engine profiler
 

@@ -316,15 +316,75 @@ void dungeon_crosshair(Vec2 target) {
   glPopMatrix();
 }
 
-static void shot(const RoomShot *s) {
+static const struct {
+  const char *name, *line1, *line2;
+  unsigned color;
+} gifts[] = {
+  [ROOM_PIERCING] = {"PIERCING", "BOLTS PASS", "THROUGH FOES", ICE},
+  [ROOM_MULTISHOT] = {"MULTISHOT", "FIRE THREE", "BOLTS AT ONCE", 0xffc15e},
+  [ROOM_LIFESTEAL] = {"LIFESTEAL", "HEAL 1 HP", "ON EACH KILL", MINT},
+};
+
+static void reward_icon(int gift) {
+  unsigned color = gifts[gift].color;
+  draw_glow(0, 0, 1.77f, color, 0.26f);
+  ring(0, 0, 1.18f, 0.035f, color, 0.5f);
+  if (gift == ROOM_LIFESTEAL) {
+    diamond(0, 0, 0.66f, 0.94f, color);
+    rect(-0.34f, -0.10f, 0.68f, 0.20f, INK);
+    rect(-0.10f, -0.34f, 0.20f, 0.68f, INK);
+  } else if (gift == ROOM_MULTISHOT) {
+    for (int i = -1; i <= 1; i++) {
+      glPushMatrix();
+      glTranslatef(0, -0.64f, 0);
+      glRotatef(33*i, 0, 0, 1);
+      diamond(0, 0.91f, 0.14f, 0.72f, color);
+      diamond(0, 1.12f, 0.07f, 0.34f, IVORY);
+      glPopMatrix();
+    }
+  } else {
+    for (int i = -1; i <= 1; i += 2) {
+      diamond(0, i*0.36f, 0.88f, 0.24f, color);
+      diamond(0, i*0.36f, 0.65f, 0.16f, INK);
+    }
+    diamond(0, 0, 0.15f, 1.04f, IVORY);
+  }
+}
+
+static void reward_menu(void) {
+  draw_tint(INK, 0.78f);
+  draw_rect(-13.25f, -7.96f, 26.5f, 15.92f);
+  draw_text_centered(0, 6.27f, 0.081f, MINT, "ROOM CLEARED");
+  draw_text_centered(0, 5.18f, 0.133f, IVORY, "CHOOSE ONE GIFT");
+  for (int i = ROOM_PIERCING; i <= ROOM_LIFESTEAL; i++) {
+    unsigned color = gifts[i].color;
+    glPushMatrix();
+    glTranslatef((i-2)*7.5f, 0.08f, 0);
+    rect(-3.48f, -3.55f, 6.96f, 6.72f, 0x28273e);
+    rect(-3.4f, -3.47f, 6.8f, 6.56f, 0x131326);
+    rect(-3.48f, 3.09f, 6.96f, 0.08f, color);
+    diamond(0, 3.13f, 0.67f, 0.55f, color);
+    draw_text_centered(0, 3.39f, 0.075f, INK, (char[]){'0'+i, 0});
+    glTranslatef(0, 1.04f, 0);
+    reward_icon(i);
+    draw_text_centered(0, -1.61f, 0.087f, color, gifts[i].name);
+    draw_text_centered(0, -2.72f, 0.065f, IVORY, gifts[i].line1);
+    draw_text_centered(0, -3.49f, 0.065f, IVORY, gifts[i].line2);
+    glPopMatrix();
+  }
+  draw_text_centered(0, -4.58f, 0.074f, IVORY, "PRESS 1 / 2 / 3 TO CLAIM");
+}
+
+static void shot(const RoomShot *s, enum RoomReward reward) {
   draw_push_facing(s->pos, s->velocity);
   if (s->hostile) {
     draw_glow(0, 0, 0.75f, 0xff2b10, 0.88f);
     ring(0, 0, 0.21f, 0.21f, 0xff4623, 1);
     ring(0, 0, ROOM_SHOT_RADIUS, ROOM_SHOT_RADIUS, IVORY, 1);
   } else {
-    draw_glow(0, 0, 0.53f, ICE, 0.83f);
-    diamond(-0.17f, 0, 0.39f, ROOM_SHOT_RADIUS, ICE);
+    unsigned color = reward == ROOM_LIFESTEAL ? MINT : ICE;
+    draw_glow(0, 0, 0.53f, color, 0.83f);
+    diamond(-0.17f, 0, reward == ROOM_PIERCING ? 0.64f : 0.39f, ROOM_SHOT_RADIUS, color);
     diamond(0, 0, 0.19f, 0.07f, 0xffffff);
   }
   glPopMatrix();
@@ -349,9 +409,16 @@ static void hud(const Room *room, int paused) {
   for (int i = 0; i < ROOM_ENEMIES; i++)
     diamond(9.38f + i*0.57f, 8.32f, 0.19f, 0.27f, i < alive ? FLAME : 0x373149);
   int clear = room->phase == ROOM_CLEAR;
-  draw_text_centered(0, 8.59f, 0.076f, clear ? MINT : 0xffc880, clear ? "EXIT NORTH" : "EMBER VAULT");
-  draw_text_centered(0, -8.13f, 0.054f, 0xcac9e4,
+  if (room->reward) {
+    draw_text_centered(-2.70f, 8.54f, 0.062f, clear ? MINT : IVORY, clear ? "EXIT NORTH" : "ROOM 2/2");
+    draw_text_centered(2.70f, 8.54f, 0.062f, gifts[room->reward].color, gifts[room->reward].name);
+  } else {
+    draw_text_centered(0, 8.59f, 0.076f, clear ? MINT : 0xffc880, clear ? "EXIT NORTH" : "EMBER VAULT");
+  }
+  draw_text_centered(0, -8.13f, 0.054f, 0xcac9e4, room->phase == ROOM_REWARD ? "ESC/P PAUSE   R RETRY" :
                      "WASD MOVE   MOUSE AIM   LEFT CLICK FIRE   ESC/P PAUSE   R RETRY");
+  if (!paused && room->phase == ROOM_REWARD)
+    reward_menu();
   if (!paused && room->phase != ROOM_WON && room->phase != ROOM_LOST)
     return;
   int won = room->phase == ROOM_WON;
@@ -394,9 +461,10 @@ void dungeon_draw(const Room *room, int width, int height, int paused) {
     for (int i = 0; i < ROOM_ENEMIES; i++)
       enemy(&room->enemies[i]);
   }
-  player(room, time);
+  if (room->phase != ROOM_REWARD)
+    player(room, time);
   for (int i = 0; i < ROOM_SHOTS; i++)
     if (room->shots[i].life)
-      shot(&room->shots[i]);
+      shot(&room->shots[i], room->reward);
   hud(room, paused);
 }
