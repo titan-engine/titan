@@ -1,118 +1,141 @@
 # Titan: one C API, three ways to link it
 
-**Goal:** A module calls `physics_step(world, step)` regardless of how Titan was built. Changing a physics implementation should not require editing, rebuilding, or reloading gameplay in hot mode. Static builds should expose ordinary C calls to the optimizer, not rely on LTO to eliminate function pointers.
+Titan runs **Drift Salvage** and **Dungeon: Ember Vault** on Linux and macOS. Both use the same engine and game API. The build selects the game and how modules call each other; gameplay code doesn't branch on the link mode.
 
-## First playable: Drift Salvage
+The design test is still `physics_step(world, step)`. Changing its implementation in a hot build shouldn't require rebuilding or reloading Drift. In a static build the optimizer should see an ordinary C call without needing LTO to remove a dispatch table.
 
-Use a small salvage game to drive development. The engine owns the SDL window, OpenGL context, input and fixed-step clock. The game owns flight rules, meshes, rendering and persistent run state. Physics provides planar motion and circle contacts. Only the renderer adds a third dimension. Avoid generalizing the prototype renderer or building an asset pipeline until the game needs it.
+The build graph, linked modes, engine and child swaps, rollback and rebuild-on-save loop are implemented. See the [README](README.md) for setup and controls, [verification](#verification) for the tests that enforce these contracts and [remaining work](#remaining-work-and-limits) for current limits.
 
-`./watch.py --play` runs the game; `./watch.py --run` keeps the deterministic headless counter for reload testing. SDL is an external process-lifetime dependency, not a Titan module. No SDL callbacks point into unloadable code.
+## One game per build
 
-## Seeded sectors
+[configure.py](configure.py) declares each game's sources, public API, direct Titan dependencies, system libraries and private state version. The bootstrap calls `engine`; the engine imports `game` and `audio`. Each entry in `GAMES` supplies a different implementation of [the game API](src/game/game.h), not a new engine entry point or a runtime game selector.
 
-Live runs pick a nonzero 32-bit seed once, or take it from `--seed`. `Flight` retains the seed, sector and generated rocks through compatible reloads. Generation shuffles bounded cells with a local random stream independent of particles. A retry regenerates the current sector; new-run and advance controls are deterministic simulation inputs. Traces from v2 onward carry the initial seed and those controls. V1 replays reserve seed zero for the original field.
+| Game provider | Direct imports | Ninja targets and output |
+| --- | --- | --- |
+| [Drift Salvage](games/drift/game.c) | `physics`, `audio` | `drift-<mode>` or `<mode>` → `build/<mode>/` |
+| [Ember Vault](games/dungeon/game.c) | `audio` | `dungeon-<mode>` → `build/dungeon/<mode>/` |
+| [Test fixture](tests/fixture/game.c) | `audio` | `fixture-<mode>` → `build/fixture/<mode>/`; not playable |
 
-Large rocks split into two fragments and rich ones into three. Each original slot becomes a core. Append fragments in stable slots; a fragment never splits or yields salvage. A 64-bit event mask covers the worst case (14 originals plus 42 fragments). Debris starts moving on the next step and has a short grace period for ship contacts only. Rich cores add a bonus to the current haul, not to the quota count.
+Each output directory has its own `titan` executable and, where applicable, libraries, generated bindings and publication marker. `ninja` defaults to Drift `dynamic`; `ninja all` builds Drift in all three modes. `ninja check` covers all three providers. Dungeon doesn't call physics, but **every hot registry and manifest still includes engine, game, physics and audio**. A dynamic Dungeon executable has no Titan physics dependency.
 
-## Extraction
-
-The game reserves the carrier footprint on the left, deflects solid rocks there, and lets the ship fly above the deck. Six cores open the landing pad. Speed and position, not heading or a special button, determine docking. Points from earlier sectors survive a retry; the current haul only counts after docking. The HUD, audio cues and replay consume the same simulation result. V1 traces retain their original win-at-quota behavior.
-
-## Shipyard
-
-Between sectors one through four, selecting a part only previews its cost. Advancing commits at most one purchase from the bank, then initializes the next sector with that remaining balance and the run's installed parts. A retry restores those sector-entry values; a new run resets both. The flight model stays unchanged without upgrades. Trace v3 adds the consumed upgrade key (zero or 1–4), installed bitmask, selection and purchase events. Replaying v2 inputs means no purchases.
-
-## Audio across reloads
-
-The engine opens the SDL output device only for windowed play. It owns an opaque `AudioMixer *` created by the independently reloadable audio module. Gameplay translates per-step flight events into sounds, borrowing the mixer for that update. Tone parameters are copied; oscillators, envelopes and noise state survive swaps without pointing into any image.
-
-Mix on the main thread and queue 48 kHz float stereo to SDL. The playback thread only sees copied samples, never a Titan callback. Compatible reloads don't reopen the device or restart voices. A 2048-frame queue covers about 43 ms; longer stalls can still underrun. A missing audio device isn't fatal.
-
-## Development profiler
-
-Measure main-thread work at the existing module boundaries. The debug engine root holds a bounded frame history, audio queue observations and live image generations. F1 draws the overlay after game rendering, without touching simulation input or traces. Time the entire reload across the return to the bootstrap and re-entry into the engine; only advance a module's generation when its pinned descriptor changes. No profiler callbacks, label pointers or GL resources survive a swap. Release builds omit the profiler and have a different root size.
+[watch.py](watch.py) watches shared inputs and the selected game's source directories, not generated outputs. It serializes hot builds and optionally launches one process after the first success: `./watch.py --play` for Drift, `./watch.py --play dungeon` for Ember Vault, or `./watch.py --run` for the headless counter. Neither the engine nor the bootstrap watches source files or invokes the compiler.
 
 ## What the call resolves to
 
-| Mode | `physics_step` is defined by | Compiler default |
+| Mode | How `physics_step` reaches its implementation | Default profile |
 | --- | --- | --- |
-| `static` | Physics objects or archive linked into the executable | GCC/Clang, optional `-O3 -flto` at compile and link |
-| `dynamic` | `libtitan_physics.so`, linked as a dependency of gameplay | TinyCC where supported, otherwise system C compiler |
-| `hot` | A wrapper compiled into the consumer that calls the current physics implementation through a stable API slot | Same as `dynamic` |
+| `static` | Titan objects linked into the executable; system libraries need not be static | Release |
+| `dynamic` | A normal link-time dependency from Drift's game library to the physics library | Debug |
+| `hot` | A wrapper compiled into Drift calls through a stable physics API slot; no link-time Titan dependency | Debug |
 
-Static here means Titan modules, not necessarily libc or platform libraries. Keep linkage, optimization and compiler independently selectable: a debug static build is useful too. Start with Linux ELF; keep platform-specific loader and artifact naming code separate.
+Ninja regenerates the graph and tracks included headers with compiler depfiles. Link mode, compiler and profile are separate choices. Linux defaults to the system compiler for static builds and tries TinyCC for development builds with a native shared-library probe. macOS uses Apple Clang by default. `--cc` overrides `CC`; `--profile` applies to all modes. `--lto` is static-only. TinyCC gets neither LTO nor `-O3`.
 
-## The permanent boundary
+### Hot bindings
 
-**Only the bootstrap is permanent Titan code in hot mode.** Aim for roughly 100–300 lines of C. Nothing belongs there merely because it's convenient. The bootstrap has four responsibilities:
-
-1. Load the first engine generation and check its entry points.
-2. Retain one opaque `void *` root across engine generations. Never inspect, allocate or free the engine's state.
-3. Transfer control to the engine and wait for it to return `EXIT` or `RELOAD`.
-4. On `RELOAD`, validate and replace the engine, or resume the previous generation if the candidate fails.
-
-The bootstrap knows only the small, versioned engine entry contract and the OS calls needed to load an image. It doesn't know the module graph, registry layout, allocator, platform resources or frame loop. Static and regular dynamic builds call the linked engine entry point directly and omit the replacement machinery.
-
-**The engine is itself a reloadable module.** It runs the main loop. It manages game, physics and audio today. In hot mode it polls a completion manifest between ticks and while waiting for input. It creates the state root on first entry, resumes it on subsequent entries and tears it down on exit. Module handles, API slots and state live in persistent storage reachable from the root, never in the engine image. Replacing the engine need not reload its children.
-
-There are two reload paths:
-
-- **Ordinary modules:** if the engine image is unchanged, the running engine stages the changed children together and swaps them between frames. The bootstrap never regains control.
-- **Engine itself:** the engine returns `ENGINE_RELOAD` with the opaque root and a borrowed descriptor for the published manifest. The bootstrap opens the matching `libtitan_engine.so` alongside the old engine and checks the entry ABI. The candidate's `engine_resume` checks state and registry compatibility, binds its imports, then stages and commits any changed children from the same publication. This is the last fallible step before the bootstrap switches engines. On rejection the old engine resumes with untouched slots. Neither path reruns startup. The engine never unloads itself from its own call stack.
-
-Manual commands pass no manifest and target one module only. The input buffer and last observed manifest descriptor live in the engine root, so a swap does not discard a partially typed command or retry a rejected build.
-
-## Cross-module calls in hot mode
-
-The engine allocates a stable `titan_physics_api` slot in the persistent registry. Gameplay receives a pointer to that slot when bound. Its forwarding code is part of gameplay itself, **not** a permanent dispatch library. Gameplay doesn't link against any generation of physics. The engine opens the published `libtitan_physics.so` through a pinned descriptor with `RTLD_NOW | RTLD_LOCAL`. `misc/registry.py` generates typed slots, dependency-first loading, import binding and reverse-order unloading from `configure.py`. Symbol lookup happens at load time, never per tick.
+Implement and call the function normally. The declaration in [physics.h](src/physics/physics.h) is the source of truth:
 
 ```c
-// Public physics.h — unchanged for all consumers.
-#include "titan.h"
-#include <stdint.h>
-typedef struct PhysicsWorld PhysicsWorld;
 TITAN_API uint64_t physics_step(PhysicsWorld *world, uint64_t step);
 ```
 
-Implement `physics_step` once as an ordinary C function. In hot builds `misc/bindings.py` scans only `TITAN_API` prototypes and generates a table, a `titan_physics_get_api` query and a wrapper compiled into each consumer. The generated names header gives implementations and wrappers distinct module-specific symbols even on TinyCC. Static and dynamic builds skip generation entirely.
+Only hot builds run [bindings.py](misc/bindings.py). It scans marked prototypes in the designated header, not preprocessed C or included headers. Keep prototypes unconditional, name parameters and use typedefs for callbacks. The generator emits module-local names, a typed table, a `titan_physics_get_api` query and forwarding definitions for consumers. Distinct names avoid symbol collisions even on TinyCC. Lookup happens at load time, not per tick. The extra indirect call is a reason to keep tight loops inside modules.
 
-The query checks the signature and dependency fingerprint and table size before filling caller-provided storage. Each new consumer checks its expected imports against live slot ABIs. The replacement engine checks a registry fingerprint before using retained slots. Keep queries side-effect-free, including library constructors. No global symbol lookup or `-rdynamic` required.
+[registry.py](misc/registry.py) generates the engine's child slots, dependency-first loading, import binding and reverse-order shutdown. **Replace a slot's contents, never its address.** A consumer binds to the persistent slot, not a candidate table or a particular provider image. Swapping physics leaves Drift bound; swapping Drift binds the new consumer again. Even a forwarding wrapper becomes invalid when its consumer unloads.
 
-**On reload, replace the contents of the slot, not its address.** Slots must never move when the registry grows. A consumer can keep the slot pointer across provider or engine swaps, but must bind its own imports again when the consumer itself reloads. Don't cache individual function pointers across swaps. Even a forwarding wrapper becomes invalid when its consumer unloads.
+## What survives a reload
 
-The cost is an extra call through dispatch in hot builds, plus one forwarding definition per public function. Keep tight loops inside modules and expose operations on batches. The marked prototypes are the single source of truth. Keep the supported declaration syntax small rather than building a general C parser.
+The [bootstrap](src/bootstrap/main.c) is the permanent Titan executable in hot mode. It holds the engine image, its API slot and an opaque `void *` root. It never interprets, allocates or frees that root. Static and dynamic builds call the linked `engine_run` directly.
 
-## Ownership and reload rules
+SDL stays linked for the process lifetime so reloading the engine can't unload SDL's process-wide state. The frame loop and window management remain reloadable.
 
-- **Explicit instance ownership.** The engine owns a `Game *`, and each game owns a `PhysicsWorld *`. Each library defines and manages its private object layout. Callers pass a borrowed allocator to create and destroy; no callback is retained. The registry tracks code and interfaces, not instances. No per-module state roots or lifecycle hooks until there's a concrete need.
-- **Instance compatibility.** `TITAN_<MODULE>_STATE_VERSION` identifies the private instance schema (default `0` for stateless modules). Each game sets its own version in `configure.py`; other modules use their public headers. Bump it for incompatible changes. A swap must match the active generation's version, so validation doesn't require enumerating objects. The bootstrap's opaque engine root still has its own version and size check.
-- **No stale references.** Outside the managed API slots, persistent data must not depend on globals, strings, callbacks, destructors or other addresses inside an unloadable image. Use owned copies and stable handles. Before unloading any image, including the engine, drain jobs, stop or park affected threads outside that image, and detach callbacks and thread-local cleanup hooks. Rebind on resume, including after a rejected reload. Refuse a swap if the module can't safely detach.
-- **Compatibility:** start with a fixed, versioned query signature. Check API version and output capacity before writing the candidate table. Check required entries and persistent state schema before commit. Same `sizeof` does not mean compatible. For v1, public contract or state-layout changes require a rebuild and restart; no migration or mixed-version graph. Compiler depfiles track included headers for rebuilds. Fingerprints cannot see through typedefs or inspect private layouts; version those changes explicitly.
+On Linux the bootstrap can also provide [Wayland surface hooks](src/bootstrap/wayland.c). They live in the executable because Wayland retains pointers to generated interface descriptions for the lifetime of the proxy. The optional hint marks the window as a game before first show so the compositor can keep touchpad aiming active while movement keys are held. The engine detaches it before destroying the window.
 
-Reload only between frames, initially on one thread:
+The [engine](src/engine/engine.c) creates the root on first entry, resumes it after a swap and destroys it on exit. It retains the game, window, trace and debug profiler. Hot builds also retain the child registry, observed manifest descriptor and partial counter command. Replacing the engine doesn't rerun startup or reopen unchanged children.
 
-1. Link to a temporary file and publish a complete artifact by atomic rename on the same filesystem. On Linux, pin the published inode with an open descriptor until `dlclose`, and load through `/proc/self/fd/<fd>` so the live and candidate paths differ. Compare device and inode before `dlopen` to skip unchanged builds. Never truncate a mapped library. After the whole hot target succeeds, atomically publish `titan.ready` with each library's device, inode and nanosecond modification time. A failed build leaves the previous marker intact even if some libraries already linked.
-2. Check the pinned files against the observed manifest so that a later build cannot silently replace a sibling mid-swap. Stage changed candidates in dependency order, query into temporary tables and bind consumers to the permanent slot addresses. If loading or validation fails, discard all candidates, log why and continue with the old code and untouched state.
-3. Ensure no calls or queued work can run old code. Replace the live table and handle, then close the old handle. Resume with the same state. A struct copy is **not** thread synchronization; introduce a job barrier before adding workers or asynchronous callbacks.
+- **Instances belong to callers, not the registry.** The engine owns a `Game *`. Drift owns a `PhysicsWorld *` and embeds `Flight`; Dungeon embeds `Room`. The window owns the audio device and an opaque `AudioMixer *`. Pass a borrowed `TitanAllocator` from the same allocation domain to create and destroy. Don't retain allocator callbacks. Destroy instances before closing their modules.
+- **Persistent data must outlive the code that wrote it.** Outside managed slots, don't retain addresses of unloadable functions, globals, strings or cleanup hooks. For example, `game_title()` returns a borrowed string; the engine refreshes the SDL title after an accepted swap. Constructors and API queries must not change live state during staging.
+- **Compatibility is more than size.** The provider query checks the table size and a fingerprint of the module name, direct dependencies and ordered function signatures. The loader checks required entries, import ABIs and child state versions. A replacement engine checks the root version and size, registry fingerprint and imports before using retained modules.
+- **Version what the generator can't see.** Fingerprints don't inspect typedef layouts or private objects. Bump `TITAN_GAME_STATE_VERSION` in the relevant game declaration, the physics or audio state version in its header, or `ENGINE_STATE_VERSION` for incompatible engine state, even at equal size. Coordinate both sides of shared layout changes such as `TitanInput`. Rebuild and restart for incompatible changes, bootstrap edits, instrumentation changes or a debug/release switch.
 
-This protects against failed builds, loads and compatibility checks, not crashes or arbitrary bugs in newly executed native code.
+## Publishing and accepting a hot build
 
-## Implementation order
+1. **Publish by rename.** Link each output to a sibling temporary file and rename it into place. Never truncate a mapped image. Only after the entire hot target links, including the executable, does [publish.py](misc/publish.py) atomically replace `titan.ready`. It lists each library's name, device, inode and nanosecond modification time. A failed build can leave new files on disk without publishing them.
+2. **Pin the observed build.** The [loader](src/hot/image.c) finds siblings relative to the executable, not the working directory. Startup checks the engine and children against the marker if present. The running engine checks for a new marker between frames or counter ticks and every 100 ms while waiting for input. It keeps the marker open even on rejection, so it won't retry the same publication continuously.
+3. **Validate before switching.** Compare opened descriptors with that marker, including unchanged siblings. Reject a file overtaken by a later link. Skip a live device/inode pair before `dlopen`. Open changed images with `RTLD_NOW | RTLD_LOCAL`, query into temporary tables and bind imports to live slot addresses. Don't run gameplay during staging.
+4. **Commit at a safe point.** Only after all checks pass, update slots and handles and close superseded images. On failure discard the candidates and continue with the old code and objects. This protects against build, load and compatibility failures, not crashes or arbitrary bugs in accepted native code.
 
-1. **Build graph.** Extend `configure.py` and keep Ninja. Describe each module by name, sources, direct dependencies and whether it's reloadable. Generate separate `build/{static,dynamic,hot}/` paths and Ninja aliases. Keep self-regeneration, add header depfiles, separate compile/link flags, and support compiler overrides. Probe TinyCC by building and running a small shared-library test on native targets; don't pass it the release flags.
-2. **Static and dynamic baseline.** Run the same headless engine counter through the linked entry point in both builds. Verify equal results and inspect the dynamic dependencies.
-3. **Bootstrap and engine swap.** Implement the opaque root and versioned entry contract. Manually replace the running engine, then reject an incompatible engine and resume the previous one. Verify the counter survives both transitions and startup runs only once.
-4. **Independent module swaps.** Split gameplay and physics out of the headless counter. Add a persistent registry that uses the generated consumer bindings and versioned module queries. Swap physics without reloading gameplay. Verify gameplay has no link-time dependency on physics or a permanent dispatch library. Swap the engine again with both modules live, then reload gameplay and verify its imports are rebound.
-5. **Iteration loop.** `ninja hot` publishes a manifest and the engine reloads automatically. The optional `./watch.py` runs that target on save. `./watch.py --run` also starts Titan after the first successful build. Source watching stays outside the engine and bootstrap.
+The original library descriptor stays open until `dlclose` on both platforms. It identifies the publication and the running image in traces, even when the path on disk changes.
 
-## Acceptance tests
+| Platform | Linked libraries | How hot generations coexist |
+| --- | --- | --- |
+| Linux | ELF `.so` files with `$ORIGIN` lookup | Load `/proc/self/fd/<fd>` so old and new inodes have distinct paths. |
+| macOS | Mach-O `.dylib` files with `@loader_path` install names | Copy the signed bytes from the pinned descriptor to a unique private file so dyld sees a fresh path and inode. Unlink the copy after `dlopen`. |
 
-- **Audio:** verify silence, copied cue parameters, delay, panning, bounded output, continuous phase across buffer boundaries, pause and restart. Reject an incompatible mixer and recover on the next compatible publication.
-- **Sectors:** verify spawn clearance, bounds, non-overlap, identical retries, simultaneous fractures, fragment damage and removal, locked and high-speed approaches, extraction, bonus scoring, optional purchases, equipment effects, retry accounting, progression and seeded replay across linking modes. Preserve old traces.
-- **Flight:** shoot and collect the first core, brake, turn, pause on focus loss, restart, take hull damage, lose and win. Check planar collision response without opening a window.
-- **Baseline:** without swaps, all three modes produce `1, 2, 3`. Run with TinyCC and the system compiler where available.
-- **Automatic:** a completed build is detected without input. No publication means no automatic swap. Reject an incompatible game in a batch with new engine and physics images, then recover with a valid build. Preserve partial input across engine replacement and reject a marker overtaken by a newer link.
-- **Instances:** run two games independently, destroy one and keep ticking the other. Fail the world allocation and verify that the game allocation is released.
-- **Physics:** start at zero. Tick with `+1`, swap to `+10`, tick, reject a different state schema, tick again. Expect `1, 11, 21` in one process with one game load.
-- **Engine with live children:** replace the engine, then reject an incompatible engine. Expect `31, 41` even when the child libraries on disk differ from those in use.
-- **Game:** swap to double speed, reject an incompatible game, then revert only physics. Expect `61, 81, 83`. Finish with another engine swap and recovery after missing-symbol and missing-file failures.
+**Children only:** If the published engine still matches, the running engine stages and commits the changed children together. The bootstrap never regains control.
+
+**Engine changed:** The engine returns `ENGINE_RELOAD` with the root and a borrowed manifest descriptor. The bootstrap loads the candidate alongside the old engine and validates its [entry API](src/engine/engine.h). The candidate's `engine_resume` checks retained state, binds imports and stages any changed children from that same publication. Accepting those children is the last fallible step before switching engines. On rejection the old engine resumes with untouched slots. An engine never unloads itself from its own call stack.
+
+Manual counter commands (`r engine`, `r game`, `r physics`, `r audio`) bypass the manifest and target one image only. This is how tests can replace the engine while deliberately leaving different child files on disk.
+
+## A windowed frame
+
+[window.c](src/engine/window.c) owns the SDL window, OpenGL 2.1 context, input snapshot and fixed-step accumulator. A frame polls events, runs zero or more 120 Hz updates, refills audio, draws the game and optional profiler, then presents. At most 100 ms of elapsed time enters the accumulator per frame, bounding catch-up after a debugger stop or slow swap.
+
+### Input and presentation
+
+The engine lends a [TitanInput](src/input.h) snapshot to `game_update_live` for one step. Physical key positions drive movement; layout-aware shortcut symbols preserve the order of distinct last presses. [Button edges](src/engine/input_state.h) accumulate until a step consumes them. A tap can be both pressed and released without being held. Subsequent catch-up steps see held state without repeating edges. Focus loss clears pending presses, releases held controls and signals the game. Quit, mute and debug F1 are engine controls.
+
+Pointer coordinates use the full drawable in pixels, top left origin, even on high-DPI displays. `game_draw` gets the latest focused, in-window pointer or `NULL`, so the crosshair can move even on a frame without a tick. The engine hides the system cursor only when a pointer was supplied and the game returned `CURSOR_DRAWN`. [Viewport helpers](src/viewport.h) map pixels back to the centered, Y-up world without stretching it.
+
+### Audio and profiler
+
+Games translate step events into cues using a mixer borrowed for that update. The [audio module](src/audio/audio.h) copies tone parameters; voice phase, envelopes and noise state survive compatible swaps. The main thread mixes 48 kHz float stereo and queues copies to SDL, never a callback into reloadable code. The 2,048-frame target covers about 43 ms; longer stalls can underrun. A missing device isn't fatal.
+
+The [debug profiler](src/engine/profile.c) samples even when hidden. F1 toggles the overlay after game rendering, without entering simulation input or traces. The root keeps a history of 120 frames. The overlay averages update, mix, draw and swap timings over up to 30 completed frames. These are main-thread times, not GPU measurements. It also tracks steps, discarded time and queue depth; an empty queue observation isn't an exact underrun count.
+
+Hot reload timing includes the trip through the bootstrap and back, not compilation. Only a changed live descriptor advances a generation. Rejection increments the failure count without advancing generations. No profiler labels, callbacks or GL resources need to survive a swap. Release builds omit the profiler and have a different root size.
+
+## Game rules and replay
+
+Both games turn live input into private controls and share their simulation step with replay. The engine doesn't interpret a thrust key, an upgrade or a shot. The games share [geometry](src/titan_math.h), projection and [drawing helpers](src/draw.h), but own their rules, rendering and sound cues.
+
+### Drift Salvage
+
+[Flight](games/drift/flight.c) stays planar; only the renderer adds depth. A nonzero 32-bit run seed and sector determine the shuffled spawn cells independently of particle randomness. Retries regenerate the same field. New run and advance are simulation inputs.
+
+Original rock slots become cores. Large and rich rocks append two and three fragments respectively. Fragments start moving next step, get brief grace against the ship only, never split and yield no salvage. Stable slots let a 64-bit event mask cover 14 originals plus 42 fragments. Rich cores add points, not extra quota credit.
+
+Solid rocks deflect from the carrier. Six cores open the pad; position and speed, not heading or a button, determine docking. Only docking banks the haul. Between sectors one through four, selection previews a shipyard purchase; advancing commits at most one. Retry restores the sector-entry bank and equipment, while a new run resets both.
+
+### Dungeon: Ember Vault
+
+The [room](games/dungeon/room.c) has a fixed layout. Defeating all six enemies opens the north exit. The [game adapter](games/dungeon/game.c) converts the pointer to a world-space aim vector relative to the player. It gates held fire across pause and retry; focus loss wins over competing actions. Replay consumes the resulting fire control and aim, not mouse coordinates or device state. The room clock can pause or reset without resetting the trace clock.
+
+### Trace contract
+
+`game_trace_format` opts in with a positive output version and optional seed. Zero rejects recording and replay before opening a recording or emitting a replay header. The engine owns the JSONL stream, header, build markers and tick count. The game writes one row per recorded step at the supplied `GameTrace.tick`, including paused and retry steps. **Row N applies controls at N−1 and reports events and telemetry at N.**
+
+| Trace | Reset and controls |
+| --- | --- |
+| Drift v1 | Seed zero internally: original hand-placed field and win at quota. |
+| Drift v2 | Initial seed, new run and advance. Replay uses current sector and extraction rules with no upgrade key. |
+| Drift v3 | Seeded run plus the consumed upgrade key (0 or 1–4). Rows also report selection, installed parts and purchase events. |
+| Dungeon v1 (`1001`) | No seed. Movement, aim, fire, pause, restart and focus loss. Native control lines carry a `D1` tag. |
+
+[replay.py](replay.py) supports `events` and `run` for both games. `run` feeds only the initial seed when applicable and validated controls to the matching executable's headless `--replay` path. The engine requires a newline after at most 62 bytes and passes the line without it to `game_replay_step` for validation before stepping. Replay doesn't use a window, wall clock or reload polling. The HTML viewer and [flight report](misc/flight_report.py) are Drift-only.
+
+Hot traces identify the live images at startup and after accepted swaps. Markers don't archive code or advance the clock. A single-build replay can't recreate a sequence of swaps, and tuning or floating-point differences can change outcomes. Keep the observed trace as the original result.
+
+## Verification
+
+- **Headless:** Run `./configure.py` then `ninja check`. [Build checks](misc/check_build.py) inspect dependencies with `readelf` or `otool`, verify isolated manifests and run each provider in all modes. Both games count `1, 2, 3`; the fixture counts `7, 14, 21`. Native tests cover memory and arenas, instance cleanup, flight, room logic, presentation, input and offline mixing. Python tests cover bindings, watching, [replay](misc/test_replay.py) and flight reports.
+- **Reload and rollback:** In private copies, Drift ticks `1, 11, 21` after switching to faster physics and rejecting a schema mismatch. Further swaps exercise retained children, rebound game imports, missing symbols and files. Automatic tests cover stale startup markers, unpublished links, idle detection, partial commands, whole-build rejection and recovery, including incompatible audio.
+- **Windowed:** Separately, `python3 -m misc.check_window` runs [both hot games on Linux](tests/window.md) with offscreen SDL, dummy audio and controlled input. It checks rendering, queued sound, cursor and profiler behavior, rejection and recovery while retaining the GL context and audio device.
+- **[CI](.github/workflows/ci.yml):** Linux x86-64 and ARM64 run GCC and Clang with static LTO, TinyCC, and Clang debug with ASan and UBSan. macOS runs Apple Clang with static LTO. The offscreen job is Linux-only.
+
+## Remaining work and limits
+
+- **Platform coverage:** macOS has headless build and reload checks, not the Linux window probe. Native Wayland hint behavior still needs a compositor check; the [window test notes](tests/window.md) describe it.
+- **Incompatible state:** There is no migration or mixed-version graph. A restart is the recovery path. Supporting migration would require a way to validate and convert live instances without losing rollback.
+- **Concurrency:** Reload assumes a main-thread safe point. A table copy isn't synchronization. Before adding workers or asynchronous Titan callbacks, drain outstanding work, detach callbacks and thread-local cleanup hooks, and park threads outside retiring images. Refuse a swap if that can't be guaranteed.
+- **Game-specific tooling:** A new provider can decline recording. Supporting its traces also requires a reader for its controls; the shared game API doesn't make the Drift viewer universal. Keep renderers and asset handling game-specific until a shared requirement emerges.
