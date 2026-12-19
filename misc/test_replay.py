@@ -79,6 +79,26 @@ class DungeonReplayTests(unittest.TestCase):
                             actual = {**actual, "aim": expected["aim"]}
                         self.assertEqual(actual, expected)
 
+    def test_foundry_round_trip(self):
+        capture = subprocess.check_output(["build/dungeon/static/test/dungeon_game", "--foundry"], timeout=5)
+        steps = list(map(json.loads, capture.splitlines()))
+        events = [e["kind"] for s in steps for e in s["events"]]
+        for kind in ("rush", "crash", "blast", "snipe", "opened", "won", "restart"):
+            self.assertEqual(events.count(kind), 1, kind)
+        self.assertNotIn("hurt", events)
+        header = {"trace": 1005, "seed": 1005, "hz": 120, "mode": "static", "source": "observed"}
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp)/"room", Path(tmp)/"rerun"
+            src.write_bytes(json.dumps(header).encode() + b"\n" + capture)
+            subprocess.run([sys.executable, "replay.py", "run", src, dst, "--exe", "build/dungeon/static/titan"],
+                           check=True, timeout=5)
+            self.assertEqual(list(replay.records(dst)), [{**header, "source": "replay"}, *steps])
+            src.write_text(json.dumps({**header, "seed": 1}) + "\n")
+            with self.assertRaisesRegex(ValueError, "Foundry seed"):
+                list(replay.records(src))
+        with self.assertRaises(subprocess.CalledProcessError):
+            simulate("D5 0 0 0 0 0 0 0 0\n", "dungeon/static")
+
     def test_combat_events(self):
         # Shoot the western hound, then stand still through a sentry attack.
         inputs = "D1 0 0 1 0 0 0 -9 3\n" * 120 + "D1 0 0 0 0 0 0 0 0\n" * 800

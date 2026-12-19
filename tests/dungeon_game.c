@@ -32,10 +32,48 @@ static int audible(AudioMixer *audio) {
   return 0;
 }
 
+// Use only live input from spawn: bait the rush and first blast, sidestep
+// the sniper, disarm the second crawler, then clear the north exit.
+static int foundry(const TitanAllocator *allocator) {
+  Game *game = game_create(allocator, 1005);
+  uint32_t seed;
+  CHECK(game && game_trace_format(game, &seed) == 1005 && seed == 1005);
+  Room *r = &game->room;
+  CHECK(!game_replay_step(game, "D1 0 0 0 0 0 0 0 0", 1.f/GAME_HZ, NULL));
+  for (int tick = 0; tick < 10*ROOM_HZ && r->phase != ROOM_WON; tick++) {
+    TitanInput input = {.width=1400, .height=900, .mouse_inside=1};
+    input.keys[TK_A].held = (tick >= 115 && tick < 161) || (tick >= 470 && tick < 510);
+    input.keys[TK_D].held = (tick >= 208 && tick < 273) || (tick >= 315 && tick < 355);
+    input.keys[TK_W].held = (tick >= 208 && tick < 273) || (tick >= 515 && tick < 655) || r->phase == ROOM_CLEAR;
+    const int order[] = {3, 0, 2, 5, 4, 1};
+    int disarm = tick >= 325 && tick < 398 && r->enemies[2].hp;
+    for (size_t j = 0; j < sizeof(order)/sizeof(order[0]); j++) {
+      RoomEnemy *enemy = &r->enemies[disarm ? 2 : order[j]];
+      if (!enemy->hp) continue;
+      input.mouse_x = 700 + enemy->pos.x*50;
+      input.mouse_y = 450 - enemy->pos.y*50;
+      input.mouse[MOUSE_LEFT].held = disarm || tick < 70 || (tick >= 186 && tick < 310) || tick >= 435;
+      break;
+    }
+    step(game, &input, NULL);
+  }
+  CHECK(r->phase == ROOM_WON && r->hp == ROOM_HEALTH);
+  TitanInput retry = {0};
+  tap(&retry, TK_R);
+  step(game, &retry, NULL);
+  CHECK(!r->tick && r->foundry && r->enemies[0].kind == ROOM_BRUTE && r->phase == ROOM_FIGHT);
+  game_destroy(game, allocator);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--record"))
     trace.file = stdout;
   const TitanAllocator allocator = {malloc, free};
+  if (argc == 2 && !strcmp(argv[1], "--foundry")) {
+    trace.file = stdout;
+    return foundry(&allocator);
+  }
   AudioMixer *audio = audio_create(&allocator);
   Game *game = game_create(&allocator, 42);
   CHECK(game && audio && !game->paused && !game->room.tick);
