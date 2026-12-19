@@ -57,6 +57,8 @@ int main(int argc, char **argv) {
   input_button(left, 0);
   step(game, &input, audio);
   CHECK(r->tick == 1 && r->player.x < spawn.x && r->player.y > spawn.y);
+  Embers first = game->embers;
+  CHECK(first.next == 1 && first.slots[0].life > 0 && first.slots[0].vy > 0);
   CHECK(r->shots[0].life && r->shots[0].velocity.x > 0 && fabsf(r->shots[0].velocity.y) < 0.001f);
   CHECK(audible(audio));
   input_key(&input, TK_W, TK_NONE, 0);
@@ -74,6 +76,8 @@ int main(int argc, char **argv) {
   CHECK(r->cooldown == ROOM_FIRE_TICKS && audible(audio));
 
   unsigned tick = r->tick;
+  Embers frozen = game->embers;
+  CHECK(frozen.slots[0].y > first.slots[0].y);
   input_focus_lost(&input);
   tap(&input, TK_P);
   tap(&input, TK_R); // Focus loss wins over both shortcuts.
@@ -84,6 +88,7 @@ int main(int argc, char **argv) {
   tap(&input, TK_ESCAPE);
   step(game, &input, audio);
   CHECK(!game->paused && r->tick == tick);
+  CHECK(!memcmp(&game->embers, &frozen, sizeof(frozen)));
   for (int i = 0; i < ROOM_FIRE_TICKS; i++)
     step(game, &input, audio);
   CHECK(!r->cooldown && !audible(audio));
@@ -94,8 +99,10 @@ int main(int argc, char **argv) {
   tap(&input, TK_R);
   step(game, &input, audio);
   CHECK(!r->tick && !audible(audio));
+  CHECK(!game->embers.next && !game->embers.rng && !game->embers.slots[0].life);
   step(game, &input, audio);
   CHECK(r->tick == 1 && !r->cooldown);
+  CHECK(!memcmp(&game->embers, &first, sizeof(first)));
 
   tap(&input, TK_P);
   step(game, &input, audio);

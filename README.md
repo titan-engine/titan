@@ -115,6 +115,12 @@ Record a room in any build, then replay headlessly from the fixed layout:
 
 Dungeon v1 uses trace **1001**, without a seed. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
 
+## Particle effects
+
+[particles.h](src/particles.h) is a header-only helper for short-lived 2D effects. Store a zeroed `Particle` array and `int` cursor in the game instance. Call `particles_step(slots, capacity, dt)` once per active fixed step, then `particles_emit(slots, capacity, &next, particle)` for each new particle. Emission overwrites in ring order, even if a different slot has already expired. Draw only slots with `life > 0` (seconds remaining). Keep gameplay projectiles separate: they must not be evicted to make room for an effect.
+
+Drift keeps its 192 sparks and effects RNG. Ember Vault staggers rising embers across eight braziers in a 72-slot pool outside `Room`. Neither renderer advances the effect or draws random numbers. Pause freezes the pools and retry resets them; particles aren't recorded. **Restart an older hot Dungeon build once** for the new game state layout. Compatible reloads retain the live particles.
+
 ## Engine profiler
 
 Press **F1** while playing a debug build (the default for `hot` and `dynamic`). Sampling continues while hidden. The graph shows the last 120 frame intervals, newest on the right, with a 16.7 ms line. Amber bars exceed roughly one 60 Hz frame, red bars exceed two, and the graph clips at 40 ms.

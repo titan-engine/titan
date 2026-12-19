@@ -130,10 +130,24 @@ static void brazier(float x, float y, float time) {
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   diamond(x, y+0.1f, 0.21f, 0.38f+flicker, 0xffbf39);
   diamond(x, y, 0.13f, 0.26f, IVORY);
-  for (int i = 0; i < 4; i++) {
-    float h = fmodf(time*0.9f + i*0.25f + fabsf(x+y), 1);
-    diamond(x+0.21f*sinf(i*13+time*5), y+h, 0.03f, 0.055f, h > 0.7f ? FLAME : IVORY);
+}
+
+static void drifting_embers(const Embers *embers, float time) {
+  glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+  glBegin(GL_QUADS);
+  for (int i = 0; i < EMBERS; i++) {
+    const Particle *p = &embers->slots[i];
+    if (p->life <= 0)
+      continue;
+    float x = p->x + 0.07f*sinf(time*7 + i);
+    float fade = fminf(1, p->life*3);
+    draw_tint(FLAME, 0.24f*fade);
+    draw_diamond_quad(x, p->y, 0.085f, 0.13f);
+    draw_tint(p->life < 0.45f ? FLAME : 0xffc45a, fade);
+    draw_diamond_quad(x, p->y, 0.039f, 0.060f);
   }
+  glEnd();
+  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
 
 static void gate(int open, float time) {
@@ -186,10 +200,10 @@ static void vault(const Room *room, float time) {
     for (int t = -1; t <= 1; t += 2) {
       stone(side*12.32f, t*7.32f, 0.7f, 0.7f, 0, 0.7f, 8, 0x726079);
       stone(side*12.32f, t*7.32f, 0.40f, 0.4f, 0, 0.5f, 4, BRASS);
-      brazier(side*6, t*7.4f, time);
-      brazier(side*12.4f, t*3, time);
     }
   }
+  for (int i = 0; i < BRAZIERS; i++)
+    brazier(braziers[i].x, braziers[i].y, time);
   gate(room->phase == ROOM_CLEAR || room->phase == ROOM_WON, time);
   for (int i = 0; i < ROOM_PILLARS; i++)
     pillar(room_pillars[i]);
@@ -367,7 +381,7 @@ static void hud(const Room *room, int paused) {
   draw_text_centered(0, -0.53f, 0.068f, IVORY, paused ? "ESC/P RESUME   R RETRY" : "R RETRY");
 }
 
-void dungeon_draw(const Room *room, int width, int height, int paused) {
+void dungeon_draw(const Room *room, const Embers *embers, int width, int height, int paused) {
   if (!draw_ortho(width, height, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT, -4, 4))
     return;
   glClearColor(0.033f, 0.030f, 0.078f, 1);
@@ -385,6 +399,7 @@ void dungeon_draw(const Room *room, int width, int height, int paused) {
 
   float time = (float)room->tick / ROOM_HZ;
   vault(room, time);
+  drifting_embers(embers, time);
   if (room->phase == ROOM_FIGHT || room->phase == ROOM_LOST) {
     for (int i = 0; i < ROOM_ENEMIES; i++) {
       const RoomEnemy *e = &room->enemies[i];
