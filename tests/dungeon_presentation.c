@@ -69,7 +69,7 @@ int main(void) {
   AudioMixer *audio = audio_create(&allocator);
   CHECK(audio);
   Room room;
-  room_start(&room);
+  room_start(&room, 0);
   dungeon_sound(audio, &room, (RoomEvents){0});
   CHECK(v2_len_sq(energy(audio)) == 0);
   const RoomEvents cues[] = {
@@ -84,6 +84,12 @@ int main(void) {
     if (cues[i].hits) CHECK(e.x > e.y);
     if (cues[i].volleys) CHECK(e.y > e.x);
   }
+
+  room_start(&room, 1);
+  audio_reset(audio);
+  dungeon_sound(audio, &room, (RoomEvents){.fired=2});
+  Vec2 right = energy(audio);
+  CHECK(right.y > right.x && right.x > 0);
 
   // A killed sentry's charge should fade without waiting for a volley.
   audio_reset(audio);

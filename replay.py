@@ -12,11 +12,15 @@ ROOT = Path(__file__).resolve().parent
 FIELDS = ("turn", "thrust", "brake", "fire", "pause", "restart", "focus_lost")
 SEEDED_FIELDS = FIELDS + ("new_run", "advance")
 DUNGEON = 1001
+DUNGEON_COOP = 1011
+DUNGEON_AXES = ("move_x", "move_y", "p2_move_x", "p2_move_y", "p2_aim_x", "p2_aim_y")
+DUNGEON_FLAGS = ("fire", "pause", "restart", "focus_lost", "toggle_coop", "p2_fire")
 TRACE_FIELDS = {
     1: FIELDS, 2: SEEDED_FIELDS, 3: SEEDED_FIELDS + ("upgrade",),
     DUNGEON: ("move_x", "move_y", "fire", "pause", "restart", "focus_lost", "aim_x", "aim_y"),
+    DUNGEON_COOP: DUNGEON_AXES + DUNGEON_FLAGS + ("aim_x", "aim_y"),
 }
-CHOICES = {"turn": (-1, 0, 1), "upgrade": (0, 1, 2, 3, 4), "move_x": (-1, 0, 1), "move_y": (-1, 0, 1)}
+CHOICES = {"turn": (-1, 0, 1), "upgrade": (0, 1, 2, 3, 4), **dict.fromkeys(DUNGEON_AXES, (-1, 0, 1))}
 
 
 def valid_control(key, value):
@@ -30,8 +34,8 @@ def records(path):
     with path.open() as file:
         header = json.loads(file.readline())
         if type(header.get("trace")) is not int or header["trace"] not in TRACE_FIELDS or header.get("hz") != 120:
-            raise ValueError(f"{path}: expected Drift v1–3 or Dungeon 1001 at 120 Hz")
-        dungeon = header["trace"] == DUNGEON
+            raise ValueError(f"{path}: expected Drift v1–3 or Dungeon 1001/1011 at 120 Hz")
+        dungeon = header["trace"] in (DUNGEON, DUNGEON_COOP)
         if dungeon and "seed" in header:
             raise ValueError(f"{path}: Dungeon traces have no seed")
         seeded = header["trace"] in (2, 3)
@@ -83,7 +87,7 @@ def events(rows):
 
 def run(args, header, rows):
     # Only feed the initial seed and inputs, never captured simulation state.
-    dungeon = header["trace"] == DUNGEON
+    dungeon = header["trace"] in (DUNGEON, DUNGEON_COOP)
     default = ROOT / ("build/dungeon/hot/titan" if dungeon else "build/hot/titan")
     command = [args.exe or default, "--replay"]
     fields = TRACE_FIELDS[header["trace"]]
@@ -92,6 +96,10 @@ def run(args, header, rows):
 
     def encode(keys):
         # Nine significant digits per aim component keep lines below Titan's 62-byte limit.
+        if header["trace"] == DUNGEON_COOP:
+            axes = " ".join(str(keys[k]) for k in DUNGEON_AXES)
+            flags = "".join(str(keys[k]) for k in DUNGEON_FLAGS)
+            return f"D11 {axes} {flags} {keys['aim_x']:.8e} {keys['aim_y']:.8e}\n"
         values = (keys[k] for k in fields)
         controls = " ".join(f"{v:.8e}" if type(v) is float else str(v) for v in values)
         return ("D1 " if dungeon else "") + controls + "\n"
@@ -104,7 +112,7 @@ def run(args, header, rows):
 def timeline(path):
     rows = records(path)
     header = next(rows)
-    if header["trace"] == DUNGEON:
+    if header["trace"] in (DUNGEON, DUNGEON_COOP):
         raise ValueError("view only supports Drift Salvage; use events for Ember Vault")
     data = list(rows)
     return {"name": path.name, **header, "events": list(events(data)),

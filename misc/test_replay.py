@@ -27,20 +27,27 @@ class DungeonReplayTests(unittest.TestCase):
         capture = subprocess.check_output(["build/dungeon/static/test/dungeon_game", "--record"], timeout=5)
         steps = [json.loads(line) for line in capture.splitlines()]
         self.assertEqual(steps[0]["input"], dict(move_x=-1, move_y=1, fire=1, pause=0, restart=0,
-                                                 focus_lost=0, aim_x=4, aim_y=0))
+                                                 focus_lost=0, aim_x=4, aim_y=0, toggle_coop=0, p2_move_x=0,
+                                                 p2_move_y=0, p2_aim_x=0, p2_aim_y=0, p2_fire=0))
         self.assertEqual(steps[1]["input"]["fire"], 0)
         focus = next(i for i, s in enumerate(steps) if s["input"]["focus_lost"])
         self.assertEqual([s["phase"] for s in steps[focus:focus+3]], ["paused", "paused", "fight"])
         self.assertTrue(all(s["room_tick"] == steps[focus-1]["room_tick"] for s in steps[focus:focus+3]))
         self.assertFalse(steps[focus+3]["input"]["fire"])
         retries = [s for s in steps if {"kind": "restart"} in s["events"]]
-        self.assertEqual(len(retries), 2)
-        for retry in retries:
+        self.assertEqual(len(retries), 5)
+        for retry in retries[:-1]:
             self.assertEqual(retry["room_tick"], 0)
             self.assertFalse(steps[retry["tick"]]["input"]["fire"])
-        self.assertEqual(steps[-1]["input"]["aim_y"], 0)  # Outside the window.
+            self.assertFalse(steps[retry["tick"]]["input"]["p2_fire"])
+        self.assertNotIn("p2", steps[-1])
+        coop = [s for s in steps if "p2" in s]
+        self.assertTrue(coop[0]["input"]["toggle_coop"])
+        self.assertEqual(coop[1]["input"]["aim_y"], 0)  # Outside the window.
+        self.assertEqual(coop[1]["input"]["p2_aim_x"], -1)
+        self.assertIn({"kind": "fire", "player": 2}, coop[2]["events"])
 
-        header = {"trace": 1001, "hz": 120, "mode": "hot", "source": "observed"}
+        header = {"trace": 1011, "hz": 120, "mode": "hot", "source": "observed"}
         original = [header, {"tick": 0, "build": {"game": "first"}}, {**steps[0], "hp": -1, "x": 999},
                     {"tick": 1, "build": {"game": "second"}}, *steps[1:]]
         cli = [sys.executable, "replay.py"]
@@ -79,6 +86,34 @@ class DungeonReplayTests(unittest.TestCase):
                             actual = {**actual, "aim": expected["aim"]}
                         self.assertEqual(actual, expected)
 
+    def test_legacy_solo(self):
+        keys = dict(move_x=1, move_y=0, fire=1, pause=0, restart=0, focus_lost=0, aim_x=-9, aim_y=3)
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp)/"room", Path(tmp)/"rerun"
+            src.write_text(json.dumps({"trace": 1001, "hz": 120}) + "\n" +
+                           json.dumps({"tick": 1, "input": keys}) + "\n")
+            subprocess.run([sys.executable, "replay.py", "run", src, dst, "--exe", "build/dungeon/static/titan"],
+                           check=True, timeout=5)
+            header, step = replay.records(dst)
+            self.assertEqual(header["trace"], 1011)
+            self.assertNotIn("p2", step)
+            self.assertAlmostEqual(step["x"], 0.05)
+            self.assertEqual(step["events"], [{"kind": "fire"}])
+            self.assertEqual(step["input"], {**dict.fromkeys(replay.TRACE_FIELDS[1011], 0), **keys})
+
+    def test_team_loss_and_retry(self):
+        start = "D11 0 0 0 0 0 0 000010 0 0\n"
+        idle = "D11 0 0 0 0 0 0 000000 0 0\n"
+        retry = "D11 0 0 0 0 0 0 001000 0 0\n"
+        _, first, *steps, last = simulate(start + idle * 1200 + retry, "dungeon/static")
+        events = [e for s in steps for e in s["events"]]
+        self.assertEqual(events.count({"kind": "hurt", "player": 2}), 4)
+        self.assertEqual(events.count({"kind": "hurt"}), 4)
+        self.assertEqual(events.count({"kind": "lost"}), 1)
+        self.assertEqual(steps[-1]["phase"], "lost")
+        self.assertEqual(last["p2"], first["p2"])
+        self.assertEqual((last["phase"], last["hp"], last["room_tick"]), ("fight", 4, 0))
+
     def test_combat_events(self):
         # Shoot the western hound, then stand still through a sentry attack.
         inputs = "D1 0 0 1 0 0 0 -9 3\n" * 120 + "D1 0 0 0 0 0 0 0 0\n" * 800
@@ -94,7 +129,8 @@ class DungeonReplayTests(unittest.TestCase):
         idle = "D1 0 0 0 0 0 0 0 0\n"
         for bad in ("0 0 0 0 0 0 0\n", "D1 -2 0 0 0 0 0 0 0\n", "D1 0 0 2 0 0 0 0 0\n",
                     "D1 0 0 0 0 0 0 1\n", "D1 0 0 0 0 0 0 0 NaN\n", "D1 0 0 0 0 0 0 1e30 0\n",
-                    "D1 0 0 0 0 0 0 0 1junk\n", idle.rstrip()):
+                    "D1 0 0 0 0 0 0 0 1junk\n", idle.rstrip(), "D11 0 0 0 0 0 -2 000000 0 0\n",
+                    "D11 0 0 0 0 0 0 000002 0 0\n", "D11 0 0 0 0 0 0 00000 0 0\n"):
             with self.subTest(bad=bad), self.assertRaises(subprocess.CalledProcessError) as invalid:
                 simulate(idle + bad, "dungeon/static")
             self.assertIn("Invalid replay input at tick 1", invalid.exception.stderr)
@@ -106,7 +142,8 @@ class DungeonReplayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp)/"room"
             for key, value in (("move_y", 2), ("fire", True), ("pause", -1), ("aim_x", "0"),
-                               ("aim_y", float("inf")), ("aim_x", float("nan")), ("extra", 0)):
+                               ("aim_y", float("inf")), ("aim_x", float("nan")), ("extra", 0),
+                               ("toggle_coop", 2), ("p2_aim_x", 0.5), ("p2_move_y", -2), ("p2_fire", True)):
                 bad = {**row, "input": {**row["input"], key: value}}
                 src.write_text(json.dumps(header) + "\n" + json.dumps(bad) + "\n")
                 with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, "invalid input"):
