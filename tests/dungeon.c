@@ -21,7 +21,7 @@ static int shots(const Room *r, int hostile) {
 
 static int check_controls(void) {
   Room r;
-  room_start(&r);
+  room_start(&r, VAULT_RUN);
   Vec2 start = r.player;
   RoomInput input = {.move={1, 1}, .aim={-3, 0}, .fire=1};
   RoomEvents e = room_step(&r, &input);
@@ -43,7 +43,8 @@ static int check_controls(void) {
 
 static int check_cover(void) {
   Room r;
-  room_start(&r);
+  room_start(&r, VAULT_CLASSIC);
+  Vec2 pillar = vault_rooms[r.index].pillars[0];
   memset(r.enemies, 0, sizeof(r.enemies));
   r.enemies[0] = (RoomEnemy){.pos={-9, 0}, .aim={1, 0}, .kind=ROOM_SENTRY, .hp=6, .cooldown=1};
   r.player = v2(0, 0);
@@ -54,16 +55,16 @@ static int check_cover(void) {
   steps(&r, left, ROOM_HZ);
   CHECK(!shots(&r, 1) && !shots(&r, 0) && r.enemies[0].hp == 6 && r.hp == ROOM_HEALTH);
   float reach = ROOM_PILLAR_RADIUS + ROOM_PLAYER_RADIUS;
-  CHECK(fabsf(r.player.x - room_pillars[0].x - reach) < 0.0001f);
+  CHECK(fabsf(r.player.x - pillar.x - reach) < 0.0001f);
   steps(&r, (RoomInput){.move={-1, 1}}, 12);
-  CHECK(r.player.y > 0 && v2_len(v2_sub(r.player, room_pillars[0])) >= reach - 0.0001f);
+  CHECK(r.player.y > 0 && v2_len(v2_sub(r.player, pillar)) >= reach - 0.0001f);
 
   // A head-on chase must go around, not through, the same cover.
   r.player = v2(0, 0);
   r.enemies[0].kind = ROOM_HOUND;
   for (int i = 0; i < 6 * ROOM_HZ && r.hp == ROOM_HEALTH; i++) {
     room_step(&r, &(RoomInput){0});
-    CHECK(v2_len(v2_sub(r.enemies[0].pos, room_pillars[0])) >= ROOM_PILLAR_RADIUS + ROOM_ENEMY_RADIUS - 0.0001f);
+    CHECK(v2_len(v2_sub(r.enemies[0].pos, pillar)) >= ROOM_PILLAR_RADIUS + ROOM_ENEMY_RADIUS - 0.0001f);
   }
   CHECK(r.hp == ROOM_HEALTH - 1 && r.invulnerable == ROOM_INVULNERABLE_TICKS);
   steps(&r, (RoomInput){0}, ROOM_INVULNERABLE_TICKS - 1);
@@ -75,7 +76,7 @@ static int check_cover(void) {
 
 static int check_spacing(void) {
   Room r;
-  room_start(&r);
+  room_start(&r, VAULT_RUN);
   memset(r.enemies, 0, sizeof(r.enemies));
   // Already in bite range: only pack separation can move this hound.
   r.player = v2(0, 0);
@@ -108,7 +109,7 @@ static int check_spacing(void) {
 
 static int check_sentry(void) {
   Room r;
-  room_start(&r);
+  room_start(&r, VAULT_CLASSIC);
   memset(r.enemies, 0, sizeof(r.enemies));
   r.player = v2(0, -2);
   r.enemies[0] = (RoomEnemy){.pos={0, 5}, .kind=ROOM_SENTRY, .hp=6, .cooldown=ROOM_WINDUP_TICKS+1};
@@ -126,7 +127,8 @@ static int check_sentry(void) {
 
 static int check_door(void) {
   Room r;
-  room_start(&r);
+  room_start(&r, VAULT_RUN);
+  Room start = r;
   r.player = v2(0, ROOM_Y - ROOM_PLAYER_RADIUS);
   RoomInput up = {.move={0, 1}};
   steps(&r, up, 10);
@@ -143,16 +145,21 @@ static int check_door(void) {
   CHECK(!e.opened && !e.won && r.phase == ROOM_CLEAR);
   r.player.x = 0;
   e = room_step(&r, &up);
-  CHECK(e.won && r.phase == ROOM_WON);
-  Room won = r;
-  e = room_step(&r, &up);
-  CHECK(!e.won && !memcmp(&won, &r, sizeof(r)));
+  CHECK(e.entered && !e.won && r.index == 1 && r.phase == ROOM_FIGHT);
+  CHECK(r.hp == 1 && !r.tick && !r.cooldown && !r.invulnerable && !shots(&r, 0) && !shots(&r, 1));
+  CHECK(r.player.x == start.player.x && r.player.y == start.player.y && r.aim.y == 1);
+  CHECK(r.enemies[1].kind == ROOM_SENTRY && r.enemies[1].cooldown == ROOM_HZ);
+  CHECK(room_shot_blocked(&r, v2(-4, -2)) && !room_shot_blocked(&r, v2(-6, 2)));
+  steps(&r, (RoomInput){0}, 6 * ROOM_HZ);
+  CHECK(r.phase == ROOM_LOST && r.index == 1);
+  e = room_step(&r, &(RoomInput){.restart=1});
+  CHECK(e.restarted && !memcmp(&r, &start, sizeof(r)));
   return 0;
 }
 
 static int check_retry(void) {
   Room r;
-  room_start(&r);
+  room_start(&r, VAULT_RUN);
   Room start = r;
   int lost = 0, hurt = 0;
   for (int i = 0; i < 10 * ROOM_HZ; i++) {
@@ -171,16 +178,17 @@ static int check_retry(void) {
   return 0;
 }
 
-static int check_playback(void) {
-  // Play a full room from spawn, then feed the same consumed controls to
-  // an independent instance. No position, health or timer overrides.
-  enum { LIMIT = 15 * ROOM_HZ };
+static int check_playback(enum VaultMode mode) {
+  // Play from spawn, then feed the same consumed controls to an independent
+  // instance. No position, health or timer overrides.
+  enum { LIMIT = 30 * ROOM_HZ };
   RoomInput tape[LIMIT];
   RoomEvents events[LIMIT];
   Room a;
-  room_start(&a);
+  room_start(&a, mode);
+  Room start = a;
   unsigned hits = 0, kills = 0, volleys = 0;
-  int opened = 0, count = 0;
+  int opened = 0, entered = 0, count = 0;
   while (count < LIMIT && a.phase != ROOM_WON) {
     RoomInput input = {0};
     for (int j = 0; j < ROOM_ENEMIES; j++) {
@@ -198,6 +206,11 @@ static int check_playback(void) {
     tape[count] = input;
     RoomEvents e = room_step(&a, &input);
     events[count++] = e;
+    if (e.entered) {
+      entered++;
+      CHECK(!e.won && a.index == entered && opened == entered && !a.tick);
+      hits = kills = volleys = 0;
+    }
     CHECK(!(kills & e.kills));
     hits |= e.hits;
     kills |= e.kills;
@@ -205,21 +218,25 @@ static int check_playback(void) {
     opened += e.opened;
   }
   CHECK(hits == (1u << ROOM_ENEMIES) - 1 && hits == kills && volleys);
-  CHECK(opened == 1 && a.phase == ROOM_WON && a.hp > 0);
+  CHECK(opened == (mode == VAULT_RUN ? VAULT_ROOMS : 1) && entered == opened - 1);
+  CHECK(a.phase == ROOM_WON && a.hp > 0 && events[count-1].won);
+  Room won = a;
+  CHECK(!room_step(&a, &(RoomInput){.move={0, 1}}).won && !memcmp(&a, &won, sizeof(a)));
 
   Room b;
-  room_start(&b);
+  room_start(&b, mode);
   for (int i = 0; i < count; i++) {
     RoomEvents e = room_step(&b, &tape[i]);
     CHECK(!memcmp(&e, &events[i], sizeof(e)));
   }
   CHECK(!memcmp(&a, &b, sizeof(a)));
+  CHECK(room_step(&a, &(RoomInput){.restart=1}).restarted && !memcmp(&a, &start, sizeof(a)));
   return 0;
 }
 
 int main(void) {
   if (check_controls() || check_cover() || check_spacing() || check_sentry() ||
-      check_door() || check_retry() || check_playback())
+      check_door() || check_retry() || check_playback(VAULT_RUN) || check_playback(VAULT_CLASSIC))
     return 1;
   puts("dungeon: ok");
   return 0;

@@ -40,9 +40,10 @@ int main(int argc, char **argv) {
   Game *game = game_create(&allocator, 42);
   CHECK(game && audio && !game->paused && !game->room.tick);
   uint32_t seed = 42;
-  CHECK(game_trace_format(game, &seed) == 1001 && !seed);
+  CHECK(game_trace_format(game, &seed) == 1003 && !seed);
   CHECK(!game_replay_step(game, "", 1.f / GAME_HZ, NULL));
-  CHECK(!game_replay_step(game, "D1 1 1 1 1 0 0 0 NaN", 1.f / GAME_HZ, &trace));
+  CHECK(!game_replay_step(game, "D1 0 0 0 0 0 0 0 0", 1.f / GAME_HZ, NULL));
+  CHECK(!game_replay_step(game, "D3 1 1 1 1 0 0 0 NaN", 1.f / GAME_HZ, &trace));
   CHECK(!game->paused && !game->room.tick && !trace.tick);
   Room *r = &game->room;
   Vec2 spawn = r->player;
