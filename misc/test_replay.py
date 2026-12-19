@@ -4,8 +4,10 @@ import json
 import subprocess
 import sys
 import tempfile
+import tracemalloc
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import replay
 from configure import LIB_SUFFIX
@@ -18,6 +20,83 @@ def simulate(inputs, mode="hot", seed=None):
     result = subprocess.run(args, input=inputs, text=True,
                             capture_output=True, check=True, timeout=5)
     return [json.loads(line) for line in result.stdout.splitlines()]
+
+
+class StreamingReplayTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name)
+        self.src = self.directory / "capture"
+        self.dst = self.directory / "result"
+        self.exe = self.directory / "titan"
+
+    def write_trace(self, header, controls, count):
+        with self.src.open("w") as out:
+            print(json.dumps({"hz": 120, **header}), file=out)
+            encoded = json.dumps(controls)
+            for tick in range(1, count + 1):
+                print(f'{{"tick":{tick},"input":{encoded}}}', file=out)
+
+    def test_long_native_replays(self):
+        count = 30000
+        for header, keys in [({"trace": 3, "seed": 42}, {"upgrade": 2}),
+                             ({"trace": 1001}, {"aim_x": -1.25, "aim_y": 0.125})]:
+            with self.subTest(header=header):
+                controls = {**dict.fromkeys(replay.TRACE_FIELDS[header["trace"]], 0), **keys}
+                self.write_trace(header, controls, count)
+                args = SimpleNamespace(exe=None, output=self.dst)
+                tracemalloc.start()
+                try:
+                    rows = replay.records(self.src)
+                    replay.run(args, next(rows), rows)
+                    _, peak = tracemalloc.get_traced_memory()
+                finally:
+                    tracemalloc.stop()
+                # Even the shorter Drift stream alone is 600,000 bytes.
+                self.assertLess(peak, 512 * 1024)
+                rows = replay.records(self.dst)
+                self.assertEqual(next(rows)["source"], "replay")
+                for row in rows:
+                    if "input" in row:
+                        self.assertEqual(row["input"], controls)
+                self.assertEqual(row["tick"], count)
+                self.dst.unlink()
+
+    def check_failure(self, script, expected, created=()):
+        if script:
+            self.exe.write_text("#!/bin/sh\n" + script + "\n")
+            self.exe.chmod(0o700)
+        before = set(self.directory.iterdir())
+        command = [sys.executable, replay.ROOT / "replay.py", "run", self.src, self.dst, "--exe", self.exe]
+        result = subprocess.run(command, cwd=self.directory, capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("replay: ", result.stderr)
+        self.assertIn(expected, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(set(self.directory.iterdir()), before.union(created))
+
+    def test_late_invalid_input(self):
+        self.write_trace({"trace": 1}, dict.fromkeys(replay.FIELDS, 0), 20000)
+        with self.src.open("a") as out:
+            print('{"tick":20001,"input":{}}', file=out)
+        # The child must have received input before validation reaches the bad row.
+        self.check_failure("read line; echo started > marker; exec cat", "invalid input at step 20001",
+                           created=[self.directory / "marker"])
+
+    def test_failed_launch_exit_and_broken_pipe(self):
+        self.write_trace({"trace": 1}, dict.fromkeys(replay.FIELDS, 0), 20000)
+        for script, expected in [(None, str(self.exe)),
+                                 ("echo partial; cat >/dev/null; exit 23", "exit status 23"),
+                                 ("echo partial; exit 17", "exit status 17"),
+                                 ("echo partial; exit 0", "Broken pipe")]:
+            with self.subTest(script=script):
+                self.check_failure(script, expected)
+
+    def test_concurrent_destination(self):
+        self.write_trace({"trace": 1}, dict.fromkeys(replay.FIELDS, 0), 1)
+        self.check_failure("cat; echo other > result", "File exists", created=[self.dst])
+        self.assertEqual(self.dst.read_text(), "other\n")
 
 
 class DungeonReplayTests(unittest.TestCase):
