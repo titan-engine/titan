@@ -2,6 +2,7 @@
 #include "src/engine/input_state.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // Release builds run this too, so don't use assert under NDEBUG.
@@ -427,8 +428,89 @@ static int check_controls(void) {
   return 0;
 }
 
+static int check_ghost(void) {
+  const TitanAllocator allocator = {malloc, free};
+  FILE *file = tmpfile();
+  CHECK(file);
+  uint32_t header[] = {86, 1, 3, GHOST_DOCKED};
+  GhostPose poses[] = {{0,-1,0,0}, {2,3,1,1}, {DOCK_X,0,2,QUOTA}};
+  fputs("DSG1", file);
+  fwrite(header, sizeof(header), 1, file);
+  fwrite(poses, sizeof(poses), 1, file);
+  rewind(file);
+  Ghost *g = ghost_load(file, 86, &allocator);
+  CHECK(g && !ghost_pose(g) && g->splits[0] == 2 && g->splits[QUOTA-1] == 3);
+  Flight f;
+  flight_start(&f, 86, 1);
+  CHECK(ghost_matches(g, &f));
+  ghost_step(g, &f, READY);
+  CHECK(!g->elapsed);
+  f.phase = FLYING;
+  ghost_step(g, &f, READY);
+  CHECK(ghost_pose(g)->y == -1);
+  f.phase = PAUSED;
+  ghost_step(g, &f, FLYING);
+  ghost_step(g, &f, PAUSED);
+  CHECK(g->elapsed == 1);
+  f.phase = FLYING;
+  ghost_step(g, &f, PAUSED);
+  CHECK(ghost_pose(g)->x == 2 && ghost_pose(g)->heading == 1);
+  f.cargo = 1;
+  ghost_step(g, &f, FLYING);
+  CHECK(g->split == 1 && g->split_tick == 3 && ghost_pose(g)->x == DOCK_X);
+  ghost_step(g, &f, FLYING);
+  CHECK(!ghost_pose(g) && g->elapsed == 4);
+  f.phase = LOST;
+  ghost_step(g, &f, FLYING);
+  ghost_step(g, &f, LOST);
+  CHECK(g->elapsed == 5 && g->split_tick == 3);
+  flight_start(&f, 86, 1);
+  ghost_step(g, &f, LOST);
+  CHECK(!g->elapsed && !g->split && !ghost_pose(g));
+  f.phase = FLYING;
+  ghost_step(g, &f, READY);
+  CHECK(ghost_pose(g)->y == -1);
+  f.phase = RECOVERED;
+  f.cargo = QUOTA;
+  ghost_step(g, &f, FLYING);
+  ghost_step(g, &f, RECOVERED);
+  CHECK(g->elapsed == 2 && g->split == QUOTA && g->split_tick == 2);
+  flight_start(&f, 86, 2);
+  ghost_step(g, &f, RECOVERED);
+  CHECK(!ghost_matches(g, &f) && !g->elapsed);
+  flight_start(&f, 87, 1);
+  CHECK(!ghost_matches(g, &f));
+  free(g);
+
+  // An overlapping reference must not affect controls, contacts, events or telemetry.
+  Game *a = game_create(&allocator, 86), *b = game_create(&allocator, 86);
+  rewind(file);
+  CHECK(a && b && game_load_ghost(b, &allocator, file));
+  fclose(file);
+  GameTrace plain = {tmpfile(), 0}, race = {tmpfile(), 0};
+  CHECK(plain.file && race.file);
+  TitanInput keys = {0};
+  keys.keys[TK_W].held = keys.keys[TK_SPACE].held = 1;
+  for (int i = 1; i <= 150; i++) {
+    plain.tick = race.tick = i;
+    game_update_live(a, &keys, 1.0f/GAME_HZ, NULL, &plain);
+    game_update_live(b, &keys, 1.0f/GAME_HZ, NULL, &race);
+  }
+  rewind(plain.file);
+  rewind(race.file);
+  int c;
+  while ((c = fgetc(plain.file)) != EOF)
+    CHECK(c == fgetc(race.file));
+  CHECK(feof(plain.file) && fgetc(race.file) == EOF && feof(race.file));
+  fclose(plain.file);
+  fclose(race.file);
+  game_destroy(a, &allocator);
+  game_destroy(b, &allocator);
+  return 0;
+}
+
 int main(void) {
-  if (check_math() || check_boundaries() || check_input() || check_controls() || check_sectors() ||
+  if (check_ghost() || check_math() || check_boundaries() || check_input() || check_controls() || check_sectors() ||
       check_extraction() || check_fractures() || check_upgrades())
     return 1;
   Flight f;

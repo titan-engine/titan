@@ -120,6 +120,25 @@ void flight_start(Flight *flight, uint32_t seed, int sector);
 FlightEvents flight_update(Flight *flight, const GameInput *input, float dt);
 void flight_sound(AudioMixer *mixer, const Flight *flight, FlightEvents events);
 void flight_record(GameTrace *trace, const GameInput *input, const Flight *flight, FlightEvents events);
-void flight_draw(const Flight *flight, int width, int height);
+// Presentation only. Never feed the reference back into Flight or physics.
+typedef struct {
+  float x, y, heading;
+  uint32_t cargo;
+} GhostPose;
+
+enum { GHOST_END, GHOST_LOST, GHOST_DOCKED };
+typedef struct {
+  uint32_t seed, sector, count, result;
+  uint32_t splits[QUOTA]; // One-based active tick for each core, zero if not reached.
+  uint64_t elapsed, split_tick;
+  int split;
+  GhostPose poses[];
+} Ghost;
+
+Ghost *ghost_load(FILE *file, uint32_t seed, const TitanAllocator *allocator);
+int ghost_matches(const Ghost *ghost, const Flight *flight);
+void ghost_step(Ghost *ghost, const Flight *flight, enum Phase before);
+const GhostPose *ghost_pose(const Ghost *ghost);
+void flight_draw(const Flight *flight, const Ghost *ghost, int width, int height);
 
 #endif

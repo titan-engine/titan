@@ -1,11 +1,13 @@
 """Exercise the native fixed-step path without SDL or a display."""
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import replay
 from configure import LIB_SUFFIX
@@ -116,6 +118,81 @@ class DungeonReplayTests(unittest.TestCase):
                 src.write_text(json.dumps(h) + "\n" + json.dumps(r) + "\n")
                 with self.assertRaises(ValueError):
                     list(replay.records(src))
+
+
+class GhostTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / "flight"
+
+    def write(self, *rows):
+        self.path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    def test_select_post_step_telemetry(self):
+        idle = "0 0 0 0 0 0 0 0 0\n"
+        burn = "0 1 0 0 0 0 0 0 0\n"
+        pause = "0 0 0 0 1 0 0 0 0\n"
+        restart = "0 0 0 0 0 1 0 0 0\n"
+        new = "0 0 0 0 0 0 0 1 0\n"
+        header, build, *rows = simulate(idle + burn + pause + idle + pause + restart + burn + new + burn, seed=86)
+        rows[1]["x"] = 4.5  # Deliberately different from a simulation of these inputs.
+        self.write(header, build, *rows[:2], {**build, "tick": 2}, *rows[2:])
+        target, track = replay.ghost_track(self.path, 1)
+        self.assertEqual(target, (86, 1))
+        self.assertEqual(replay.GHOST_HEADER.unpack_from(track), (b"DSG1", 86, 1, 2, 0))
+        first, second = replay.GHOST_POSE.iter_unpack(track[replay.GHOST_HEADER.size:])
+        self.assertEqual(first[0], 4.5)
+        self.assertAlmostEqual(second[1], rows[4]["y"])
+        self.assertEqual(replay.ghost_track(self.path, 2)[0], (86, 1))
+        self.assertEqual(replay.ghost_track(self.path, 3)[0], (rows[-1]["seed"], 1))
+        with patch.object(replay, "GHOST_LIMIT", 1), self.assertRaisesRegex(ValueError, "15 minutes"):
+            replay.ghost_track(self.path, 1)
+        for attempt in (0, 4):
+            with self.assertRaises(ValueError):
+                replay.ghost_track(self.path, attempt)
+
+    def test_v2_terminal_and_advance(self):
+        header, step = simulate("0 1 0 0 0 0 0 0 0\n", "static", 42)
+        del step["input"]["upgrade"]
+        dock = {**step, "phase": "recovered", "cargo": 6}
+        advance = {**step, "tick": 3, "phase": "ready", "sector": 2, "input": {**step["input"], "advance": 1}}
+        self.write({**header, "trace": 2}, dock, {**dock, "tick": 2}, advance,
+                   {**step, "tick": 4, "sector": 2, "phase": "lost"})
+        for n, result in ((1, 2), (2, 1)):
+            target, track = replay.ghost_track(self.path, n)
+            self.assertEqual(target, (42, n))
+            self.assertEqual(replay.GHOST_HEADER.unpack_from(track), (b"DSG1", 42, n, 1, result))
+
+    def test_bad_trace(self):
+        header, step = simulate("0 1 0 0 0 0 0 0 0\n", "static", 42)
+        for field, value in (("x", float("nan")), ("y", 999), ("heading", float("inf")), ("cargo", True),
+                             ("sector", 2), ("seed", 1), ("tick", True), ("phase", "paused"), ("phase", "won")):
+            self.write(header, {**step, field: value})
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                replay.ghost_track(self.path, 1)
+        for version in (1, 1001):
+            self.write({"trace": version, "hz": 120})
+            with self.assertRaisesRegex(ValueError, "seeded Drift"):
+                replay.ghost_track(self.path, 1)
+        self.path.write_bytes(b" " * 65537)
+        with self.assertRaisesRegex(ValueError, "64 KiB"):
+            replay.ghost_track(self.path, 1)
+
+    def test_native_rejects_bad_tracks_before_window_or_record(self):
+        header = replay.GHOST_HEADER.pack(b"DSG1", 42, 1, 1, 0)
+        pose = replay.GHOST_POSE.pack(0, -1, 1.57, 0)
+        for bad in (b"", header, header + pose[:-1], header + pose + b"!",
+                    replay.GHOST_HEADER.pack(b"DSG1", 43, 1, 1, 0) + pose,
+                    replay.GHOST_HEADER.pack(b"DSG1", 42, 6, 1, 0) + pose,
+                    replay.GHOST_HEADER.pack(b"DSG1", 42, 1, 0xffffffff, 0),
+                    header + replay.GHOST_POSE.pack(0, 0, float("nan"), 0)):
+            cmd = ["build/static/titan", "--play", "--seed", "42", "--ghost-stdin", "--record", self.path]
+            result = subprocess.run(cmd, input=bad, capture_output=True, timeout=5,
+                                    env=dict(os.environ, SDL_VIDEODRIVER="dummy"))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Invalid or unsupported ghost", result.stderr)
+            self.assertFalse(self.path.exists())
 
 
 class ReplayTests(unittest.TestCase):

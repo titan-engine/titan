@@ -221,9 +221,18 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv,
     int simulate = argc >= 2 && !strcmp(argv[1], "--replay");
     const char *record = NULL;
     uint32_t seed = 0;
+    int ghost = 0;
     int arg = play || simulate ? 2 : 1;
-    while (arg + 1 < argc) {
-      const char *option = argv[arg], *value = argv[arg+1];
+    while (arg < argc) {
+      const char *option = argv[arg];
+      if (play && !ghost && !strcmp(option, "--ghost-stdin")) {
+        ghost = 1;
+        arg++;
+        continue;
+      }
+      if (arg + 1 == argc)
+        break;
+      const char *value = argv[arg+1];
       if (play && !record && !strcmp(option, "--record")) {
         record = value;
       } else if ((play || simulate) && !seed && !strcmp(option, "--seed")) {
@@ -236,8 +245,8 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv,
       }
       arg += 2;
     }
-    if (arg != argc) {
-      fprintf(stderr, "Usage: %s [--play [--record FILE] [--seed 1..4294967295] | --replay [--seed N]]\n", argv[0]);
+    if (arg != argc || (ghost && !seed)) {
+      fprintf(stderr, "Usage: %s [--play [--record FILE] [--seed 1..4294967295 [--ghost-stdin]] | --replay [--seed N]]\n", argv[0]);
       return ENGINE_ERROR;
     }
     // Supply a fresh seed only for live play. Games interpret zero on replay.
@@ -252,6 +261,14 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv,
     if (!state) {
       fprintf(stderr, "Engine startup failed.\n");
       return ENGINE_ERROR;
+    }
+    if (ghost) {
+      const TitanAllocator allocator = {malloc, free};
+      if (!game_load_ghost(state->game, &allocator, stdin)) {
+        fprintf(stderr, "Invalid or unsupported ghost. Use replay.py race with Drift Salvage.\n");
+        shutdown_engine(state);
+        return ENGINE_ERROR;
+      }
     }
     int version = 0;
     uint32_t trace_seed = 0;

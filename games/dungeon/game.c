@@ -131,6 +131,13 @@ void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer 
   update(game, &controls, audio, trace);
 }
 
+int game_load_ghost(Game *game, const TitanAllocator *allocator, FILE *file) {
+  (void)game;
+  (void)allocator;
+  (void)file;
+  return 0;
+}
+
 int game_trace_format(const Game *game, uint32_t *seed) {
   (void)game;
   *seed = 0;
