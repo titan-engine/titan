@@ -9,6 +9,7 @@
 #define FLAME  0xff6a30
 #define ICE    0x59f6ff
 #define MINT   0x6affbb
+#define GOLD   0xffc553
 
 static void rect(float x, float y, float w, float h, unsigned color) {
   draw_tint(color, 1);
@@ -167,9 +168,18 @@ static void gate(int open, float time) {
   }
 }
 
-static void vault(const Room *room, float time) {
+static void vault(const Room *room, enum Route route, float time) {
   rect(-12.82f, -7.88f, 25.64f, 15.72f, 0x18152b);
   floor_tiles();
+  if (route_reward(route)) {
+    unsigned color = route == ROUTE_SPRING ? MINT : GOLD;
+    draw_glow(0, 0, 8, color, 0.19f);
+    ring(0, 0, 2.45f, 0.055f, color, 0.7f);
+    for (int i = 0; i < 8; i++) {
+      Vec2 p = v2_scale(v2_dir(i * TITAN_TAU / 8), 2.45f);
+      diamond(p.x, p.y, 0.10f, 0.15f, color);
+    }
+  }
   for (int side = -1; side <= 1; side += 2) {
     for (int i = -12; i < 12; i++) {
       rect(i+0.02f, side*ROOM_Y, 0.96f, side*0.70f, i%3 ? 0x45415c : 0x524f68);
@@ -330,7 +340,32 @@ static void shot(const RoomShot *s) {
   glPopMatrix();
 }
 
-static void hud(const Room *room, int paused) {
+static void gem_row(float x, float y, int count) {
+  for (int i = 0; i < count; i++) {
+    float cx = x + (i - (count-1)*0.5f)*0.82f;
+    draw_glow(cx, y, 0.87f, GOLD, 0.4f);
+    stone(cx, y, 0.33f, 0.48f, -0.07f, 0.24f, 4, GOLD);
+    diamond(cx-0.09f, y+0.12f, 0.09f, 0.16f, IVORY);
+  }
+}
+
+static void path_card(float x, enum Route route) {
+  int spring = route == ROUTE_SPRING;
+  unsigned color = spring ? MINT : GOLD;
+  rect(x-4.9f, -3.55f, 9.8f, 6.35f, INK);
+  rect(x-4.9f, 2.77f, 9.8f, 0.06f, color);
+  rect(x-4.9f, -3.58f, 9.8f, 0.06f, BRASS);
+  draw_glow(x, 2.8f, 2.5f, color, 0.24f);
+  diamond(x, 2.8f, 0.79f, 0.79f, color);
+  diamond(x, 2.8f, 0.71f, 0.71f, INK);
+  draw_text_centered(x, 3.08f, 0.08f, IVORY, spring ? "1" : "2");
+  draw_text_centered(x, 1.65f, 0.105f, color, spring ? "WELLSPRING" : "TREASURY");
+  draw_text_centered(x, 0.32f, 0.066f, IVORY, spring ? "FULL HEAL" : "NO HEAL");
+  draw_text_centered(x, -0.55f, 0.058f, 0xcac9e4, spring ? "2 HOUNDS   1 SENTRY" : "3 HOUNDS   2 SENTRIES");
+  gem_row(x, -2.25f, route_reward(route));
+}
+
+static void hud(const Room *room, enum Route route, int paused) {
   // Dim torch spill behind the lettering, not the playable floor.
   draw_tint(INK, 0.65f);
   draw_rect(-13, 7.96f, 26, 1.04f);
@@ -349,25 +384,38 @@ static void hud(const Room *room, int paused) {
   for (int i = 0; i < ROOM_ENEMIES; i++)
     diamond(9.38f + i*0.57f, 8.32f, 0.19f, 0.27f, i < alive ? FLAME : 0x373149);
   int clear = room->phase == ROOM_CLEAR;
-  draw_text_centered(0, 8.59f, 0.076f, clear ? MINT : 0xffc880, clear ? "EXIT NORTH" : "EMBER VAULT");
-  draw_text_centered(0, -8.13f, 0.054f, 0xcac9e4,
-                     "WASD MOVE   MOUSE AIM   LEFT CLICK FIRE   ESC/P PAUSE   R RETRY");
+  const char *name = route == ROUTE_SPRING ? "WELLSPRING" : route == ROUTE_TREASURE ? "TREASURY" : "EMBER VAULT";
+  const char *exit = route == ROUTE_VAULT ? "PATHS NORTH" : "EXIT NORTH";
+  draw_text_centered(0, 8.59f, 0.076f, clear || route == ROUTE_SPRING ? MINT : GOLD, clear ? exit : name);
+  draw_text_centered(0, -8.13f, 0.054f, 0xcac9e4, route == ROUTE_FORK ?
+                     "1 OR 2 CHOOSE PATH   ESC/P PAUSE   R RESTART RUN" :
+                     "WASD MOVE   MOUSE AIM   LEFT CLICK FIRE   ESC/P PAUSE   R RESTART RUN");
   if (!paused && room->phase != ROOM_WON && room->phase != ROOM_LOST)
     return;
   int won = room->phase == ROOM_WON;
   unsigned accent = paused ? ICE : won ? MINT : 0xff7952;
   draw_tint(INK, 0.56f);
   draw_rect(-13.25f, -7.96f, 26.5f, 15.92f);
+  if (!paused && route == ROUTE_FORK) {
+    draw_text_centered(0, 5.85f, 0.14f, IVORY, "CHOOSE YOUR PATH");
+    path_card(-5.4f, ROUTE_SPRING);
+    path_card(5.4f, ROUTE_TREASURE);
+    draw_text_centered(0, -4.7f, 0.067f, IVORY, "CLEAR THE ROOM AND ESCAPE WITH THE GEMS");
+    return;
+  }
   rect(-6.5f, -1.72f, 13, 3.44f, INK);
   for (int side = -1; side <= 1; side += 2) {
     rect(-6.5f, side*1.72f, 13, 0.04f, BRASS);
     diamond(0, side*1.72f, 0.33f, 0.19f, accent);
   }
   draw_text_centered(0, 1.0f, 0.14f, accent, paused ? "PAUSED" : won ? "YOU ESCAPED" : "YOU FELL");
-  draw_text_centered(0, -0.53f, 0.068f, IVORY, paused ? "ESC/P RESUME   R RETRY" : "R RETRY");
+  if (!paused && won && route_reward(route))
+    gem_row(0, -0.77f, route_reward(route));
+  else
+    draw_text_centered(0, -0.53f, 0.068f, IVORY, paused ? "ESC/P RESUME   R RESTART" : "R RESTART RUN");
 }
 
-void dungeon_draw(const Room *room, int width, int height, int paused) {
+void dungeon_draw(const Room *room, enum Route route, int width, int height, int paused) {
   if (!draw_ortho(width, height, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT, -4, 4))
     return;
   glClearColor(0.033f, 0.030f, 0.078f, 1);
@@ -384,7 +432,7 @@ void dungeon_draw(const Room *room, int width, int height, int paused) {
   glLightModelfv(GL_LIGHT_MODEL_AMBIENT, fill);
 
   float time = (float)room->tick / ROOM_HZ;
-  vault(room, time);
+  vault(room, route, time);
   if (room->phase == ROOM_FIGHT || room->phase == ROOM_LOST) {
     for (int i = 0; i < ROOM_ENEMIES; i++) {
       const RoomEnemy *e = &room->enemies[i];
@@ -398,5 +446,5 @@ void dungeon_draw(const Room *room, int width, int height, int paused) {
   for (int i = 0; i < ROOM_SHOTS; i++)
     if (room->shots[i].life)
       shot(&room->shots[i]);
-  hud(room, paused);
+  hud(room, route, paused);
 }

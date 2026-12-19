@@ -32,9 +32,10 @@ GAMES = {
                      "games/drift/sound.c", "games/drift/trace.c"),
                     deps=("physics", "audio"), api=GAME_API, libs=("GL", "m"),
                     defines=("TITAN_GAME_STATE_VERSION=8",)),
-    "dungeon": Module(("games/dungeon/game.c", "games/dungeon/room.c", "games/dungeon/render.c",
-                       "games/dungeon/sound.c"), deps=("audio",), api=GAME_API, libs=("GL", "m"),
-                      defines=("TITAN_GAME_STATE_VERSION=0xD001",)),
+    "dungeon": Module(("games/dungeon/game.c", "games/dungeon/room.c", "games/dungeon/route.c",
+                       "games/dungeon/render.c", "games/dungeon/sound.c"),
+                      deps=("audio",), api=GAME_API, libs=("GL", "m"),
+                      defines=("TITAN_GAME_STATE_VERSION=0xD009",)),
 }
 # Exercise a different implementation and import graph without offering it for play.
 FIXTURE = Module(("tests/fixture/game.c",), deps=("audio",), api=GAME_API)

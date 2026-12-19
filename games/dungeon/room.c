@@ -12,10 +12,9 @@ static Vec2 unit(Vec2 v) {
   return unit_from_length(v, v2_len(v));
 }
 
-void room_start(Room *r) {
-  *r = (Room){
-    .phase = ROOM_FIGHT, .player = {0, -5}, .aim = {0, 1}, .hp = ROOM_HEALTH,
-    .enemies = {
+void room_enter(Room *r, enum Encounter encounter, int hp) {
+  static const RoomEnemy packs[][ROOM_ENEMIES] = {
+    [EMBER_VAULT] = {
       {.pos={-9, -2}, .kind=ROOM_HOUND, .hp=3},
       {.pos={ 9, -2}, .kind=ROOM_HOUND, .hp=3},
       {.pos={-2,  5}, .kind=ROOM_HOUND, .hp=3},
@@ -23,9 +22,28 @@ void room_start(Room *r) {
       {.pos={-9,  5}, .kind=ROOM_SENTRY, .hp=6, .cooldown=120},
       {.pos={ 9,  5}, .kind=ROOM_SENTRY, .hp=6, .cooldown=210},
     },
+    [WELLSPRING] = {
+      {.pos={-7, -3}, .kind=ROOM_HOUND, .hp=3},
+      {.pos={ 7, -3}, .kind=ROOM_HOUND, .hp=3},
+      {.pos={ 0,  5}, .kind=ROOM_SENTRY, .hp=6, .cooldown=180},
+    },
+    [TREASURY] = {
+      {.pos={ 0,  2}, .kind=ROOM_HOUND, .hp=3},
+      {.pos={-9, -4}, .kind=ROOM_HOUND, .hp=3},
+      {.pos={ 9, -4}, .kind=ROOM_HOUND, .hp=3},
+      {.pos={-6,  5}, .kind=ROOM_SENTRY, .hp=6, .cooldown=120},
+      {.pos={ 6,  5}, .kind=ROOM_SENTRY, .hp=6, .cooldown=180},
+    },
   };
+  *r = (Room){.phase = ROOM_FIGHT, .player = {0, -5}, .aim = {0, 1}, .hp = hp};
+  memcpy(r->enemies, packs[encounter], sizeof(r->enemies));
   for (int i = 0; i < ROOM_ENEMIES; i++)
-    r->enemies[i].aim = unit(v2_sub(r->player, r->enemies[i].pos));
+    if (r->enemies[i].hp)
+      r->enemies[i].aim = unit(v2_sub(r->player, r->enemies[i].pos));
+}
+
+void room_start(Room *r) {
+  room_enter(r, EMBER_VAULT, ROOM_HEALTH);
 }
 
 // Slide along walls and round pillars rather than stopping both axes.
