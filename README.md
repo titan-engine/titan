@@ -117,13 +117,15 @@ Dungeon v1 uses trace **1001**, without a seed. Each 120 Hz step records movemen
 
 ## Engine profiler
 
-Press **F1** while playing a debug build (the default for `hot` and `dynamic`). Sampling continues while hidden. The graph shows the last 120 frame intervals, newest on the right, with a 16.7 ms line. Amber bars exceed roughly one 60 Hz frame, red bars exceed two, and the graph clips at 40 ms.
+Press **F1** while playing a debug build (the default for `hot` and `dynamic`). Frame history continues while hidden. The graph shows up to 120 completed frame intervals, newest on the right, with a 16.7 ms line. Amber bars exceed roughly one 60 Hz frame, red bars exceed two, and the graph clips at 40 ms. The numbers use the full start-to-start interval, even when simulation catch-up is capped.
 
-- **FPS** and timings average up to 30 completed frames. **Update** includes fixed steps and recording, **Mix** covers audio refill, **Draw** measures game rendering calls and **Swap** includes waiting for presentation. These are elapsed milliseconds on the main thread, not GPU timings.
+- **Frame ms** shows nearest-rank **P50**, **P95**, **P99** and **Max** over the displayed history. The mark under the graph identifies the slowest frame (newest on ties). The gold row shows its age in frames (0 = latest completed) and largest time component. **Reload** includes accepted or rejected swaps; **Other** is time outside the measured phases, including event handling, the overlay, recording flushes and delays.
+- **FPS**, average frame time and **Main ms** use the last 30 completed frames or fewer during startup. **Update** includes fixed steps and recording, **Mix** covers audio refill, **Draw** times `game_draw` before the overlay and **Swap** includes waiting for presentation. These are main-thread elapsed times, not GPU timings or draw-call counts.
+- **RSS** and **Peak** are current and peak resident memory for the whole process in MiB, not game allocations or VRAM. While visible, F1 samples the OS at most once per second (`VmRSS`/`VmHWM` on Linux, Mach task info on macOS). Unavailable readings show **N/A**.
 - **Steps** is the current frame's simulation tick count. **Drop** totals time discarded by the 100 ms catch-up cap. **Queue** is audio left before refill. **Empty** counts observations of an empty queue after startup or unmuting, not an exact device underrun count.
 - In `hot` mode the four module numbers are live generations, starting at one. Green means the latest swap succeeded; red means it was rejected. The last reload time excludes compilation. Rejected builds increment **Reject** without advancing any generation.
 
-F1 never enters game input or recordings. Release builds omit profiling. Restart once when upgrading from a pre-profiler engine or switching between debug and release hot builds.
+F1 never enters game input or recordings. Release builds omit profiling. Restart a running debug hot build once when upgrading to this expanded history, or when switching between debug and release.
 
 ## Record and compare a flight
 

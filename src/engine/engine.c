@@ -32,7 +32,11 @@ static int bind_import(const Image *image, const char *symbol, uint64_t abi, con
 
 // Bump for incompatible changes, even when sizeof(EngineState) is unchanged.
 #ifndef ENGINE_STATE_VERSION
-#define ENGINE_STATE_VERSION 12 // 10 is reserved for the incompatible test image.
+#ifdef NDEBUG
+#define ENGINE_STATE_VERSION 12
+#else
+#define ENGINE_STATE_VERSION 13 // Expanded debug profiler history.
+#endif
 #endif
 
 // This prefix stays readable across all engine state versions.
@@ -110,6 +114,7 @@ static void observe_build(EngineState *state, int engine_fd, int accepted) {
                    "Update the profiler's module list");
     if (state->live_engine_fd >= 0) {
       p->reload_ms = profile_ms() - p->started_ms;
+      p->current.reload = p->reload_ms;
       p->attempts++;
       p->rejected = !accepted;
       p->failures += p->rejected;
