@@ -2,9 +2,12 @@
 """Re-simulate or inspect a Drift Salvage or Ember Vault fixed-step trace."""
 
 import argparse
+import errno
 import json
+import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -81,6 +84,27 @@ def events(rows):
             yield {"tick": t, **event}
 
 
+def replay_controls(command, controls, out):
+    # Each control fits in one atomic pipe write. Don't buffer any writes
+    # that could fail again on close and mask a late trace validation error.
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=out, bufsize=0) as child:
+        try:
+            child.stdin.writelines(controls)
+            child.stdin.close()
+            status = child.wait()
+        except BrokenPipeError:
+            # Prefer the native exit status, but even a clean early exit
+            # isn't success if we couldn't deliver all the controls.
+            status = child.wait(timeout=1)
+            if not status:
+                raise
+        finally:
+            if child.returncode is None:
+                child.kill()  # The context manager closes stdin and reaps it.
+    if status:
+        raise subprocess.CalledProcessError(status, command)
+
+
 def run(args, header, rows):
     # Only feed the initial seed and inputs, never captured simulation state.
     dungeon = header["trace"] == DUNGEON
@@ -94,11 +118,18 @@ def run(args, header, rows):
         # Nine significant digits per aim component keep lines below Titan's 62-byte limit.
         values = (keys[k] for k in fields)
         controls = " ".join(f"{v:.8e}" if type(v) is float else str(v) for v in values)
-        return ("D1 " if dungeon else "") + controls + "\n"
+        return (("D1 " if dungeon else "") + controls + "\n").encode("ascii")
 
-    data = "".join(encode(r["input"]) for r in rows if "input" in r)
-    with args.output.open("xb") as out:
-        subprocess.run(command, input=data.encode(), stdout=out, check=True)
+    if os.path.lexists(args.output):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), args.output)
+    controls = (encode(r["input"]) for r in rows if "input" in r)
+    with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
+        staged = Path(tmp) / "trace"
+        with staged.open("xb") as out:
+            replay_controls(command, controls, out)
+        # Publish only a complete replay, without replacing even a file
+        # created while Titan was running.
+        os.link(staged, args.output)
 
 
 def timeline(path):
@@ -153,5 +184,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.CalledProcessError) as exc:
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError) as exc:
         sys.exit(f"replay: {exc}")
