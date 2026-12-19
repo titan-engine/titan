@@ -4,7 +4,6 @@
 #include "mothership.h"
 #include "src/draw.h"
 
-#include <GL/gl.h>
 #include <math.h>
 #include <stdio.h>
 

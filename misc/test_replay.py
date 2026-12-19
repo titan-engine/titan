@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 import replay
+from configure import LIB_SUFFIX
 
 
 def simulate(inputs, mode="hot", seed=None):
@@ -118,6 +119,17 @@ class DungeonReplayTests(unittest.TestCase):
 
 
 class ReplayTests(unittest.TestCase):
+    def test_hot_trace_identifies_published_files(self):
+        # The Darwin loader maps private copies, but the trace should identify
+        # the same original inodes and nanosecond timestamps as titan.ready.
+        _, build = simulate("")
+        expected = {}
+        for module in ("engine", "game", "physics", "audio"):
+            info = Path("build/hot", f"libtitan_{module}{LIB_SUFFIX}").stat()
+            seconds, nanos = divmod(info.st_mtime_ns, 1_000_000_000)
+            expected[module] = f"{info.st_dev}:{info.st_ino}:{seconds}.{nanos:09d}"
+        self.assertEqual(build, {"tick": 0, "build": expected})
+
     def test_unsupported_game(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/"fixture.jsonl"

@@ -11,6 +11,23 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#ifdef __APPLE__
+#include <copyfile.h>
+#include <mach-o/dyld.h>
+#include <stdlib.h>
+#define LIBRARY "libtitan_%s.dylib"
+#else
+#define LIBRARY "libtitan_%s.so"
+#endif
+
+struct timespec image_mtime(const struct stat *info) {
+#ifdef __APPLE__
+  return info->st_mtimespec;
+#else
+  return info->st_mtim;
+#endif
+}
+
 void image_close(Image *image) {
   if (image->handle) {
     dlclose(image->handle);
@@ -27,12 +44,21 @@ void image_commit(Image *live, Image next) {
 
 static int open_sibling(const char *file_name) {
   char path[PATH_MAX];
+#ifdef __APPLE__
+  char executable[PATH_MAX];
+  uint32_t size = sizeof(executable);
+  if (_NSGetExecutablePath(executable, &size) || !realpath(executable, path)) {
+    fprintf(stderr, "Cannot locate the Titan executable.\n");
+    return -1;
+  }
+#else
   ssize_t len = readlink("/proc/self/exe", path, sizeof(path));
   if (len < 0 || len == sizeof(path)) {
     fprintf(stderr, "Cannot locate the Titan executable.\n");
     return -1;
   }
   path[len] = '\0';
+#endif
   char *file = strrchr(path, '/') + 1;
   size_t space = sizeof(path) - (file - path);
   if ((size_t)snprintf(file, space, "%s", file_name) >= space) {
@@ -79,9 +105,10 @@ int build_matches(int manifest, const char *name, int fd) {
   }
   rewind(file);
   // Match a complete record from misc/publish.py, not just the file name.
-  uint64_t mtime = (uint64_t)info.st_mtim.tv_sec * 1000000000 + info.st_mtim.tv_nsec;
+  struct timespec modified = image_mtime(&info);
+  uint64_t mtime = (uint64_t)modified.tv_sec * 1000000000 + modified.tv_nsec;
   char expected[512], line[512];
-  snprintf(expected, sizeof(expected), "libtitan_%s.so %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
+  snprintf(expected, sizeof(expected), LIBRARY " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
            name, (uint64_t)info.st_dev, (uint64_t)info.st_ino, mtime);
   int matches = 0;
   while (fgets(line, sizeof(line), file)) {
@@ -110,12 +137,48 @@ int build_start(int *manifest, int engine_fd) {
   return check_publication(*manifest, "engine", engine_fd);
 }
 
+static void *load_generation(const char *name, int fd) {
+#ifdef __APPLE__
+  // dyld caches paths. Give each load its own inode and path, copying the
+  // signed bytes from the pinned fd, never by reopening the published name.
+  char generation[PATH_MAX];
+  size_t len = confstr(_CS_DARWIN_USER_TEMP_DIR, generation, sizeof(generation));
+  if (!len || len + sizeof("/titan.XXXXXX") > sizeof(generation)) {
+    fprintf(stderr, "%s: cannot locate user temporary directory.\n", name);
+    return NULL;
+  }
+  strcat(generation, "/titan.XXXXXX");
+  int copy = mkstemp(generation);
+  if (copy < 0) {
+    perror("mkstemp");
+    return NULL;
+  }
+  int result = fcopyfile(fd, copy, NULL, COPYFILE_DATA);
+  if (result)
+    perror("fcopyfile");
+  if (close(copy) || result) {
+    unlink(generation);
+    return NULL;
+  }
+#else
+  char generation[64];
+  snprintf(generation, sizeof(generation), "/proc/self/fd/%d", fd);
+#endif
+  void *handle = dlopen(generation, RTLD_NOW | RTLD_LOCAL);
+  if (!handle)
+    fprintf(stderr, "%s load failed: %s\n", name, dlerror());
+#ifdef __APPLE__
+  unlink(generation);
+#endif
+  return handle;
+}
+
 enum ImageResult image_open(Image *next, const Image *live, const char *name,
                             uint64_t abi, size_t size, void *table, int manifest) {
   // Pin the exact inode before checking it. A later link may already have
   // replaced a sibling, even if the next build hasn't published a marker.
   char filename[PATH_MAX];
-  snprintf(filename, sizeof(filename), "libtitan_%s.so", name);
+  snprintf(filename, sizeof(filename), LIBRARY, name);
   int fd = open_sibling(filename);
   if (fd < 0) {
     perror(filename);
@@ -134,11 +197,8 @@ enum ImageResult image_open(Image *next, const Image *live, const char *name,
     }
   }
 
-  char generation[64];
-  snprintf(generation, sizeof(generation), "/proc/self/fd/%d", fd);
-  void *handle = dlopen(generation, RTLD_NOW | RTLD_LOCAL);
+  void *handle = load_generation(name, fd);
   if (!handle) {
-    fprintf(stderr, "%s load failed: %s\n", name, dlerror());
     close(fd);
     return IMAGE_FAILED;
   }

@@ -7,15 +7,24 @@ import sys
 import tempfile
 from pathlib import Path
 
-from publish import publish
+from configure import DARWIN, LIB_SUFFIX
+from misc.publish import publish
+
+
+def library(name):
+    return f"libtitan_{name}{LIB_SUFFIX}"
+
+
+def test_image(variant):
+    return f"test/{variant}{LIB_SUFFIX}"
 
 
 DEPENDENCIES = {
-    "titan": {"libtitan_engine.so"},
-    "libtitan_engine.so": {"libtitan_game.so", "libtitan_audio.so"},
-    "libtitan_game.so": {"libtitan_physics.so", "libtitan_audio.so"},
-    "libtitan_physics.so": set(),
-    "libtitan_audio.so": set(),
+    "titan": {library("engine")},
+    library("engine"): {library("game"), library("audio")},
+    library("game"): {library("physics"), library("audio")},
+    library("physics"): set(),
+    library("audio"): set(),
 }
 
 
@@ -29,18 +38,36 @@ def check_manifest(directory):
         sys.exit(f"{directory}: manifest does not match local hot libraries")
 
 
+def linked_modules(path):
+    if not DARWIN:
+        dynamic = subprocess.check_output(["readelf", "-d", path], text=True)
+        return {line.split("[")[1].split("]")[0] for line in dynamic.splitlines()
+                if "(NEEDED)" in line and "libtitan_" in line}
+
+    output = subprocess.check_output(["otool", "-L", path], text=True)
+    names = [line.strip().split(" (compatibility version")[0] for line in output.splitlines()[1:]]
+    # otool lists LC_ID_DYLIB first; it isn't a dependency.
+    if path.suffix == LIB_SUFFIX and names.pop(0) != f"@loader_path/{path.name}":
+        sys.exit(f"{path}: wrong install name")
+    if path.name == "titan" and path.parent.name == "hot":
+        if not any(Path(name).name.startswith("libSDL2") for name in names):
+            sys.exit(f"{path}: expected a resident SDL2 dependency")
+    modules = {name for name in names if "libtitan_" in name}
+    if any(not name.startswith("@loader_path/") for name in modules):
+        sys.exit(f"{path}: expected loader-relative dependencies, got {modules}")
+    return {name.removeprefix("@loader_path/") for name in modules}
+
+
 def check_baseline(exe, game="drift"):
     mode = exe.parent.name
     dependencies = DEPENDENCIES.copy()
     if game in ("fixture", "dungeon") and mode == "dynamic":
-        dependencies["libtitan_game.so"] = {"libtitan_audio.so"}
-        del dependencies["libtitan_physics.so"]  # no consumer in this graph
+        dependencies[library("game")] = {library("audio")}
+        del dependencies[library("physics")]  # no consumer in this graph
     if mode == "hot":
         check_manifest(exe.parent)
     for file in ("titan",) if mode == "static" else dependencies:
-        dynamic = subprocess.check_output(["readelf", "-d", exe.parent / file], text=True)
-        modules = {line.split("[")[1].split("]")[0] for line in dynamic.splitlines()
-                   if "(NEEDED)" in line and "libtitan_" in line}
+        modules = linked_modules(exe.parent / file)
         expected = dependencies[file] if mode == "dynamic" else set()
         if modules != expected:
             sys.exit(f"{exe.parent / file}: expected {expected}, got {modules}")
@@ -71,35 +98,35 @@ def check_reload(hot, dynamic):
             def publish(name, source):
                 candidate = directory / "candidate.tmp"
                 shutil.copy(hot.parent / source, candidate)
-                candidate.replace(directory / f"libtitan_{name}.so")
+                candidate.replace(directory / library(name))
 
             try:
                 tick(1, "r")  # an unchanged reload must not mask the next build
-                publish("physics", "test/physics_fast.so")
+                publish("physics", test_image("physics_fast"))
                 tick(11, "r physics")
-                publish("physics", "test/physics_schema.so")
+                publish("physics", test_image("physics_schema"))
                 tick(21, "reload physics")
 
                 # The files on disk now differ from BOTH running children. A new
                 # engine must reuse their handles and slots, not reopen them.
-                publish("game", "test/game_fast.so")
-                publish("engine", "libtitan_engine.so")
+                publish("game", test_image("game_fast"))
+                publish("engine", library("engine"))
                 tick(31, "reload engine")
-                publish("engine", "test/schema.so")
+                publish("engine", test_image("schema"))
                 tick(41, "r")
                 tick(61, "r game")  # new game imports the live +10 physics
-                publish("game", "test/game_schema.so")
+                publish("game", test_image("game_schema"))
                 tick(81, "reload game")
-                publish("physics", "libtitan_physics.so")
+                publish("physics", library("physics"))
                 tick(83, "r physics")  # same new game, original physics
 
-                publish("engine", "test/step.so")
+                publish("engine", test_image("step"))
                 tick(103, "reload")
-                publish("engine", dynamic.parent / "libtitan_physics.so")  # no query symbol
+                publish("engine", dynamic.parent / library("physics"))  # no query symbol
                 tick(123, "r")
-                (directory / "libtitan_engine.so").unlink()
+                (directory / library("engine")).unlink()
                 tick(143, "r")
-                publish("engine", "libtitan_engine.so")
+                publish("engine", library("engine"))
                 tick(145, "r")
                 _, log = process.communicate("q\n", timeout=5)
                 if (process.returncode or log.count("Engine reloaded.") != 3 or
@@ -121,20 +148,31 @@ def check_automatic(hot):
         publish(marker, libraries)
 
         def link(name, variant=None):
-            target = directory / f"libtitan_{name}.so"
-            source = f"test/{variant}.so" if variant else target.name
+            target = directory / library(name)
+            source = test_image(variant) if variant else target.name
             shutil.copy(hot.parent / source, directory / "link.tmp")
             (directory / "link.tmp").replace(target)
 
-        # A link can overtake titan.ready before launch, not just during a swap.
-        for name, variant in (("physics", "physics_fast"), ("engine", "step")):
-            link(name, variant)
+        def reject_startup(name):
             result = subprocess.run([directory / "titan"], cwd="/", input="tick\n", text=True,
                                     capture_output=True, timeout=5)
             if (result.returncode != 1 or result.stdout or
                     f"{name}: not from the published build" not in result.stderr):
                 sys.exit(f"hot: expected startup to reject unpublished {name}: {result}")
             publish(marker, libraries)
+
+        # Keep the correct device and inode but skew the manifest by one ns.
+        audio = directory / library("audio")
+        info = audio.stat()
+        prefix = f"{audio.name} {info.st_dev} {info.st_ino} "
+        marker.write_text(marker.read_text().replace(prefix + str(info.st_mtime_ns),
+                                                     prefix + str(info.st_mtime_ns + 1)))
+        reject_startup("audio")
+
+        # A link can overtake titan.ready before launch, not just during a swap.
+        for name, variant in (("physics", "physics_fast"), ("engine", "step")):
+            link(name, variant)
+            reject_startup(name)
 
         # Both replacements now belong to the same publication.
         output = subprocess.check_output([directory / "titan"], cwd="/", input="tick\n", text=True, timeout=5)
@@ -216,8 +254,9 @@ def check_automatic(hot):
     print("automatic publication, coordinated swaps and rollback: OK")
 
 
-if not shutil.which("readelf"):
-    sys.exit("ninja check requires readelf (binutils)")
+inspector = "otool" if DARWIN else "readelf"
+if not shutil.which(inspector):
+    sys.exit(f"ninja check requires {inspector}")
 
 executables = [Path(arg).resolve() for arg in sys.argv[1:]]
 by_mode = {exe.parent.name: exe for exe in executables}
