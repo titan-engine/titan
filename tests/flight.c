@@ -1,4 +1,6 @@
+#define _POSIX_C_SOURCE 200809L
 #include "games/drift/flight.h"
+#include "src/engine/daily.h"
 #include "src/engine/input_state.h"
 #include <math.h>
 #include <stdio.h>
@@ -71,6 +73,38 @@ static int check_boundaries(void) {
   f.ship.y = DOCK_RADIUS;
   steps(&f, (GameInput){0}, 1);
   CHECK(f.phase == RECOVERED);
+  return 0;
+}
+
+static int check_daily(void) {
+  // UTC midnight at the end of leap day, regardless of the local timezone.
+  CHECK(daily_utc(1709251199) == 20240229);
+  CHECK(daily_utc(1709251200) == 20240301);
+  CHECK(!daily_utc((time_t)-1));
+  CHECK(daily_parse("0001-01-01") == 10101 && daily_parse("9999-12-31") == 99991231);
+  CHECK(daily_parse("2000-02-29") == 20000229 && !daily_parse("1900-02-29"));
+  CHECK(!daily_parse("2023-02-29") && !daily_parse("2024-04-31") && !daily_parse("0000-01-01"));
+  CHECK(!daily_parse("2024-00-01") && !daily_parse("2024-13-01") && !daily_parse("2024-01-00"));
+  CHECK(!daily_parse("2024-2-29") && !daily_parse("2024/02/29") && !daily_parse("2024-02-29Z"));
+
+  Flight f, normal;
+  flight_start_daily(&f, daily_parse("2024-02-29"));
+  CHECK(f.seed == 1974559997u && f.daily_date == 20240229);
+  for (int sector = 1; sector <= SECTORS; sector++) {
+    flight_start(&normal, 1974559997u, sector);
+    CHECK(f.sector == sector && f.daily_date == 20240229 && f.seed == normal.seed);
+    CHECK(!memcmp(f.rocks, normal.rocks, sizeof(f.rocks)));
+    steps(&f, (GameInput){.fire=1}, 10);
+    steps(&f, (GameInput){.restart=1}, 1);
+    CHECK(f.sector == sector && f.daily_date == 20240229 && f.seed == normal.seed);
+    CHECK(!memcmp(f.rocks, normal.rocks, sizeof(f.rocks)));
+    f.phase = RECOVERED;
+    steps(&f, (GameInput){.advance=1}, 1);
+  }
+  steps(&f, (GameInput){.new_run=1}, 1);
+  CHECK(!f.daily_date && f.sector == 1 && f.seed && f.seed != normal.seed);
+  flight_start_daily(&f, daily_parse("2024-03-01"));
+  CHECK(f.seed == 4115374341u && f.daily_date == 20240301);
   return 0;
 }
 
@@ -428,8 +462,8 @@ static int check_controls(void) {
 }
 
 int main(void) {
-  if (check_math() || check_boundaries() || check_input() || check_controls() || check_sectors() ||
-      check_extraction() || check_fractures() || check_upgrades())
+  if (check_math() || check_boundaries() || check_input() || check_controls() || check_daily() ||
+      check_sectors() || check_extraction() || check_fractures() || check_upgrades())
     return 1;
   Flight f;
   flight_start(&f, 0, 1);

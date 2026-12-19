@@ -143,6 +143,18 @@ class ReplayTests(unittest.TestCase):
                         self.assertEqual(result.stdout, "")
                         self.assertFalse(path.exists())
 
+    def test_daily_requires_live_drift_without_a_seed(self):
+        for options in (["--replay", "--daily"], ["--play", "--daily", "2025-02-29"],
+                        ["--play", "--daily", "--seed", "42"], ["--play", "--seed", "42", "--daily"],
+                        ["--play", "--daily", "--daily"]):
+            result = subprocess.run(["build/static/titan", *options], capture_output=True, timeout=5)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"--daily", result.stderr)
+        result = subprocess.run(["build/dungeon/static/titan", "--play", "--daily", "2024-02-29"],
+                                capture_output=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"daily challenge", result.stderr)
+
     def test_invalid_native_input(self):
         classic = "0 0 0 0 0 0 0"
         seeded = classic + " 0 0"

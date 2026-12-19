@@ -9,8 +9,9 @@ const char *game_title(void) {
   return "Counter";
 }
 
-Game *game_create(const TitanAllocator *allocator, uint32_t seed) {
-  (void)seed;
+Game *game_create(const TitanAllocator *allocator, GameStart start) {
+  if (start.daily_date)
+    return NULL;
   Game *game = allocator->allocate(sizeof(*game));
   if (game)
     game->ticks = 0;

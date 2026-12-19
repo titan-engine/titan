@@ -19,9 +19,16 @@ typedef struct {
   uint64_t tick;
 } GameTrace;
 
+// A daily challenge supplies a UTC date (YYYYMMDD) instead of a seed.
+// Games that don't support daily play reject it by returning NULL.
+typedef struct {
+  uint32_t seed;
+  uint32_t daily_date;
+} GameStart;
+
 // Non-empty UTF-8 window title, borrowed until the game module unloads.
 TITAN_API const char *game_title(void);
-TITAN_API Game *game_create(const TitanAllocator *allocator, uint32_t seed);
+TITAN_API Game *game_create(const TitanAllocator *allocator, GameStart start);
 TITAN_API void game_destroy(Game *game, const TitanAllocator *allocator);
 TITAN_API uint64_t game_tick(Game *game, uint64_t step);
 // Live play maps the borrowed snapshot to the same controls replay consumes.

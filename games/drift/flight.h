@@ -55,6 +55,7 @@ typedef struct {
   float cooldown, shield, time, pickup, mineral_flash, dock_time;
   int hull, cargo, rich_cargo, next_spark;
   uint32_t seed, effects_rng;
+  uint32_t daily_date; // UTC YYYYMMDD, zero outside a daily challenge.
   int sector, rock_count;
   int previous_score; // Bank on sector entry, after purchases.
   unsigned upgrades;
@@ -117,6 +118,7 @@ static inline int tractor_reaches(const Flight *f, float distance_sq) {
 GameInput flight_controls(const TitanInput *input);
 // Seed zero preserves the original, hand-placed field for v1 recordings.
 void flight_start(Flight *flight, uint32_t seed, int sector);
+void flight_start_daily(Flight *flight, uint32_t date);
 FlightEvents flight_update(Flight *flight, const GameInput *input, float dt);
 void flight_sound(AudioMixer *mixer, const Flight *flight, FlightEvents events);
 void flight_record(GameTrace *trace, const GameInput *input, const Flight *flight, FlightEvents events);

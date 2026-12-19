@@ -37,7 +37,7 @@ int main(int argc, char **argv) {
     trace.file = stdout;
   const TitanAllocator allocator = {malloc, free};
   AudioMixer *audio = audio_create(&allocator);
-  Game *game = game_create(&allocator, 42);
+  Game *game = game_create(&allocator, (GameStart){.seed=42});
   CHECK(game && audio && !game->paused && !game->room.tick);
   uint32_t seed = 42;
   CHECK(game_trace_format(game, &seed) == 1001 && !seed);

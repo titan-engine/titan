@@ -124,8 +124,9 @@ int main(void) {
   flight_sound(m, &f, (FlightEvents){0});
   CHECK(energy(m) > 0);
 
-  Game *game = game_create(&allocator, 42);
-  CHECK(game);
+  Game *game = game_create(&allocator, (GameStart){.daily_date=20240229});
+  uint32_t seed;
+  CHECK(game && game_trace_format(game, &seed) == 3 && seed == 1974559997u);
   const float dt = 1.0f/GAME_HZ;
   TitanInput restart = {.symbols = {TK_R}, .symbol_count = 1};
   game_update_live(game, &restart, dt, m, NULL);
@@ -142,7 +143,10 @@ int main(void) {
   TitanInput pause = {.symbols = {TK_P}, .symbol_count = 1};
   game_update_live(game, &pause, dt, m, NULL);
   CHECK(energy(m) == 0);
-  game_update_live(game, &restart, dt, NULL, NULL);
+  // Recreate from the ordinary v3 seed alone, without any daily metadata.
+  game_destroy(game, &allocator);
+  game = game_create(&allocator, (GameStart){.seed=seed});
+  CHECK(game);
   CHECK(!game_replay_step(game, "0 1 0 1 0 0 0 0 0 5", dt, &trace));
   CHECK(game_replay_step(game, "0 0 0 1 0 0 0 0 0 0", dt, &trace));
   rewind(trace.file);
