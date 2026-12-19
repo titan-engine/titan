@@ -339,6 +339,13 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland
         settings += ", ASan + UBSan"
     print(f"{mode:7} {compiler.command} ({settings})")
 
+    if mode == "static":
+        # Only the two simulations and their physics, not the engine or presentation.
+        bench = Module(("misc/benchmark.c", "games/drift/flight.c", "games/dungeon/room.c",
+                        "src/physics/physics.c"), defines=(f'BENCH_PROFILE="{settings}"',))
+        link(f"{out}/benchmark", compile_objects("bench", bench), (), ["-lm"])
+        w.build("benchmark", "phony", f"{out}/benchmark")
+
 
 def main():
     os.chdir(Path(__file__).resolve().parent)

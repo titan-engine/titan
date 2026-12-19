@@ -125,6 +125,30 @@ Press **F1** while playing a debug build (the default for `hot` and `dynamic`). 
 
 F1 never enters game input or recordings. Release builds omit profiling. Restart once when upgrading from a pre-profiler engine or switching between debug and release hot builds.
 
+## Headless simulation benchmarks
+
+Run on an otherwise idle machine, using the same build settings and power mode before and after a change. No window, audio device, recording or Python packages are needed.
+
+```sh
+./configure.py --cc clang                 # default static profile: release
+mkdir -p build
+python3 -m misc.benchmark > build/before.json
+# Edit the simulation. The runner rebuilds the native worker with Ninja.
+python3 -m misc.benchmark --baseline build/before.json > build/after.json
+python3 -m unittest misc.test_benchmark    # opt-in smoke and comparison tests
+```
+
+Each episode uses 480 fixed steps (four simulated seconds at 120 Hz):
+
+- **`drift` (Drift Salvage):** seed 86, sector 1. Fire through a rich rock, collect salvage, turn, brake and accelerate among fragments.
+- **`dungeon` (Ember Vault):** strafe around the east pillar and fire into the pursuing hounds while sentries shoot.
+
+The [native worker](misc/benchmark.c) alternates games, discards two warmup trials and measures nine trials of 256 fresh episodes per game. Only the `flight_update` and `room_step` loops are timed with a monotonic clock. Input preparation, resets, outcome checks, builds and JSON I/O are outside the timers. This measures simulation cost, not frame rate or replay throughput.
+
+Stdout is one JSON report. `config` includes build and workload details and final gameplay counters. `results` gives total `elapsed_ns` per measured trial plus min, median and max **nanoseconds per step** across trials. `comparison.games.*.change_pct` compares medians: positive means slower. Comparisons require matching configurations, including outcomes; use a new baseline after intentional workload changes. The OS and architecture check cannot identify different machines or background load.
+
+Re-run to confirm changes larger than the trial spread. Comparisons are advisory unless you explicitly add e.g. `--fail-above 10` with `--baseline` (exit 1 if either median slows by more than 10%, still emits JSON). Invalid baselines or build/run errors exit 2. Neither `ninja check` nor CI runs the benchmark or gates on performance.
+
 ## Record and compare a flight
 
 ```sh
