@@ -155,6 +155,9 @@ class ReplayTests(unittest.TestCase):
             (42, seeded, classic + " 0 2\n"),
             (42, seeded, seeded + " 10\n"),
             (42, seeded, seeded + " 0 junk\n"),
+            (42, seeded, seeded + " 0 5\n"),
+            (42, seeded, seeded + " 0 -1\n"),
+            (42, seeded, seeded + " 0 1 1\n"),
             (42, seeded, seeded),
         ]:
             with self.subTest(seed=seed, bad=bad):
@@ -190,7 +193,7 @@ class ReplayTests(unittest.TestCase):
         inputs = idle + burn * 45 + retry + new + burn * 10 + retry
         seed = 4294967295
         header, build, *steps = simulate(inputs, seed=seed)
-        self.assertEqual((header["trace"], header["seed"]), (3, seed))
+        self.assertEqual((header["trace"], header["seed"]), (5, seed))
         self.assertFalse(steps[0]["dock"]["open"])
         self.assertGreater(steps[0]["dock"]["speed_limit"], 0)
         self.assertEqual((steps[0]["haul"], steps[0]["bank"]), (0, 0))
@@ -215,7 +218,7 @@ class ReplayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             src, dst, html = (Path(tmp)/name for name in ("old", "new", "view"))
             row = steps[0]
-            old = {**row, "input": {k: v for k, v in row["input"].items() if k != "upgrade"}}
+            old = {**row, "input": {k: row["input"][k] for k in replay.TRACE_FIELDS[2]}}
             src.write_text(json.dumps({**header, "trace": 2}) + "\n" + json.dumps(old) + "\n")
             cli = [sys.executable, "replay.py"]
             subprocess.run([*cli, "run", src, dst], check=True, timeout=5)
@@ -228,6 +231,46 @@ class ReplayTests(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError) as invalid:
             simulate("0 0 0 0 0 0 0 0 0 5\n", seed=42)
         self.assertIn("Invalid replay input", invalid.exception.stderr)
+
+    def test_weapon_inputs(self):
+        def press(w):
+            return f"0 0 0 1 0 0 0 0 0 0 {w}\n"
+
+        # A v3 number press before docking is not a weapon switch in v5.
+        old = "0 0 0 0 0 0 0 0 0 4\n"
+        release = "0 0 0 0 0 0 0 0 0 0 0\n"
+        inputs = old + press(4) + press(0)*100 + release
+        for w in (3, 2, 1):
+            inputs += press(w) + press(0)*120
+        for mode in ("hot", "dynamic", "static"):
+            header, *rows = simulate(inputs, mode, 86)
+            steps = [r for r in rows if "input" in r]
+            self.assertEqual(steps[0]["weapon"], 1)
+            events = list(replay.events(rows))
+            self.assertEqual([e["id"] for e in events if e["kind"] == "weapon"], [4, 3, 2, 1])
+            self.assertEqual(sum(e["kind"] == "charged" for e in events), 1)
+            self.assertEqual(steps[101]["charge"], 1)
+            self.assertEqual(steps[102]["charge"], 0)
+            self.assertIn("fracture", [e["kind"] for e in steps[102]["events"]])
+            fired = [r["weapon"] for r in steps if {"kind": "fire"} in r["events"]]
+            self.assertEqual(fired.count(4), 1)
+            self.assertEqual(set(fired), {1, 2, 3, 4})
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst, html = (Path(tmp)/name for name in ("record", "replayed", "view"))
+            cli = [sys.executable, "replay.py"]
+            src.write_text("".join(json.dumps(r) + "\n" for r in [header, *steps]))
+            subprocess.run([*cli, "run", src, dst, "--exe", "build/static/titan"], check=True, timeout=5)
+            self.assertEqual(list(replay.records(dst)), [header, *steps])
+            dst.unlink()
+            row = {**steps[0], "input": {k: steps[0]["input"][k] for k in replay.TRACE_FIELDS[3]}}
+            src.write_text(json.dumps({**header, "trace": 3}) + "\n" + json.dumps(row) + "\n")
+            subprocess.run([*cli, "run", src, dst], check=True, timeout=5)
+            subprocess.run([*cli, "view", src, html, "--compare", dst], check=True, timeout=5)
+            for invalid in (-1, 5, True):
+                steps[0]["input"]["weapon"] = invalid
+                src.write_text(json.dumps(header) + "\n" + json.dumps(steps[0]) + "\n")
+                with self.assertRaisesRegex(ValueError, "invalid input"):
+                    list(replay.records(src))
 
     def test_mineral_run(self):
         # Seed 86 puts a rich asteroid directly in the firing lane.

@@ -26,13 +26,15 @@ enum { SECTORS = 5, ROCKS = 14, ROCK_SLOTS = ROCKS * 4, SHOTS = 24, SPARKS = 192
 enum RockKind { STONE, LARGE, RICH, FRAGMENT };
 #define FRAGMENT_GRACE 0.35f
 enum Phase { READY, FLYING, PAUSED, LOST, RECOVERED };
+enum Weapon { STANDARD = 1, SCATTER, LASER, RAIL, WEAPON_COUNT };
+#define RAIL_FLASH 0.22f
 // Number keys and replay IDs. Installed equipment uses one bit per ID.
 enum Upgrade { NONE, ARMOR, TRACTOR, CANNON, JETS, UPGRADE_COUNT };
 
 typedef struct {
   int turn, thrust, brake, fire;
   int pause, restart, focus_lost, new_run, advance;
-  int upgrade; // Number key pressed this step (1-4), zero otherwise.
+  int upgrade, weapon; // Separate edges: old upgrade inputs must never change weapons.
 } GameInput;
 
 typedef struct {
@@ -44,6 +46,7 @@ typedef struct {
 
 typedef struct {
   float x, y, vx, vy, life;
+  int pellet;
 } Particle;
 
 typedef struct {
@@ -52,7 +55,11 @@ typedef struct {
   float heading, yaw_rate, bank, thrust;
   // Signed exhaust in ship-local axes, plus the torque from the yaw jets.
   float brake_right, brake_forward, yaw_jet;
-  float cooldown, shield, time, pickup, mineral_flash, dock_time;
+  float shield, time, pickup, mineral_flash, dock_time;
+  enum Weapon weapon;
+  float cooldown, reload, charge;
+  float laser_length, rail_flash, rail_length;
+  Vec2 rail_origin, rail_dir; // Keep the discharge fixed in space as the ship turns.
   int hull, cargo, rich_cargo, next_spark;
   uint32_t seed, effects_rng;
   int sector, rock_count;
@@ -66,6 +73,7 @@ typedef struct {
 // One simulation step shared by audio and recording. Rock masks use one bit per slot.
 typedef struct {
   int fired, ignited, walls;
+  int switched, charging, charged;
   int bay_opened, too_fast, docked;
   int purchased, selection_changed;
   float approach_speed;
@@ -109,12 +117,22 @@ static inline Vec2 body_pos(const Body2D *body) {
   return v2(body->x, body->y);
 }
 
+// Use the same field cutoff for the sight and the actual shot.
+static inline float beam_range(Vec2 origin, Vec2 dir) {
+  float length = 2*(FIELD_X + FIELD_Y);
+  if (dir.x != 0)
+    length = fminf(length, (copysignf(FIELD_X, dir.x) - origin.x) / dir.x);
+  if (dir.y != 0)
+    length = fminf(length, (copysignf(FIELD_Y, dir.y) - origin.y) / dir.y);
+  return length;
+}
+
 static inline int tractor_reaches(const Flight *f, float distance_sq) {
   float range = installed(f, TRACTOR) ? 4.3f : TRACTOR_RANGE;
   return distance_sq < range*range;
 }
 
-GameInput flight_controls(const TitanInput *input);
+GameInput flight_controls(const TitanInput *input, enum Phase phase);
 // Seed zero preserves the original, hand-placed field for v1 recordings.
 void flight_start(Flight *flight, uint32_t seed, int sector);
 FlightEvents flight_update(Flight *flight, const GameInput *input, float dt);

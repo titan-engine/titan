@@ -39,7 +39,7 @@ uint64_t game_tick(Game *game, uint64_t step) {
   return physics_step(game->world, step * GAME_SPEED);
 }
 
-GameInput flight_controls(const TitanInput *input) {
+GameInput flight_controls(const TitanInput *input, enum Phase phase) {
   const TitanButton *keys = input->keys;
   GameInput controls = {
     .turn = (keys[TK_A].held || keys[TK_LEFT].held) - (keys[TK_D].held || keys[TK_RIGHT].held),
@@ -48,6 +48,7 @@ GameInput flight_controls(const TitanInput *input) {
     .fire = keys[TK_SPACE].held || keys[TK_SPACE].pressed,
     .focus_lost = input->focus_lost,
   };
+  int number = 0;
   for (int i = 0; i < input->symbol_count; i++) {
     int key = input->symbols[i];
     switch (key) {
@@ -55,10 +56,14 @@ GameInput flight_controls(const TitanInput *input) {
     case TK_R: controls.restart = 1; break;
     case TK_N: controls.new_run = 1; break;
     case TK_ENTER: case TK_KP_ENTER: controls.advance = 1; break;
-    case TK_1: case TK_2: case TK_3: case TK_4: controls.upgrade = key - TK_1 + 1; break;
-    case TK_KP_1: case TK_KP_2: case TK_KP_3: case TK_KP_4: controls.upgrade = key - TK_KP_1 + 1; break;
+    case TK_1: case TK_2: case TK_3: case TK_4: number = key - TK_1 + 1; break;
+    case TK_KP_1: case TK_KP_2: case TK_KP_3: case TK_KP_4: number = key - TK_KP_1 + 1; break;
     }
   }
+  if (phase == READY || phase == FLYING)
+    controls.weapon = number;
+  else if (phase == RECOVERED)
+    controls.upgrade = number;
   return controls;
 }
 
@@ -76,31 +81,33 @@ static void game_update(Game *game, const GameInput *input, float dt, AudioMixer
 }
 
 void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer *audio, GameTrace *trace) {
-  GameInput controls = flight_controls(input);
+  GameInput controls = flight_controls(input, game->flight.phase);
   game_update(game, &controls, dt, audio, trace);
 }
 
 int game_trace_format(const Game *game, uint32_t *seed) {
   *seed = game->flight.seed;
-  return *seed ? 3 : 1;
+  return *seed ? 5 : 1;
 }
 
 int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
   GameInput input = {0};
   int *fields[] = {&input.turn, &input.thrust, &input.brake, &input.fire, &input.pause,
-                   &input.restart, &input.focus_lost, &input.new_run, &input.advance, &input.upgrade};
-  // V1 uses the original field. Seeded V2 rows omit V3's final upgrade key.
-  int count = game->flight.seed ? 10 : 7;
+                   &input.restart, &input.focus_lost, &input.new_run, &input.advance, &input.upgrade,
+                   &input.weapon};
+  // V1 uses the original field. V2 and V3 omit later controls.
+  int count = game->flight.seed ? 11 : 7;
   const char *space = " \t\r\v\f";
   line += strspn(line, space);
   for (int i = 0; i < count; i++) {
     int *field = fields[i];
-    if (!*line && field == &input.upgrade)
+    if (!*line && (field == &input.upgrade || field == &input.weapon))
       break;
     char *end;
     long value = strtol(line, &end, 10);
+    int max = field == &input.upgrade ? JETS : field == &input.weapon ? RAIL : 1;
     if (end == line || (*end && !strchr(space, *end)) ||
-        value < (field == &input.turn ? -1 : 0) || value > (field == &input.upgrade ? JETS : 1))
+        value < (field == &input.turn ? -1 : 0) || value > max)
       return 0;
     *field = (int)value;
     line = end + strspn(end, space);

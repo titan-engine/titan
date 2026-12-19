@@ -315,6 +315,74 @@ static int check_upgrades(void) {
   return 0;
 }
 
+static int check_weapons(void) {
+  const float dt = 1.0f/GAME_HZ;
+  Flight f;
+  flight_start(&f, 86, 1);
+  f.rock_count = 0;
+  FlightEvents e = flight_update(&f, &(GameInput){.weapon=SCATTER}, dt);
+  CHECK(f.phase == READY && e.switched && !e.fired && f.weapon == SCATTER);
+  e = flight_update(&f, &(GameInput){.weapon=SCATTER, .fire=1}, dt);
+  CHECK(e.fired && !e.switched);
+  CHECK(f.shots[0].vx > 7 && fabsf(f.shots[3].vx) < 0.001f && f.shots[6].vx < -7);
+  for (int i = 0; i < SHOTS; i++)
+    CHECK((f.shots[i].life > 0) == (i < 7));
+  // Switching neither erases flying pellets nor bypasses the long reload.
+  e = flight_update(&f, &(GameInput){.weapon=LASER, .fire=1}, dt);
+  CHECK(e.switched && !e.fired && !f.laser_length && f.shots[0].pellet);
+  steps(&f, (GameInput){.fire=1}, 42);
+  CHECK(!f.laser_length && f.cooldown > 0 && f.shots[0].life <= 0);
+  steps(&f, (GameInput){.restart=1}, 1);
+  CHECK(f.weapon == LASER && !f.cooldown);
+
+  // A core doesn't block the beam; the nearest solid wins regardless of slot.
+  f.rock_count = 4;
+  f.rocks[0] = (Rock){.body={0,4,0,0,0.6f}, .hp=2};
+  f.rocks[1] = (Rock){.body={0,2,0,0,1}, .hp=2};
+  f.rocks[2] = (Rock){.body={0,0,0,0,0.26f}};
+  f.rocks[3] = (Rock){.body={0,7,0,0,0.6f}, .hp=2};
+  e = flight_update(&f, &(GameInput){.fire=1}, dt);
+  CHECK(e.fired && e.hits == 2 && f.rocks[1].hp == 1 && fabsf(f.laser_length-2) < 0.001f);
+  steps(&f, (GameInput){.fire=1}, 8);
+  CHECK(f.laser_length > 0 && f.rocks[1].hp == 1);
+  steps(&f, (GameInput){.fire=1}, 50);
+  CHECK(f.rocks[1].hp <= 0 && f.rocks[0].hp == 0 && f.rocks[3].hp == 2);
+  steps(&f, (GameInput){0}, 1);
+  CHECK(!f.laser_length);
+
+  steps(&f, (GameInput){.restart=1}, 1);
+  f.rock_count = 4;
+  f.rocks[0] = (Rock){.body={0,6,0,0,1.6f}, .hp=4, .kind=RICH};
+  f.rocks[1] = (Rock){.body={0,2,0,0,0.36f}, .hp=1, .kind=FRAGMENT};
+  f.rocks[2] = (Rock){.body={0,-4,0,0,1}, .hp=2};
+  f.rocks[3] = (Rock){.body={1,2,0,0,0.5f}, .hp=2};
+  steps(&f, (GameInput){.weapon=RAIL, .fire=1}, 40);
+  CHECK(f.charge > 0 && f.charge < 1);
+  e = flight_update(&f, &(GameInput){0}, dt);
+  CHECK(!e.fired && !f.charge && !f.cooldown);
+  steps(&f, (GameInput){.fire=1}, 80);
+  CHECK(f.charge == 1 && !f.rail_flash);
+  steps(&f, (GameInput){.focus_lost=1}, 1);
+  e = flight_update(&f, &(GameInput){.pause=1}, dt);
+  CHECK(f.phase == FLYING && !f.charge && !e.fired);
+  steps(&f, (GameInput){.fire=1}, 80);
+  e = flight_update(&f, &(GameInput){.weapon=STANDARD}, dt);
+  CHECK(!e.fired && !f.charge);
+  steps(&f, (GameInput){.weapon=RAIL, .fire=1}, 80);
+  e = flight_update(&f, &(GameInput){0}, dt);
+  CHECK(e.fired && e.destroyed == 3 && !e.hits && f.rail_flash > 0 && !f.charge);
+  CHECK(!f.rocks[0].hp && f.rocks[1].hp == -1 && f.rock_count == 7);
+  CHECK(f.rocks[2].hp == 2 && f.rocks[3].hp == 2 && f.rocks[6].grace == FRAGMENT_GRACE);
+  steps(&f, (GameInput){.turn=1}, 10);
+  CHECK(fabsf(f.rail_dir.x) < 0.001f && f.rail_flash > 0 && f.cooldown > 0);
+  f.phase = RECOVERED;
+  steps(&f, (GameInput){.advance=1, .weapon=LASER}, 1);
+  CHECK(f.weapon == RAIL && !f.cooldown && !f.rail_flash);
+  steps(&f, (GameInput){.new_run=1}, 1);
+  CHECK(f.weapon == STANDARD);
+  return 0;
+}
+
 static int check_input(void) {
   TitanInput input = {0};
   input_pointer(&input, 3, 21, 800, 600, 1600, 900, 1);
@@ -336,11 +404,11 @@ static int check_input(void) {
   input_button(left, 0);
   CHECK(left->pressed && left->released && !left->held);
   CHECK(input.keys[TK_SPACE].pressed && input.keys[TK_SPACE].released && !input.keys[TK_SPACE].held);
-  GameInput c = flight_controls(&input);
+  GameInput c = flight_controls(&input, READY);
   CHECK(c.thrust && c.turn == 1 && c.pause && c.fire);
   input_consumed(&input);
   input_key(&input, TK_E, TK_P, 1); // No second press without a release.
-  c = flight_controls(&input);
+  c = flight_controls(&input, FLYING);
   CHECK(c.thrust && c.turn == 1 && !c.pause && !c.fire);
   CHECK(!input.keys[TK_W].pressed && !input.keys[TK_SPACE].released && !left->pressed && !left->released);
 
@@ -352,15 +420,20 @@ static int check_input(void) {
   input_key(&input, TK_KP_2, TK_KP_2, 1);
   input_key(&input, TK_KP_2, TK_KP_2, 0);
   input_key(&input, TK_4, TK_4, 1);
-  CHECK(flight_controls(&input).upgrade == 4);
+  CHECK(flight_controls(&input, READY).weapon == RAIL);
   input_key(&input, TK_KP_2, TK_KP_2, 1);
-  c = flight_controls(&input);
+  c = flight_controls(&input, FLYING);
+  CHECK(c.weapon == SCATTER && !c.upgrade);
+  CHECK(!flight_controls(&input, PAUSED).weapon);
+  c = flight_controls(&input, RECOVERED);
+  CHECK(!c.weapon);
   CHECK(!c.turn && c.brake && c.restart && c.new_run && c.advance && c.upgrade == 2);
 
   input_button(left, 1);
   input_key(&input, TK_SPACE, TK_SPACE, 1);
   input_focus_lost(&input);
-  c = flight_controls(&input);
+  c = flight_controls(&input, FLYING);
+  CHECK(!c.weapon);
   CHECK(c.focus_lost && !c.thrust && !c.fire && !c.restart && !c.new_run && !c.advance && !c.upgrade);
   CHECK(!left->held && !left->pressed && left->released && input.keys[TK_W].released);
   input_consumed(&input);
@@ -429,7 +502,7 @@ static int check_controls(void) {
 
 int main(void) {
   if (check_math() || check_boundaries() || check_input() || check_controls() || check_sectors() ||
-      check_extraction() || check_fractures() || check_upgrades())
+      check_extraction() || check_fractures() || check_upgrades() || check_weapons())
     return 1;
   Flight f;
   flight_start(&f, 0, 1);
