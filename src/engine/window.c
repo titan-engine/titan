@@ -193,14 +193,21 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
     if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP) {
       int down = event.type == SDL_MOUSEBUTTONDOWN;
       switch (event.button.button) {
-      case SDL_BUTTON_LEFT: input_button(&input->mouse[MOUSE_LEFT], down); break;
-      case SDL_BUTTON_MIDDLE: input_button(&input->mouse[MOUSE_MIDDLE], down); break;
-      case SDL_BUTTON_RIGHT: input_button(&input->mouse[MOUSE_RIGHT], down); break;
+      case SDL_BUTTON_LEFT: input_mouse(input, MOUSE_LEFT, down); break;
+      case SDL_BUTTON_MIDDLE: input_mouse(input, MOUSE_MIDDLE, down); break;
+      case SDL_BUTTON_RIGHT: input_mouse(input, MOUSE_RIGHT, down); break;
       }
     }
     if (event.type == SDL_KEYUP) {
       input_key(input, key_position(event.key.keysym.scancode), TK_NONE, 0);
     } else if (event.type == SDL_KEYDOWN && !event.key.repeat) {
+      enum TitanKey position = key_position(event.key.keysym.scancode);
+      // A on a US keyboard can produce Q on AZERTY. Never turn movement
+      // into a quit, mute or game shortcut when the active layout changes.
+      if (position != TK_NONE && game_uses_position(game, position)) {
+        input_key(input, position, TK_NONE, 1);
+        continue;
+      }
       switch (event.key.keysym.sym) {
       case SDLK_q: return 0;
 #ifndef NDEBUG
@@ -218,7 +225,7 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
         }
         continue;
       }
-      input_key(input, key_position(event.key.keysym.scancode), key_symbol(event.key.keysym.sym), 1);
+      input_key(input, position, key_symbol(event.key.keysym.sym), 1);
     }
   }
   int x, y, window_w, window_h, w, h;

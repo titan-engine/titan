@@ -55,6 +55,15 @@ class WatchTests(unittest.TestCase):
             self.assertEqual(call.call_args.args[0], ["ninja", "dungeon-hot"])
             launch.assert_called_once_with(["build/dungeon/hot/titan", "--play", "--seed", "42"])
 
+    def test_bindings(self):
+        with patch.object(watch.sys, "stderr", io.StringIO()), self.assertRaises(SystemExit):
+            watch.parse_args(["--run", "--bindings", "keys"])
+        args = watch.parse_args(["--play", "dungeon", "--bindings", "my keys"])
+        with patch.object(watch.time, "sleep"), patch.object(watch, "build", return_value=True), \
+             patch.object(watch.subprocess, "Popen") as launch, patch.object(watch.sys, "stderr", io.StringIO()):
+            watch.watch(True, args.play, game=args.game, bindings=args.bindings)
+            launch.assert_called_once_with(["build/dungeon/hot/titan", "--play", "--bindings", "my keys"])
+
     def test_coalescing_failure_and_save_during_build(self):
         # Each sample is one poll. The second build fails; an unchanged
         # snapshot must not retry it. A save during the third needs a fourth.

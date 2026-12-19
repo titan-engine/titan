@@ -36,7 +36,9 @@ def play(work, video, *, dungeon=False):
     libraries = {p.stem.removeprefix("libtitan_"): p for p in hot.glob("libtitan_*.so")}
     probe = "./cursor.so" if dungeon else "./probe.so"
     env = dict(os.environ, LD_PRELOAD=probe, SDL_VIDEODRIVER=video, SDL_AUDIODRIVER="dummy")
-    command = [hot / "titan", "--play"]
+    bindings = work / "controls"
+    bindings.write_text("move_up = I\nfire = RMB\n" if dungeon else "thrust = I UP\nfire = LMB\nupgrade_2 = RMB\n")
+    command = [hot / "titan", "--play", "--bindings", bindings]
     bad = {"audio": work / "build/hot/test/audio_schema.so"}
     if dungeon:
         swaps = [{"game": libraries["game"]}, {"engine": libraries["engine"]}]
@@ -65,6 +67,7 @@ def play(work, video, *, dungeon=False):
         try:
             expected = {p.stat().st_ino for p in libraries.values()}
             checkpoint(expected)
+            bindings.unlink()  # Compatible reloads keep the instance's map.
             for replacements in (*swaps, bad, {"audio": work / "good.so"}):
                 for name, source in replacements.items():
                     shutil.copy(source, work / "candidate")
@@ -114,7 +117,7 @@ def check_recording(path, modules):
     if changes != [modules, modules, {"audio"}]:
         sys.exit(f"Unexpected recorded build changes: {changes}")
     # (live generation, thrust, fire): the rejection must leave generation 2 live.
-    # The first Space tap crosses a zero-step frame, then fires just once.
+    # The first LMB tap crosses a zero-step frame, then fires just once.
     if controls[:2] != [(1, 1, 1), (1, 1, 0)]:
         sys.exit(f"Lost or repeated a pending tap during catch-up: {controls[:2]}")
     stages = [keys for keys, _ in groupby(controls[1:])]

@@ -336,11 +336,11 @@ static int check_input(void) {
   input_button(left, 0);
   CHECK(left->pressed && left->released && !left->held);
   CHECK(input.keys[TK_SPACE].pressed && input.keys[TK_SPACE].released && !input.keys[TK_SPACE].held);
-  GameInput c = flight_controls(&input);
+  GameInput c = flight_controls(&input, flight_defaults);
   CHECK(c.thrust && c.turn == 1 && c.pause && c.fire);
   input_consumed(&input);
   input_key(&input, TK_E, TK_P, 1); // No second press without a release.
-  c = flight_controls(&input);
+  c = flight_controls(&input, flight_defaults);
   CHECK(c.thrust && c.turn == 1 && !c.pause && !c.fire);
   CHECK(!input.keys[TK_W].pressed && !input.keys[TK_SPACE].released && !left->pressed && !left->released);
 
@@ -352,19 +352,43 @@ static int check_input(void) {
   input_key(&input, TK_KP_2, TK_KP_2, 1);
   input_key(&input, TK_KP_2, TK_KP_2, 0);
   input_key(&input, TK_4, TK_4, 1);
-  CHECK(flight_controls(&input).upgrade == 4);
+  CHECK(flight_controls(&input, flight_defaults).upgrade == 4);
   input_key(&input, TK_KP_2, TK_KP_2, 1);
-  c = flight_controls(&input);
+  c = flight_controls(&input, flight_defaults);
   CHECK(!c.turn && c.brake && c.restart && c.new_run && c.advance && c.upgrade == 2);
 
   input_button(left, 1);
   input_key(&input, TK_SPACE, TK_SPACE, 1);
   input_focus_lost(&input);
-  c = flight_controls(&input);
+  c = flight_controls(&input, flight_defaults);
   CHECK(c.focus_lost && !c.thrust && !c.fire && !c.restart && !c.new_run && !c.advance && !c.upgrade);
   CHECK(!left->held && !left->pressed && left->released && input.keys[TK_W].released);
   input_consumed(&input);
   CHECK(!input.focus_lost && !left->released && !input.keys[TK_W].released);
+
+  Binding custom[FLIGHT_ACTIONS];
+  memcpy(custom, flight_defaults, sizeof(custom));
+  custom[UPGRADE_1].primary = TB_RIGHT;
+  custom[THRUST].primary = TB_MIDDLE;
+  custom[FIRE].primary = TB_LEFT;
+  input_mouse(&input, MOUSE_MIDDLE, 1);
+  input_mouse(&input, MOUSE_LEFT, 1);
+  input_mouse(&input, MOUSE_LEFT, 0);
+  input_mouse(&input, MOUSE_RIGHT, 1);
+  input_key(&input, TK_Z, TK_4, 1);
+  input_mouse(&input, MOUSE_RIGHT, 1); // Duplicate down doesn't reorder.
+  c = flight_controls(&input, custom);
+  CHECK(c.upgrade == 4 && c.fire && c.thrust);
+  input_mouse(&input, MOUSE_RIGHT, 0);
+  input_mouse(&input, MOUSE_RIGHT, 1);
+  CHECK(flight_controls(&input, custom).upgrade == 1);
+  input_consumed(&input);
+  c = flight_controls(&input, custom);
+  CHECK(!c.upgrade && !c.fire && c.thrust);
+  input_mouse(&input, MOUSE_LEFT, 1);
+  input_focus_lost(&input);
+  c = flight_controls(&input, custom);
+  CHECK(!c.upgrade && !c.fire && !c.thrust && c.focus_lost);
   return 0;
 }
 

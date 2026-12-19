@@ -23,6 +23,10 @@ typedef struct {
 TITAN_API const char *game_title(void);
 TITAN_API Game *game_create(const TitanAllocator *allocator, uint32_t seed);
 TITAN_API void game_destroy(Game *game, const TitanAllocator *allocator);
+// Optional live overrides, once before opening the window. Zero rejects startup.
+TITAN_API int game_load_bindings(Game *game, const char *path);
+// Bound physical positions take precedence over layout shortcuts.
+TITAN_API int game_uses_position(const Game *game, int key);
 TITAN_API uint64_t game_tick(Game *game, uint64_t step);
 // Live play maps the borrowed snapshot to the same controls replay consumes.
 // Both outputs are optional and borrowed for this step only.

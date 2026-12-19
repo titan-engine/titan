@@ -44,7 +44,7 @@ def build(game):
     return subprocess.call(["ninja", f"{game}-hot"], stdin=subprocess.DEVNULL) == 0
 
 
-def watch(run, play=False, record=None, seed=None, game=DEFAULT_GAME):
+def watch(run, play=False, record=None, seed=None, game=DEFAULT_GAME, bindings=None):
     engine = None
     previous = None
     pending = False
@@ -63,6 +63,8 @@ def watch(run, play=False, record=None, seed=None, game=DEFAULT_GAME):
                     print("Build failed. Waiting for the next save.", file=sys.stderr, flush=True)
                 elif run and engine is None:
                     command = [f"{output_dir(game, 'hot')}/titan"] + (["--play"] if play else [])
+                    if bindings is not None:
+                        command += ["--bindings", str(bindings)]
                     if record:
                         command += ["--record", record]
                     if seed is not None:
@@ -82,11 +84,14 @@ def parse_args(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--run", action="store_true", help="start the headless counter and watch until it exits")
     mode.add_argument("--play", action="store_true", help="start the game and rebuild while playing")
+    parser.add_argument("--bindings", type=Path, metavar="FILE", help="override game controls with --play")
     parser.add_argument("--record", type=Path, metavar="FILE", help="save fixed steps to a new file with --play")
     parser.add_argument("--seed", type=int, help="reproduce a run with --play (1..4294967295)")
     args = parser.parse_args(argv)
     if args.seed is not None and (not args.play or not 1 <= args.seed <= 0xffffffff):
         parser.error("--seed requires --play and a number from 1 to 4294967295")
+    if args.bindings and not args.play:
+        parser.error("--bindings requires --play")
     if args.record and not args.play:
         parser.error("--record requires --play")
     return args
@@ -95,10 +100,11 @@ def parse_args(argv=None):
 if __name__ == "__main__":
     args = parse_args()
     record = args.record.absolute() if args.record else None
+    bindings = args.bindings.absolute() if args.bindings else None
     os.chdir(ROOT)
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
-        sys.exit(watch(args.run or args.play, args.play, record, args.seed, args.game))
+        sys.exit(watch(args.run or args.play, args.play, record, args.seed, args.game, bindings))
     except KeyboardInterrupt:
         sys.exit(130)
     except OSError as exc:

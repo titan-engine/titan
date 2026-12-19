@@ -11,7 +11,32 @@
 struct Game {
   PhysicsWorld *world;
   Flight flight;
+  Binding bindings[FLIGHT_ACTIONS];
 };
+
+const Binding flight_defaults[FLIGHT_ACTIONS] = {
+  [TURN_LEFT]  = {"turn_left", TK_A, TK_LEFT},
+  [TURN_RIGHT] = {"turn_right", TK_D, TK_RIGHT},
+  [THRUST]     = {"thrust", TK_W, TK_UP},
+  [BRAKE]      = {"brake", TK_S, TK_DOWN},
+  [FIRE]       = {"fire", TK_SPACE, TK_NONE},
+  [PAUSE]      = {"pause", TK_ESCAPE, TK_P},
+  [RETRY]      = {"retry", TK_R, TK_NONE},
+  [NEW_RUN]    = {"new_run", TK_N, TK_NONE},
+  [ADVANCE]    = {"advance", TK_ENTER, TK_KP_ENTER},
+  [UPGRADE_1]  = {"upgrade_1", TK_1, TK_KP_1},
+  [UPGRADE_2]  = {"upgrade_2", TK_2, TK_KP_2},
+  [UPGRADE_3]  = {"upgrade_3", TK_3, TK_KP_3},
+  [UPGRADE_4]  = {"upgrade_4", TK_4, TK_KP_4},
+};
+
+int game_load_bindings(Game *game, const char *path) {
+  return bindings_load(game->bindings, flight_defaults, FLIGHT_ACTIONS, path);
+}
+
+int game_uses_position(const Game *game, int key) {
+  return bindings_use_position(game->bindings, PAUSE, key);
+}
 
 const char *game_title(void) {
   return "Drift Salvage";
@@ -26,6 +51,7 @@ Game *game_create(const TitanAllocator *allocator, uint32_t seed) {
     allocator->release(game);
     return NULL;
   }
+  memcpy(game->bindings, flight_defaults, sizeof(game->bindings));
   flight_start(&game->flight, seed, 1);
   return game;
 }
@@ -39,24 +65,25 @@ uint64_t game_tick(Game *game, uint64_t step) {
   return physics_step(game->world, step * GAME_SPEED);
 }
 
-GameInput flight_controls(const TitanInput *input) {
-  const TitanButton *keys = input->keys;
+GameInput flight_controls(const TitanInput *input, const Binding *b) {
+  BindingState fire = binding_state(input, b[FIRE]);
   GameInput controls = {
-    .turn = (keys[TK_A].held || keys[TK_LEFT].held) - (keys[TK_D].held || keys[TK_RIGHT].held),
-    .thrust = keys[TK_W].held || keys[TK_UP].held,
-    .brake = keys[TK_S].held || keys[TK_DOWN].held,
-    .fire = keys[TK_SPACE].held || keys[TK_SPACE].pressed,
+    .turn = binding_held(input, b[TURN_LEFT]) - binding_held(input, b[TURN_RIGHT]),
+    .thrust = binding_held(input, b[THRUST]),
+    .brake = binding_held(input, b[BRAKE]),
+    .fire = fire.held || fire.pressed,
     .focus_lost = input->focus_lost,
+    .pause = !!binding_press(input, b[PAUSE]),
+    .restart = !!binding_press(input, b[RETRY]),
+    .new_run = !!binding_press(input, b[NEW_RUN]),
+    .advance = !!binding_press(input, b[ADVANCE]),
   };
-  for (int i = 0; i < input->symbol_count; i++) {
-    int key = input->symbols[i];
-    switch (key) {
-    case TK_ESCAPE: case TK_P: controls.pause = 1; break;
-    case TK_R: controls.restart = 1; break;
-    case TK_N: controls.new_run = 1; break;
-    case TK_ENTER: case TK_KP_ENTER: controls.advance = 1; break;
-    case TK_1: case TK_2: case TK_3: case TK_4: controls.upgrade = key - TK_1 + 1; break;
-    case TK_KP_1: case TK_KP_2: case TK_KP_3: case TK_KP_4: controls.upgrade = key - TK_KP_1 + 1; break;
+  int latest = 0;
+  for (int id = ARMOR; id < UPGRADE_COUNT; id++) {
+    int rank = binding_press(input, b[UPGRADE_1 + id - 1]);
+    if (rank > latest) {
+      latest = rank;
+      controls.upgrade = id;
     }
   }
   return controls;
@@ -76,7 +103,7 @@ static void game_update(Game *game, const GameInput *input, float dt, AudioMixer
 }
 
 void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer *audio, GameTrace *trace) {
-  GameInput controls = flight_controls(input);
+  GameInput controls = flight_controls(input, game->bindings);
   game_update(game, &controls, dt, audio, trace);
 }
 
@@ -113,6 +140,6 @@ int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
 
 GameCursor game_draw(const Game *game, int width, int height, const Vec2 *pointer) {
   (void)pointer;
-  flight_draw(&game->flight, width, height);
+  flight_draw(&game->flight, game->bindings, width, height);
   return CURSOR_SYSTEM;
 }

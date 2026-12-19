@@ -32,7 +32,41 @@ static int audible(AudioMixer *audio) {
   return 0;
 }
 
+static int remapped(const char *path) {
+  const TitanAllocator allocator = {malloc, free};
+  Game *game = game_create(&allocator, 0), *other = game_create(&allocator, 0);
+  CHECK(game && other && game_load_bindings(game, path));
+  CHECK(game_uses_position(game, TK_I) && !game_uses_position(game, TK_TAB));
+  CHECK(!game_uses_position(other, TK_I) && game_uses_position(other, TK_W));
+  CHECK(!strcmp(binding_label(&game->bindings[FIRE]), "SPACE"));
+  CHECK(!strcmp(binding_label(&game->bindings[MOVE_DOWN]), "W"));
+  trace.file = stdout;
+  TitanInput input = {0};
+  input_pointer(&input, 6, 3, 10, 10, 10, 10, 1);
+  input_key(&input, TK_I, TK_Z, 1);
+  input_mouse(&input, MOUSE_LEFT, 1); // Old fire binding is gone.
+  step(game, &input, NULL);
+  input_mouse(&input, MOUSE_RIGHT, 1);
+  input_key(&input, TK_SPACE, TK_SPACE, 1);
+  input_key(&input, TK_X, TK_TAB, 1); // Layout shortcut, not position.
+  step(game, &input, NULL);
+  input_key(&input, TK_X, TK_NONE, 0);
+  input_mouse(&input, MOUSE_MIDDLE, 1); // Alternate pause.
+  step(game, &input, NULL);
+  input_mouse(&input, MOUSE_RIGHT, 0);
+  step(game, &input, NULL); // Still holding Space across resume.
+  input_key(&input, TK_SPACE, TK_NONE, 0);
+  tap(&input, TK_SPACE);
+  step(game, &input, NULL);
+  step(game, &input, NULL);
+  game_destroy(game, &allocator);
+  game_destroy(other, &allocator);
+  return 0;
+}
+
 int main(int argc, char **argv) {
+  if (argc == 3 && !strcmp(argv[1], "--bindings"))
+    return remapped(argv[2]);
   if (argc == 2 && !strcmp(argv[1], "--record"))
     trace.file = stdout;
   const TitanAllocator allocator = {malloc, free};
