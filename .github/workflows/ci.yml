@@ -67,6 +67,9 @@ jobs:
           ./configure.py --cc clang --lto
           ninja check
 
+      - name: Check hidden Cocoa windows, OpenGL, audio and live reload
+        run: python3 -m misc.check_window
+
   window:
     name: Offscreen window / ubuntu-24.04
     runs-on: ubuntu-24.04

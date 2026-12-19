@@ -2,17 +2,10 @@
 #define _GNU_SOURCE
 #include "games/dungeon/presentation.h"
 #include "src/viewport.h"
-#include <GL/gl.h>
-#include <SDL2/SDL.h>
-#include <dlfcn.h>
-#include <stdio.h>
+#include "window_probe.h"
 #include <stdlib.h>
 
-#define NEXT(fn) ((__typeof__(&fn))dlsym(RTLD_NEXT, #fn))
-
-static SDL_AudioDeviceID output;
-static SDL_GLContext context;
-static int frame, audible, lost_focus;
+static int frame, lost_focus;
 enum { FIRE_FRAME = 6, STAGE_FRAMES = 8 };
 
 static void check(int ok, const char *message) {
@@ -27,34 +20,24 @@ static void push(SDL_Event event) {
 }
 
 // Move the pointer while W is held, on a frame without a simulation step.
-Uint64 SDL_GetPerformanceCounter(void) {
+HOOK(Uint64, SDL_GetPerformanceCounter)(void) {
   return (frame == 2 ? 1 : frame) * SDL_GetPerformanceFrequency() / 60;
 }
 
-SDL_Window *SDL_GetMouseFocus(void) {
+HOOK(SDL_Window *, SDL_GetMouseFocus)(void) {
   return frame == 5 ? NULL : SDL_GL_GetCurrentWindow();
 }
 
-Uint32 SDL_GetMouseState(int *x, int *y) {
+static void mouse_position(int *x, int *y) {
   int w, h;
   SDL_GetWindowSize(SDL_GL_GetCurrentWindow(), &w, &h);
   if (x) *x = frame < 2 ? w/4 : 3*w/4;
   if (y) *y = h/3;
-  return 0;
 }
 
-int SDL_QueueAudio(SDL_AudioDeviceID device, const void *data, Uint32 bytes) {
-  if (!output)
-    output = device;
-  check(device && device == output && bytes % sizeof(float) == 0, "invalid audio queue");
-  const float *samples = data;
-  for (size_t i = 0; i < bytes / sizeof(float); i++) {
-    check(fabsf(samples[i]) <= 1, "invalid audio sample");
-    audible |= fabsf(samples[i]) > 0.001f;
-  }
-  int result = NEXT(SDL_QueueAudio)(device, data, bytes);
-  check(result == 0, SDL_GetError());
-  return result;
+HOOK(Uint32, SDL_GetMouseState)(int *x, int *y) {
+  mouse_position(x, y);
+  return 0;
 }
 
 // Follow the lower edge of the player's blue halo along the center column.
@@ -72,12 +55,10 @@ static void check_player(int w, int h, float scale) {
   previous = height;
 }
 
-void SDL_GL_SwapWindow(SDL_Window *window) {
-  if (!context)
-    context = SDL_GL_GetCurrentContext();
-  check(context && SDL_GL_GetCurrentContext() == context, "lost or replaced GL context");
+HOOK(void, SDL_GL_SwapWindow)(SDL_Window *window) {
+  check_context(window);
   int x, y, w, h, dw, dh;
-  SDL_GetMouseState(&x, &y);
+  mouse_position(&x, &y);
   SDL_GetWindowSize(window, &w, &h);
   SDL_GL_GetDrawableSize(window, &dw, &dh);
   float scale = viewport_scale(dw, dh, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT);
@@ -136,13 +117,13 @@ void SDL_GL_SwapWindow(SDL_Window *window) {
   frame++;
 }
 
-void SDL_CloseAudioDevice(SDL_AudioDeviceID device) {
+HOOK(void, SDL_CloseAudioDevice)(SDL_AudioDeviceID device) {
   check(lost_focus && device == output, "unexpected audio shutdown");
   NEXT(SDL_CloseAudioDevice)(device);
   putchar('A');
 }
 
-void SDL_GL_DeleteContext(SDL_GLContext handle) {
+HOOK(void, SDL_GL_DeleteContext)(SDL_GLContext handle) {
   check(lost_focus && handle == context, "unexpected GL shutdown");
   NEXT(SDL_GL_DeleteContext)(handle);
   putchar('G');
