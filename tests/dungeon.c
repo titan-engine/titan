@@ -15,7 +15,7 @@ static void steps(Room *r, RoomInput input, int count) {
 static int shots(const Room *r, int hostile) {
   int count = 0;
   for (int i = 0; i < ROOM_SHOTS; i++)
-    count += r->shots[i].life && r->shots[i].hostile == hostile;
+    count += r->shots[i].life && (r->shots[i].kind != ROOM_PLAYER_BOLT) == hostile;
   return count;
 }
 
@@ -124,6 +124,93 @@ static int check_sentry(void) {
   return 0;
 }
 
+static int check_brute(void) {
+  Room r = {.player={0, -4}, .hp=ROOM_HEALTH};
+  RoomEnemy *b = &r.enemies[0];
+  *b = (RoomEnemy){.pos={0, 4}, .kind=ROOM_BRUTE, .hp=9};
+  RoomInput idle = {0};
+  room_step(&r, &idle);
+  CHECK(b->action == ROOM_BRACED && b->aim.y == -1);
+  Room standing = r;
+  Vec2 lock = b->pos;
+  steps(&r, (RoomInput){.move={1, 0}}, ROOM_BRACE_TICKS-1);
+  CHECK(b->pos.y == lock.y && b->aim.x == 0 && b->cooldown == 1);
+  CHECK(room_step(&r, &idle).rushes == 1 && b->action == ROOM_RUSHING);
+  steps(&r, idle, ROOM_RUSH_TICKS);
+  CHECK(r.hp == ROOM_HEALTH && b->action == ROOM_STUNNED && b->pos.x == 0);
+  CHECK(b->pos.y >= ROOM_BRUTE_RADIUS-ROOM_Y && b->pos.y < ROOM_BRUTE_RADIUS-ROOM_Y+ROOM_RUSH_STRIDE);
+  r.player = b->pos;
+  steps(&r, idle, b->cooldown);
+  CHECK(b->action == ROOM_READY && r.hp == ROOM_HEALTH); // No passive contact damage.
+  steps(&standing, idle, ROOM_BRACE_TICKS+ROOM_RUSH_TICKS);
+  CHECK(standing.hp == ROOM_HEALTH-1);
+
+  // A pillar truncates the advertised path and stops the rush without sliding.
+  r.player = v2(0, 0);
+  *b = (RoomEnemy){.pos={-9, 0}, .kind=ROOM_BRUTE, .hp=9};
+  room_step(&r, &idle);
+  int run = room_rush_ticks(b);
+  CHECK(run > 1 && run < ROOM_RUSH_TICKS);
+  steps(&r, idle, ROOM_BRACE_TICKS+run-2);
+  CHECK(b->action == ROOM_RUSHING && b->cooldown == 1);
+  CHECK(room_step(&r, &idle).crashes == 1 && b->action == ROOM_STUNNED);
+  CHECK(b->pos.x < -4.5f-ROOM_PILLAR_RADIUS-ROOM_BRUTE_RADIUS && b->pos.y == 0 && r.hp == ROOM_HEALTH);
+  return 0;
+}
+
+static int check_crawler(void) {
+  Room r = {.hp=ROOM_HEALTH};
+  RoomEnemy *c = &r.enemies[0];
+  *c = (RoomEnemy){.pos={0, 1}, .kind=ROOM_CRAWLER, .hp=2};
+  RoomInput idle = {0};
+  room_step(&r, &idle);
+  float origin = c->pos.y;
+  CHECK(c->action == ROOM_FUSED && c->cooldown == ROOM_FUSE_TICKS);
+  Room escape = r;
+  steps(&escape, (RoomInput){.move={0, -1}}, ROOM_FUSE_TICKS);
+  CHECK(escape.hp == ROOM_HEALTH && escape.phase == ROOM_CLEAR && escape.enemies[0].pos.y == origin);
+  steps(&r, idle, ROOM_FUSE_TICKS-1);
+  CHECK(c->pos.y == origin && r.hp == ROOM_HEALTH && c->cooldown == 1);
+  Room lethal = r, defuse = r;
+  r.player.y = origin-ROOM_BLAST_RADIUS;
+  r.shots[0] = (RoomShot){.kind=ROOM_SENTRY_BOLT, .pos=r.player, .life=30};
+  RoomEvents e = room_step(&r, &idle);
+  CHECK(e.opened && e.hurt && e.blasts == 1 && !e.kills && !c->hp && !shots(&r, 1));
+  CHECK(!room_step(&r, &idle).blasts && r.hp == ROOM_HEALTH-1);
+  lethal.hp = 1;
+  e = room_step(&lethal, &idle);
+  CHECK(e.lost && !e.opened && lethal.phase == ROOM_LOST);
+  // Even a final-tick hit can disarm the charge; it is not a death effect.
+  defuse.enemies[0].hp = 1;
+  defuse.shots[0] = (RoomShot){.pos=c->pos, .life=5};
+  e = room_step(&defuse, &idle);
+  CHECK(e.opened && e.kills == 1 && !e.blasts && !e.hurt);
+  return 0;
+}
+
+static int check_sniper(void) {
+  Room r = {.player={0, -4}, .hp=ROOM_HEALTH};
+  RoomEnemy *s = &r.enemies[0];
+  *s = (RoomEnemy){.pos={0, 4}, .kind=ROOM_SNIPER, .hp=4, .cooldown=ROOM_SCOPE_TICKS+1};
+  RoomInput idle = {0};
+  room_step(&r, &idle);
+  Room standing = r;
+  steps(&r, (RoomInput){.move={1, 0}}, ROOM_SCOPE_TICKS-1);
+  CHECK(!shots(&r, 1) && s->aim.x == 0 && s->aim.y == -1);
+  CHECK(room_step(&r, &idle).snipes == 1 && shots(&r, 1) == 1);
+  CHECK(r.shots[0].velocity.y == -ROOM_SNIPER_SPEED);
+  steps(&r, idle, ROOM_HZ);
+  CHECK(r.hp == ROOM_HEALTH);
+  steps(&standing, idle, ROOM_SCOPE_TICKS+ROOM_HZ);
+  CHECK(standing.hp == ROOM_HEALTH-1);
+  s->pos = v2(-9, 0);
+  s->cooldown = ROOM_SCOPE_TICKS+1;
+  r.player = v2(0, 0);
+  steps(&r, idle, ROOM_SCOPE_TICKS+ROOM_HZ);
+  CHECK(!shots(&r, 1) && r.hp == ROOM_HEALTH);
+  return 0;
+}
+
 static int check_door(void) {
   Room r;
   room_start(&r);
@@ -135,7 +222,7 @@ static int check_door(void) {
   memset(r.enemies, 0, sizeof(r.enemies));
   r.enemies[0] = (RoomEnemy){.pos=v2_add_scaled(r.player, v2(0, -1), 0.7f), .hp=1, .kind=ROOM_HOUND};
   r.hp = 1;
-  r.shots[0] = (RoomShot){.pos=r.player, .hostile=1, .life=10};
+  r.shots[0] = (RoomShot){.pos=r.player, .kind=ROOM_SENTRY_BOLT, .life=10};
   RoomEvents e = room_step(&r, &(RoomInput){.aim={0, -1}, .fire=1});
   CHECK(e.kills == 1 && e.opened && !e.hurt && !shots(&r, 1) && r.phase == ROOM_CLEAR);
   r.player.x = ROOM_DOOR_X;
@@ -219,7 +306,7 @@ static int check_playback(void) {
 
 int main(void) {
   if (check_controls() || check_cover() || check_spacing() || check_sentry() ||
-      check_door() || check_retry() || check_playback())
+      check_brute() || check_crawler() || check_sniper() || check_door() || check_retry() || check_playback())
     return 1;
   puts("dungeon: ok");
   return 0;

@@ -105,7 +105,13 @@ ninja dungeon-dynamic
 
 Clear all six enemies, then walk north through the open door. Use the pillars for cover. Move with **WASD**, aim the in-game crosshair with the **mouse**, and tap or hold the **left button** to fire. **Esc** or **P** pauses and resumes. Losing focus pauses automatically; release the mouse button before firing again. **R** retries the room, even while paused. **M** toggles sound and **Q** quits.
 
-Record a room in any build, then replay headlessly from the fixed layout:
+**The Foundry** is a second six-foe encounter. Start it with `./watch.py --play dungeon --seed 1005` or `./build/dungeon/dynamic/titan --play --seed 1005`. **R** retries the same encounter. Restart Titan once if upgrading an existing hot session (Dungeon state `0xD005`).
+
+- **Brute:** When the low drum sounds, step sideways out of the gold arrows. The lane locks for 0.75 seconds before the charge. Bait it into a pillar, then shoot while the stars circle. Only the rush hurts.
+- **Crawler:** It stops and starts ticking when close. Put your center outside the red circle before the white ring closes (0.9 seconds), or land two shots to disarm it. A shot on the detonation tick still counts.
+- **Sniper:** A whistle and a solid pink line mark a single fast shot. Sidestep after the line appears or take cover behind a pillar. The aim stays fixed for 0.85 seconds.
+
+Record either room in any build, then replay headlessly from the fixed layout (add `--seed 1005` when recording the Foundry):
 
 ```sh
 ./watch.py --play dungeon --record build/vault.jsonl   # Q to finish
@@ -113,7 +119,7 @@ Record a room in any build, then replay headlessly from the fixed layout:
 ./replay.py run build/vault.jsonl build/rerun.jsonl    # defaults to build/dungeon/hot/titan
 ```
 
-Dungeon v1 uses trace **1001**, without a seed. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
+Classic Dungeon uses trace **1001** without a seed. The Foundry uses trace **1005** with seed **1005** and adds `rush`, `crash`, `blast` and `snipe` events by enemy slot. A self-detonation emits `blast`, not a player `kill`. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
 
 ## Engine profiler
 

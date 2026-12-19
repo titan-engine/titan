@@ -9,6 +9,9 @@
 #define FLAME  0xff6a30
 #define ICE    0x59f6ff
 #define MINT   0x6affbb
+#define GOLD   0xffc64a
+#define FUSE   0xff5135
+#define ROSE   0xff61c8
 
 static void rect(float x, float y, float w, float h, unsigned color) {
   draw_tint(color, 1);
@@ -195,13 +198,62 @@ static void vault(const Room *room, float time) {
     pillar(room_pillars[i]);
 }
 
-static int on_target_plane(Vec2 p) {
-  if (fabsf(p.x) >= ROOM_X - ROOM_SHOT_RADIUS || fabsf(p.y) >= ROOM_Y - ROOM_SHOT_RADIUS)
-    return 0;
-  for (int i = 0; i < ROOM_PILLARS; i++)
-    if (v2_in_circle(p, room_pillars[i], ROOM_PILLAR_RADIUS + ROOM_SHOT_RADIUS))
-      return 0;
-  return 1;
+static void rush_lane(const RoomEnemy *e) {
+  float length = room_rush_ticks(e) * ROOM_RUSH_STRIDE;
+  float width = ROOM_BRUTE_RADIUS + ROOM_PLAYER_RADIUS;
+  float t = 1 - (float)e->cooldown / ROOM_BRACE_TICKS;
+  draw_push_facing(e->pos, e->aim);
+  draw_tint(GOLD, 0.09f + t*0.15f);
+  draw_rect(0, -width, length, 2*width);
+  ring(length, 0, width, 0.045f, GOLD, 0.75f);
+  for (int side = -1; side <= 1; side += 2) {
+    draw_tint(GOLD, 0.8f);
+    draw_rect(0, side*width, length, -side*0.045f);
+    glBegin(GL_QUADS);
+    for (float x = 0.8f; x < length; x += 1.25f) {
+      draw_tint(x < length*t ? IVORY : GOLD, 0.77f);
+      glVertex2f(x, 0); glVertex2f(x-0.36f, side*0.42f);
+      glVertex2f(x-0.53f, side*0.42f); glVertex2f(x-0.17f, 0);
+    }
+    glEnd();
+  }
+  glPopMatrix();
+}
+
+static void fuse(const RoomEnemy *e) {
+  float r = ROOM_BLAST_RADIUS, x = e->pos.x, y = e->pos.y;
+  if (e->action == ROOM_BLAST) {
+    float fade = (float)e->cooldown / ROOM_BLAST_TICKS;
+    draw_glow(x, y, r*1.35f, FLAME, fade);
+    ring(x, y, r, 0.52f*fade, GOLD, fade);
+    ring(x, y, r*(1-0.55f*fade), 0.24f*fade, IVORY, fade);
+    return;
+  }
+  float t = 1 - (float)e->cooldown / ROOM_FUSE_TICKS;
+  ring(x, y, r, r, FUSE, 0.12f+0.20f*t);
+  ring(x, y, r, 0.075f, FUSE, 1);
+  ring(x, y, r*(1-t)+0.48f*t, 0.065f, IVORY, 0.85f);
+  for (int i = 0; i < 12; i++) {
+    Vec2 p = v2_add_scaled(e->pos, v2_dir(i*TITAN_TAU/12), r);
+    diamond(p.x, p.y, 0.095f, 0.095f, GOLD);
+  }
+}
+
+static void scope(const RoomEnemy *e) {
+  float t = 1 - (float)e->cooldown / ROOM_SCOPE_TICKS;
+  float length = 0;
+  Vec2 p = e->pos, velocity = v2_scale(e->aim, ROOM_SNIPER_SPEED);
+  while (length < 2*(ROOM_X+ROOM_Y)) {
+    p = v2_add_scaled(p, velocity, 1.0f/ROOM_HZ);
+    if (room_blocked(p, ROOM_SHOT_RADIUS)) break;
+    length += ROOM_SNIPER_SPEED/ROOM_HZ;
+  }
+  draw_push_facing(e->pos, e->aim);
+  draw_tint(ROSE, 0.26f+0.35f*t);
+  draw_rect(0, -0.10f, length, 0.20f);
+  rect(0, -0.028f, length, 0.056f, t > 0.75f ? IVORY : ROSE);
+  ring(0, 0, 1.4f-0.8f*t, 0.055f, ROSE, 1);
+  glPopMatrix();
 }
 
 // The three locked directions match volley() in room.c. Trace dashes in
@@ -218,7 +270,7 @@ static void warning(const RoomEnemy *e) {
     glBegin(GL_QUADS);
     for (int k = 6; k*ROOM_SHOT_RADIUS < 2*(ROOM_X+ROOM_Y); k++) {
       float d = k*ROOM_SHOT_RADIUS;
-      if (!on_target_plane(v2_add_scaled(e->pos, dir, d)))
+      if (room_blocked(v2_add_scaled(e->pos, dir, d), ROOM_SHOT_RADIUS))
         break;
       if (k%4 < 2)
         draw_quad(d, -0.022f, ROOM_SHOT_RADIUS, 0.044f);
@@ -226,6 +278,47 @@ static void warning(const RoomEnemy *e) {
     glEnd();
     glPopMatrix();
   }
+}
+
+static void brute(const RoomEnemy *e) {
+  int stunned = e->action == ROOM_STUNNED;
+  unsigned armor = e->flash ? IVORY : stunned ? 0x826380 : 0xe87529;
+  if (e->action == ROOM_RUSHING) {
+    for (int s = -1; s <= 1; s += 2) {
+      draw_glow(-0.74f, s*0.45f, 1.15f, FLAME, 0.75f);
+      diamond(-1.07f, s*0.45f, 0.98f, 0.11f, GOLD);
+    }
+  }
+  stone(-0.14f, 0, 0.65f, 0.66f, -0.25f, 0.56f, 8, armor);
+  for (int s = -1; s <= 1; s += 2) {
+    stone(0, s*0.52f, 0.57f, 0.34f, 0.11f, 0.38f, 6, armor);
+    stone(0.39f, s*0.52f, 0.55f, 0.165f, -0.24f, 0.24f, 4, stunned ? BRASS : IVORY);
+  }
+  stone(0.19f, 0, 0.51f, 0.45f, 0.18f, 0.43f, 6, stunned ? BRASS : GOLD);
+  diamond(0.35f, 0, 0.26f, 0.39f, INK);
+  if (stunned) {
+    for (int i = 0; i < 3; i++) {
+      Vec2 p = v2_dir(e->cooldown*0.065f + i*TITAN_TAU/3);
+      diamond(p.x, p.y, 0.105f, 0.14f, GOLD);
+    }
+  } else {
+    if (e->action == ROOM_BRACED) draw_glow(0.35f, 0, 0.95f, FLAME, 1);
+    diamond(0.35f, 0, 0.095f, 0.27f, IVORY);
+  }
+}
+
+static void crawler(const RoomEnemy *e) {
+  int lit = e->action == ROOM_FUSED;
+  for (int s = -1; s <= 1; s += 2) {
+    for (int i = -1; i <= 1; i++) {
+      stone(i*0.31f, s*0.33f, 0.11f, 0.25f, -0.07f, 0.13f, 4, 0xf78355);
+    }
+  }
+  stone(0, 0, 0.48f, 0.42f, -0.10f, 0.32f, 8, e->flash ? IVORY : 0xb32048);
+  ring(-0.07f, 0, 0.33f, 0.33f, INK, 1);
+  draw_glow(-0.07f, 0, lit ? 0.73f : 0.36f, FUSE, 1);
+  ring(-0.07f, 0, 0.24f, 0.07f, lit ? IVORY : GOLD, 1);
+  diamond(-0.07f, 0, 0.13f, 0.13f, lit && e->cooldown%18 < 9 ? IVORY : FUSE);
 }
 
 static void enemy(const RoomEnemy *e) {
@@ -246,6 +339,17 @@ static void enemy(const RoomEnemy *e) {
       for (int s = -1; s <= 1; s += 2)
         diamond(0.13f, s*0.155f, 0.09f, 0.105f, IVORY);
       stone(0.33f, 0, 0.23f, 0.14f, 0, 0.1f, 4, 0xff7943);
+    } else if (e->kind == ROOM_BRUTE) {
+      brute(e);
+    } else if (e->kind == ROOM_CRAWLER) {
+      crawler(e);
+    } else if (e->kind == ROOM_SNIPER) {
+      stone(-0.22f, 0, 0.39f, 0.68f, -0.14f, 0.42f, 4, e->flash ? IVORY : 0xd840b7);
+      stone(0, 0, 0.55f, 0.35f, 0.22f, 0.31f, 6, 0x702d76);
+      for (int s = -1; s <= 1; s += 2)
+        stone(0.50f, s*0.12f, 0.51f, 0.075f, 0, 0.09f, 4, ROSE);
+      draw_glow(0, 0, e->cooldown <= ROOM_SCOPE_TICKS ? 0.87f : 0.39f, ROSE, 1);
+      diamond(0, 0, 0.21f, 0.13f, IVORY);
     } else {
       int lock = e->cooldown <= ROOM_WINDUP_TICKS;
       stone(0, 0, 0.60f, 0.60f, 0, 0.52f, 8, red);
@@ -289,7 +393,7 @@ static void player(const Room *room, float time) {
   if (room->phase == ROOM_FIGHT) {
     for (int i = 0; i < 4; i++) {
       float d = 1.10f + i*0.30f;
-      if (!on_target_plane(v2_add_scaled(room->player, room->aim, d)))
+      if (room_blocked(v2_add_scaled(room->player, room->aim, d), ROOM_SHOT_RADIUS))
         break;
       if (i < 3) {
         diamond(d, 0, 0.055f, 0.042f, ICE);
@@ -318,7 +422,11 @@ void dungeon_crosshair(Vec2 target) {
 
 static void shot(const RoomShot *s) {
   draw_push_facing(s->pos, s->velocity);
-  if (s->hostile) {
+  if (s->kind == ROOM_SNIPER_BOLT) {
+    draw_glow(0, 0, 0.86f, ROSE, 1);
+    diamond(-0.39f, 0, 0.64f, 0.15f, ROSE);
+    diamond(-0.1f, 0, 0.30f, 0.09f, IVORY);
+  } else if (s->kind == ROOM_SENTRY_BOLT) {
     draw_glow(0, 0, 0.75f, 0xff2b10, 0.88f);
     ring(0, 0, 0.21f, 0.21f, 0xff4623, 1);
     ring(0, 0, ROOM_SHOT_RADIUS, ROOM_SHOT_RADIUS, IVORY, 1);
@@ -349,7 +457,7 @@ static void hud(const Room *room, int paused) {
   for (int i = 0; i < ROOM_ENEMIES; i++)
     diamond(9.38f + i*0.57f, 8.32f, 0.19f, 0.27f, i < alive ? FLAME : 0x373149);
   int clear = room->phase == ROOM_CLEAR;
-  draw_text_centered(0, 8.59f, 0.076f, clear ? MINT : 0xffc880, clear ? "EXIT NORTH" : "EMBER VAULT");
+  draw_text_centered(0, 8.59f, 0.076f, clear ? MINT : 0xffc880, clear ? "EXIT NORTH" : room->foundry ? "THE FOUNDRY" : "EMBER VAULT");
   draw_text_centered(0, -8.13f, 0.054f, 0xcac9e4,
                      "WASD MOVE   MOUSE AIM   LEFT CLICK FIRE   ESC/P PAUSE   R RETRY");
   if (!paused && room->phase != ROOM_WON && room->phase != ROOM_LOST)
@@ -385,12 +493,16 @@ void dungeon_draw(const Room *room, int width, int height, int paused) {
 
   float time = (float)room->tick / ROOM_HZ;
   vault(room, time);
+  for (int i = 0; i < ROOM_ENEMIES; i++) {
+    const RoomEnemy *e = &room->enemies[i];
+    if (e->action == ROOM_BLAST && e->cooldown) fuse(e);
+    if (!e->hp) continue;
+    if (e->action == ROOM_BRACED) rush_lane(e);
+    if (e->action == ROOM_FUSED) fuse(e);
+    if (e->kind == ROOM_SNIPER && e->cooldown <= ROOM_SCOPE_TICKS) scope(e);
+    if (e->kind == ROOM_SENTRY && e->cooldown <= ROOM_WINDUP_TICKS) warning(e);
+  }
   if (room->phase == ROOM_FIGHT || room->phase == ROOM_LOST) {
-    for (int i = 0; i < ROOM_ENEMIES; i++) {
-      const RoomEnemy *e = &room->enemies[i];
-      if (e->hp && e->kind == ROOM_SENTRY && e->cooldown <= ROOM_WINDUP_TICKS)
-        warning(e);
-    }
     for (int i = 0; i < ROOM_ENEMIES; i++)
       enemy(&room->enemies[i]);
   }

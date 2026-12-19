@@ -9,17 +9,22 @@
 
 _Static_assert(GAME_HZ == ROOM_HZ, "one room step per engine tick");
 
+// One reserved seed selects the fixed challenge without changing classic starts.
+enum { FOUNDRY_SEED = 1005 };
+
 const char *game_title(void) {
   return "Ember Vault";
 }
 
 Game *game_create(const TitanAllocator *allocator, uint32_t seed) {
-  (void)seed;
   Game *game = allocator->allocate(sizeof(*game));
   if (!game)
     return NULL;
   *game = (Game){0};
-  room_start(&game->room);
+  if (seed == FOUNDRY_SEED)
+    room_start_foundry(&game->room);
+  else
+    room_start(&game->room);
   return game;
 }
 
@@ -58,15 +63,20 @@ static void record(GameTrace *trace, const DungeonInput *input, const Game *game
     fprintf(out, "%s{\"kind\":\"fire\"}", sep);
     sep = ",";
   }
+  const struct { unsigned slots; const char *kind; } attacks[] = {
+    {e.volleys, "volley"}, {e.rushes, "rush"}, {e.crashes, "crash"}, {e.blasts, "blast"}, {e.snipes, "snipe"},
+  };
   for (int i = 0; i < ROOM_ENEMIES; i++) {
     unsigned bit = 1u << i;
     if (e.hits & bit) {
       fprintf(out, "%s{\"kind\":\"%s\",\"enemy\":%d}", sep, e.kills & bit ? "kill" : "hit", i);
       sep = ",";
     }
-    if (e.volleys & bit) {
-      fprintf(out, "%s{\"kind\":\"volley\",\"enemy\":%d}", sep, i);
-      sep = ",";
+    for (size_t j = 0; j < sizeof(attacks)/sizeof(attacks[0]); j++) {
+      if (attacks[j].slots & bit) {
+        fprintf(out, "%s{\"kind\":\"%s\",\"enemy\":%d}", sep, attacks[j].kind, i);
+        sep = ",";
+      }
     }
   }
   const struct { int occurred; const char *kind; } events[] = {
@@ -132,7 +142,10 @@ void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer 
 }
 
 int game_trace_format(const Game *game, uint32_t *seed) {
-  (void)game;
+  if (game->room.foundry) {
+    *seed = FOUNDRY_SEED;
+    return 1005;
+  }
   *seed = 0;
   return 1001; // Dungeon v1, fixed room.
 }
@@ -140,7 +153,7 @@ int game_trace_format(const Game *game, uint32_t *seed) {
 int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
   (void)dt;
   // A game tag prevents even all-zero controls from being read as a flight.
-  if (strncmp(line, "D1 ", 3))
+  if (strncmp(line, game->room.foundry ? "D5 " : "D1 ", 3))
     return 0;
   line += 3;
   DungeonInput input = {0};

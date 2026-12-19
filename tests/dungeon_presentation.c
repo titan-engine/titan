@@ -75,6 +75,7 @@ int main(void) {
   const RoomEvents cues[] = {
     {.fired=1}, {.hurt=1}, {.opened=1}, {.won=1}, {.lost=1},
     {.hits=1u}, {.kills=1u}, {.volleys=1u << 5},
+    {.rushes=1u}, {.crashes=1u}, {.blasts=1u}, {.snipes=1u << 5},
   };
   for (size_t i = 0; i < sizeof(cues)/sizeof(*cues); i++) {
     audio_reset(audio);
@@ -95,6 +96,21 @@ int main(void) {
   for (int i = 0; i < 20; i++)
     energy(audio);
   CHECK(energy(audio).x < 1e-10f);
+  room_start_foundry(&room);
+  room.enemies[0].action = ROOM_BRACED;
+  room.enemies[1].action = ROOM_FUSED;
+  int warnings[ROOM_ENEMIES] = {ROOM_BRACE_TICKS, ROOM_FUSE_TICKS, 0, 0, 0, ROOM_SCOPE_TICKS};
+  for (int i = 0; i < ROOM_ENEMIES; i++) {
+    if (!warnings[i]) continue;
+    audio_reset(audio);
+    room.enemies[i].cooldown = warnings[i];
+    dungeon_sound(audio, &room, (RoomEvents){0});
+    CHECK(energy(audio).x > 0);
+    room.enemies[i].hp = 0;
+    audio_reset(audio);
+    dungeon_sound(audio, &room, (RoomEvents){0});
+    CHECK(energy(audio).x == 0);
+  }
   audio_destroy(audio, &allocator);
   return 0;
 }
