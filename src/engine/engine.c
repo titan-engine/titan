@@ -132,8 +132,9 @@ static void observe_build(EngineState *state, int engine_fd, int accepted) {
   for (size_t i = 0; i < sizeof(images)/sizeof(images[0]); i++) {
     struct stat s = {0};
     fstat(images[i].fd, &s);
+    struct timespec modified = image_mtime(&s);
     fprintf(out, "%s\"%s\":\"%ju:%ju:%jd.%09ld\"", i ? "," : "", images[i].name,
-            (uintmax_t)s.st_dev, (uintmax_t)s.st_ino, (intmax_t)s.st_mtim.tv_sec, s.st_mtim.tv_nsec);
+            (uintmax_t)s.st_dev, (uintmax_t)s.st_ino, (intmax_t)modified.tv_sec, modified.tv_nsec);
   }
   fputs("}}\n", out);
 }

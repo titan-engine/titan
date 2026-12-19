@@ -2,15 +2,29 @@
 
 A modular game engine in C. Its first playable prototype, **Drift Salvage**, uses lit 3D meshes with movement and collisions on a 2D plane. Hot builds can replace engine, game, physics and audio code mid-flight. See [PLAN.md](PLAN.md) for the architecture.
 
-## Build on Linux
+## Build on Linux or macOS
 
-You'll need Python 3.9+, Ninja, a native C compiler (GCC, Clang or TinyCC), and SDL2 and desktop OpenGL development files (`libsdl2-dev` and `libgl-dev` on Ubuntu). `ninja check` also needs `readelf` from binutils. Only playing needs a display and OpenGL 2.1 compatibility support.
+You'll need Python 3.9+ and Ninja. Only playing needs a display and OpenGL 2.1 compatibility support.
+
+**macOS:** Install the Xcode Command Line Tools (`xcode-select --install`) for Apple Clang, the OpenGL framework and `otool`. Then install the dependencies with Homebrew:
+
+```sh
+brew install ninja pkgconf sdl2
+```
+
+Homebrew's SDL2 compatibility package works. Titan uses `pkg-config sdl2`, skips Wayland and uses Apple Clang for all three modes. OpenGL is deprecated on macOS; Titan uses the legacy 2.1 context, not a core profile.
+
+**Linux:** Install GCC, Clang or TinyCC and the SDL2 and desktop OpenGL development files (`libsdl2-dev` and `libgl-dev` on Ubuntu). `ninja check` also needs `readelf` from binutils.
+
+On either platform:
 
 ```sh
 ./configure.py
 ninja                       # default: dynamic
 ./build/dynamic/titan --play
 ninja check                 # build, inspect and run all three modes
+./watch.py --play           # Drift Salvage with hot reload
+./watch.py --play dungeon   # Dungeon with hot reload
 ```
 
 | Target | How Titan modules are linked | Default settings |
@@ -159,11 +173,11 @@ With no arguments, all modes accept `tick` or an empty line to advance and `quit
 
 The engine creates a `Game`. Drift creates a private `PhysicsWorld`; Dungeon stores its `Room` directly in the game instance. The APIs expose opaque pointers and paired create/destroy functions. There is no global game or world, and the loader doesn't allocate a state block per module. The caller supplies a `TitanAllocator` from the same allocation domain at creation and destruction. Neither instance retains the allocator or its callbacks.
 
-The [bootstrap](src/bootstrap/main.c) retains only the engine image, its API slot and an opaque root. The system SDL library stays linked for the process lifetime, but window management belongs to the reloadable engine. The engine keeps a generated registry of child images and stable API slots. A reload replaces code, not objects. Shutdown destroys the game and world, closes the audio device and releases the mixer before unloading their modules. The [Linux loader](src/hot/image.c) pins files next to the executable through `/proc/self/fd`. Always publish by rename, as Ninja does here. Never overwrite a mapped library in place.
+The [bootstrap](src/bootstrap/main.c) retains only the engine image, its API slot and an opaque root. The system SDL library stays linked for the process lifetime, but window management belongs to the reloadable engine. The engine keeps a generated registry of child images and stable API slots. A reload replaces code, not objects. Shutdown destroys the game and world, closes the audio device and releases the mixer before unloading their modules. The [hot loader](src/hot/image.c) pins the original libraries next to the executable for manifest checks and trace identities. Linux loads `.so` files through `/proc/self/fd`. On macOS, linked `.dylib` files use `@loader_path`; hot builds copy each generation from its open descriptor to a unique private file so dyld sees a new image. The copy preserves the linker signature and is unlinked after loading. Always publish by rename, as Ninja does here. Never overwrite a mapped library in place.
 
 ## Configuration
 
-With no compiler override, the generator tries a native TinyCC shared-library build and run for the two development modes. If that fails, it uses the system compiler. `--cc` or `CC` selects one compiler for all modes, with `--cc` taking priority.
+On Linux with no compiler override, the generator tries a native TinyCC shared-library build and run for the two development modes. If that fails, it uses the system compiler. `--cc` or `CC` selects one compiler for all modes, with `--cc` taking priority.
 
 ```sh
 ./configure.py --cc clang --lto   # Clang in all modes; LTO only for static
@@ -178,11 +192,11 @@ Ninja regenerates its graph when the generator changes and tracks C headers thro
 
 ## Continuous integration
 
-[GitHub Actions](.github/workflows/ci.yml) runs `ninja check` on Linux x86-64 and ARM64 for pull requests and pushes to `main`. Eight compiler jobs check static, dynamic and hot builds, including reload and rollback. GCC and Clang use LTO for static builds. TinyCC runs without LTO. A separate Clang debug job runs AddressSanitizer and UndefinedBehaviorSanitizer.
+[GitHub Actions](.github/workflows/ci.yml) runs `ninja check` on macOS (Apple Clang) and Linux x86-64 and ARM64 (GCC, Clang and TinyCC) for pull requests and pushes to `main`. These jobs check static, dynamic and hot builds, including reload and rollback. GCC and Clang use LTO for static builds. TinyCC runs without LTO. Linux also runs Clang debug builds with AddressSanitizer and UndefinedBehaviorSanitizer.
 
-A ninth job exercises the window, audio device and hot swaps together. Run `python3 -m misc.check_window` locally. This [offscreen Linux smoke test](tests/window.md) uses a private build and doesn't touch a live game.
+A Linux-only job exercises the window, audio device and hot swaps together. Run `python3 -m misc.check_window` locally. This [offscreen Linux smoke test](tests/window.md) uses a private build and doesn't touch a live game.
 
-To reproduce the sanitizer checks locally with Clang or GCC:
+To reproduce the sanitizer checks on Linux with Clang or GCC (`--sanitize` is disabled on macOS because Homebrew's SDL2 compatibility library can show a startup error dialog under ASan):
 
 ```sh
 ./configure.py --cc clang --profile debug --sanitize

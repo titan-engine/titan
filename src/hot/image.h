@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/stat.h>
 
 // Hot builds only. The bootstrap and the engine compile their own copies.
 typedef struct {
@@ -18,6 +19,7 @@ int build_start(int *manifest, int engine_fd);
 // Observe each published manifest once, even when a build is rejected.
 int build_poll(int *manifest);
 int build_matches(int manifest, const char *name, int fd);
+struct timespec image_mtime(const struct stat *info);
 
 // A ready candidate belongs to the caller until either closed or committed.
 // A negative manifest selects a manual load without a publication check.

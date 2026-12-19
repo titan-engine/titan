@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate Titan's native Linux Ninja build graph."""
+"""Generate Titan's native Linux or macOS Ninja build graph."""
 
 import argparse
 import os
@@ -23,6 +23,8 @@ class Module:
     defines: tuple[str, ...] = ()
 
 
+DARWIN = sys.platform == "darwin"
+LIB_SUFFIX = ".dylib" if DARWIN else ".so"
 DEFAULT_GAME = "drift"
 GAME_API = "src/game/game.h"
 GAMES = {
@@ -113,6 +115,10 @@ def compilers(parser, override, sanitize):
     if sanitize and is_tcc:
         parser.error("TinyCC does not support --sanitize; use --cc gcc or --cc clang")
     default = Compiler(system, is_tcc)
+    if DARWIN:
+        if is_tcc:
+            parser.error("use Apple Clang on macOS")
+        return default, default
     if not is_tcc and (sanitize or override or not shutil.which("tcc")):
         return default, default
 
@@ -129,7 +135,7 @@ def compilers(parser, override, sanitize):
 
 
 @dataclass(frozen=True)
-class Wayland:
+class Package:
     cflags: list[str]
     libs: list[str]
 
@@ -152,15 +158,31 @@ def wayland_protocol(w):
     w.rule("wayland", "wayland-scanner $kind $in $out", description="WAYLAND $out")
     for suffix, kind in (("h", "client-header"), ("c", "private-code")):
         w.build(f"build/wayland/content-type-v1.{suffix}", "wayland", str(xml), variables={"kind": kind})
-    return Wayland(cflags, libs)
+    return Package(cflags, libs)
 
 
-def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland):
+def sdl2_package(parser):
+    if not DARWIN:
+        return Package([], ["-lSDL2"])
+
+    def flags(option):
+        return shlex.split(subprocess.check_output(["pkg-config", option, "sdl2"], text=True))
+
+    try:
+        return Package(flags("--cflags"), flags("--libs"))
+    except (OSError, subprocess.CalledProcessError):
+        parser.error("SDL2 not found; try brew install pkgconf sdl2")
+
+
+def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland, sdl2):
     cc = shell([compiler.command])
     out = output_dir(game, mode)
     debug = profile == "debug" or (profile is None and mode != "static")
     cflags = ["-std=c11", "-Wall", "-Wextra", "-I.", f"-DTITAN_{mode.upper()}"]
     cflags.append("-MD" if compiler.tiny else "-MMD")
+    if DARWIN:
+        cflags.append("-D_DARWIN_C_SOURCE")
+    cflags += sdl2.cflags
     ldflags = []
     if debug:
         cflags.append("-g")
@@ -179,7 +201,9 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland
         cflags += [sanitizers, "-fno-omit-frame-pointer", "-fno-sanitize-recover=all"]
         ldflags.append(sanitizers)
     if mode != "static":
-        ldflags += [f"-L{out}", "-Wl,-rpath=$ORIGIN"]
+        ldflags.append(f"-L{out}")
+        if not DARWIN:
+            ldflags.append("-Wl,-rpath=$ORIGIN")
 
     generated = f"{out}/generated"
     if mode == "hot":
@@ -233,10 +257,25 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland
             objects.append(obj)
         return objects
 
-    libs = {name: f"{out}/libtitan_{name}.so" for name in modules}
+    libs = {name: f"{out}/libtitan_{name}{LIB_SUFFIX}" for name in modules}
 
     def libraries(names):
-        return list(dict.fromkeys(f"-l{lib}" for name in names for lib in modules[name].libs))
+        flags = []
+        for lib in dict.fromkeys(lib for name in names for lib in modules[name].libs):
+            if lib == "SDL2":
+                flags += sdl2.libs
+            elif DARWIN and lib == "GL":
+                flags += ["-framework", "OpenGL"]
+            else:
+                flags.append(f"-l{lib}")
+        return flags
+
+    def shared_flags(name):
+        flags = (["-dynamiclib", f"-Wl,-install_name,@loader_path/{Path(libs[name]).name}"]
+                 if DARWIN else ["-shared"])
+        if name == "engine" and mode == "hot" and not DARWIN:
+            flags.append("-ldl")
+        return flags + libraries([name])
 
     def link(target, objects, deps, extra=(), order_only=None):
         # Hot imports are bound at runtime; never create a DT_NEEDED edge to them.
@@ -253,18 +292,19 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland
         if mode == "static":
             objects.extend(parts)
         else:
-            extra = ["-shared", *libraries([name])]
-            if name == "engine" and mode == "hot":
-                extra.append("-ldl")
-            link(libs[name], parts, module.deps, extra)
+            link(libs[name], parts, module.deps, shared_flags(name))
 
     exe = f"{out}/titan"
     platform = wayland.libs if wayland else []
     if mode == "hot":
         # SDL's compatibility layer uses process-wide state and cannot safely
         # be dlclosed. Keep the system library resident, not Titan window code.
-        keep = [] if compiler.tiny else ["-Wl,--no-as-needed"]
-        link(exe, objects, (), ["-ldl", *keep, "-lSDL2", *platform], order_only=list(libs.values()))
+        if DARWIN:
+            resident = ["-Wl,-needed-lSDL2" if flag == "-lSDL2" else flag for flag in sdl2.libs]
+        else:
+            keep = [] if compiler.tiny else ["-Wl,--no-as-needed"]
+            resident = ["-ldl", *keep, *sdl2.libs]
+        link(exe, objects, (), resident + platform, order_only=list(libs.values()))
         # Publish only once the entire hot graph (including the bootstrap) linked.
         marker = f"{out}/titan.ready"
         w.build(marker, "publish", list(libs.values()), implicit=[exe, "misc/publish.py"])
@@ -290,7 +330,7 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland
     if mode == "hot":
         for variant, (name, _) in TEST_IMAGES.items():
             parts = compile_objects(name, modules[name], shared=True, variant=variant)
-            link(f"{out}/test/{variant}.so", parts, (), ["-shared", "-ldl", *libraries([name])])
+            link(f"{out}/test/{variant}{LIB_SUFFIX}", parts, (), shared_flags(name))
 
     settings = "debug" if debug else "release"
     if mode == "static" and lto:
@@ -306,11 +346,16 @@ def main():
     parser.add_argument("--cc", default=os.environ.get("CC"), help="compiler for all modes (overrides CC)")
     parser.add_argument("--profile", choices=("debug", "release"), help="override all modes' optimization defaults")
     parser.add_argument("--lto", action="store_true", help="enable LTO for static builds (GCC or Clang)")
-    parser.add_argument("--sanitize", action="store_true", help="enable ASan and UBSan in all modes (GCC or Clang)")
+    parser.add_argument("--sanitize", action="store_true", help="enable ASan and UBSan in all modes (Linux, GCC or Clang)")
     parser.add_argument("--no-wayland", action="store_true", help="omit optional Wayland game content hints")
     args = parser.parse_args()
-    if not sys.platform.startswith("linux"):
-        parser.error("only native Linux builds are supported so far")
+    if not DARWIN and not sys.platform.startswith("linux"):
+        parser.error("only native Linux and macOS builds are supported")
+    if DARWIN and args.sanitize:
+        # Under ASan, Homebrew's SDL2 compatibility library can fail to locate
+        # SDL3 and open a modal error dialog before main, even in headless tests.
+        parser.error("--sanitize is Linux-only; use --profile debug on macOS")
+    sdl2 = sdl2_package(parser)
     system, dev = compilers(parser, args.cc, args.sanitize)
     if args.lto and system.tiny:
         parser.error("TinyCC does not support LTO; use --cc gcc or --cc clang")
@@ -345,22 +390,22 @@ def main():
                description="PUBLISH $out")
         tests = ["misc.test_bindings", "misc.test_watch", "misc.test_replay", "misc.test_flight_report"]
         w.rule("smoke", shell([sys.executable, "-m", "unittest", *tests]) + " && " +
-               shell([sys.executable, "misc/check_build.py"]) + " $in",
+               shell([sys.executable, "-m", "misc.check_build"]) + " $in",
                description="CHECK executables and module dependencies")
-        wayland = None if args.no_wayland else wayland_protocol(w)
+        wayland = None if DARWIN or args.no_wayland else wayland_protocol(w)
         print("Wayland game hint:", "enabled" if wayland else "disabled")
         for game, module in {**GAMES, "fixture": FIXTURE}.items():
             modules = modules_for(module)
             for mode in MODES:
                 compiler = system if mode == "static" else dev
-                write_mode(w, game, modules, mode, compiler, args.profile, args.lto, args.sanitize, wayland)
+                write_mode(w, game, modules, mode, compiler, args.profile, args.lto, args.sanitize, wayland, sdl2)
         w.build("all", "phony", list(MODES))
         exes = [f"build/{mode}/titan" for mode in MODES]
         fixtures = [*(f"fixture-{mode}" for mode in MODES), *(f"dungeon-{mode}" for mode in MODES),
                     *(f"{output_dir(game, 'static')}/test/{test}"
                       for game, tests in STATIC_TESTS.items() for test in tests),
                     *(f"build/{mode}/test/memory" for mode in MODES),
-                    *(f"build/hot/test/{v}.so" for v in TEST_IMAGES)]
+                    *(f"build/hot/test/{v}{LIB_SUFFIX}" for v in TEST_IMAGES)]
         w.build("check", "smoke", exes, implicit=["misc/check_build.py", "misc/test_bindings.py",
                                                  "watch.py", "misc/test_watch.py", "replay.py", "misc/replay.html",
                                                  "misc/test_replay.py", "misc/flight_report.py", "misc/test_flight_report.py",
