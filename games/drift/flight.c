@@ -107,16 +107,9 @@ static void burst(Flight *f, float x, float y, int count) {
   for (int i = 0; i < count; i++) {
     float a = random_unit(&f->effects_rng) * TITAN_TAU;
     Vec2 v = v2_scale(v2_dir(a), 1 + 6 * random_unit(&f->effects_rng));
-    Particle *p = &f->sparks[f->next_spark];
-    f->next_spark = (f->next_spark + 1) % SPARKS;
-    *p = (Particle){x, y, v.x, v.y, 0.1f + 0.42f * random_unit(&f->effects_rng)};
+    float life = 0.1f + 0.42f * random_unit(&f->effects_rng);
+    particles_emit(f->sparks, SPARKS, &f->next_spark, (Particle){x, y, v.x, v.y, life});
   }
-}
-
-static void move_particle(Particle *p, float dt) {
-  p->x += p->vx * dt;
-  p->y += p->vy * dt;
-  p->life -= dt;
 }
 
 static void steer(Flight *f, int turn, float dt) {
@@ -316,9 +309,7 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
   // can still start the next sector immediately, even during capture.
   if (f->phase == RECOVERED && f->seed)
     f->dock_time = fminf(DOCK_RESULTS, f->dock_time + dt);
-  for (int i = 0; i < SPARKS; i++)
-    if (f->sparks[i].life > 0)
-      move_particle(&f->sparks[i], dt);
+  particles_step(f->sparks, SPARKS, dt);
   if (f->phase == READY && (input->thrust || input->fire || input->turn))
     f->phase = FLYING;
   if (f->phase != FLYING)
@@ -331,7 +322,7 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
     Particle *p = &f->shots[i];
     if (p->life <= 0)
       continue;
-    move_particle(p, dt);
+    particle_step(p, dt);
     if (fabsf(p->x) > FIELD_X || fabsf(p->y) > FIELD_Y)
       p->life = 0;
   }

@@ -35,6 +35,35 @@ static int check_math(void) {
   return 0;
 }
 
+static int check_particles(void) {
+  Particle pool[2] = {0};
+  int next = 0;
+  particles_emit(pool, 0, &next, (Particle){.life=1});
+  CHECK(!next && !pool[0].life);
+  particles_emit(pool, 2, &next, (Particle){.life=1});
+  particles_emit(pool, 2, &next, (Particle){.vx=4, .life=0.25f});
+  CHECK(!next);
+  particles_emit(pool, 2, &next, (Particle){1, 2, -2, 1, 1});
+  CHECK(next == 1 && pool[0].x == 1 && pool[1].vx == 4);
+  particles_step(pool, 2, 0.25f);
+  CHECK(pool[1].life == 0 && pool[1].x == 1);
+  particles_step(pool, 2, 0.25f);
+  CHECK(pool[1].x == 1 && pool[0].x == 0 && pool[0].y == 2.5f && pool[0].life == 0.5f);
+
+  // Same flight through a rich fracture, different cosmetic streams.
+  Flight a, b;
+  flight_start(&a, 86, 1);
+  b = a;
+  b.effects_rng++;
+  GameInput fire = {.thrust=1, .fire=1};
+  steps(&a, fire, GAME_HZ);
+  steps(&b, fire, GAME_HZ);
+  CHECK(a.next_spark && memcmp(a.sparks, b.sparks, sizeof(a.sparks)));
+  CHECK(a.seed == b.seed && !memcmp(a.rocks, b.rocks, sizeof(a.rocks)));
+  CHECK(a.cargo == b.cargo && a.hull == b.hull && !memcmp(a.shots, b.shots, sizeof(a.shots)));
+  return 0;
+}
+
 static int check_boundaries(void) {
   // Coincident centers separate along +X. Tangency isn't a contact.
   Body2D a = {2,3,0,0,1}, b = a;
@@ -135,6 +164,11 @@ static int check_fractures(void) {
   f.shots[0] = (Particle){.y=4, .life=1};
   FlightEvents e = flight_update(&f, &(GameInput){0}, dt);
   CHECK(e.destroyed == 1 && f.rock_count == 3 && !f.rocks[0].hp);
+  CHECK(f.next_spark == 40 && f.sparks[0].life > 0 && f.seed == 42);
+  Flight paused = f;
+  steps(&paused, (GameInput){.pause=1}, 1);
+  steps(&paused, (GameInput){0}, GAME_HZ);
+  CHECK(!memcmp(paused.sparks, f.sparks, sizeof(f.sparks)));
   for (int i = 1; i < 3; i++) {
     Rock *piece = &f.rocks[i];
     CHECK(piece->kind == FRAGMENT && piece->hp == 1 && piece->grace == FRAGMENT_GRACE);
@@ -160,6 +194,7 @@ static int check_fractures(void) {
   }
   e = flight_update(&f, &(GameInput){0}, dt);
   CHECK(f.rock_count == ROCK_SLOTS && e.destroyed == (UINT64_C(1)<<ROCKS)-1);
+  CHECK(f.next_spark == (40 * ROCKS) % SPARKS && f.seed == 17);
   Rock *last = &f.rocks[ROCK_SLOTS-1];
   last->body = (Body2D){0,-1,0,0,0.36f};
   f.shots[0] = (Particle){.y=-1, .life=1};
@@ -177,6 +212,7 @@ static int check_fractures(void) {
   CHECK(f.phase == RECOVERED && flight_score(&f) == 1050);
   steps(&f, (GameInput){.restart=1}, 1);
   CHECK(!f.rich_cargo && !flight_haul(&f) && f.rock_count == ROCKS);
+  CHECK(!f.next_spark && !f.sparks[0].life && f.effects_rng == 2027);
   return 0;
 }
 
@@ -428,8 +464,8 @@ static int check_controls(void) {
 }
 
 int main(void) {
-  if (check_math() || check_boundaries() || check_input() || check_controls() || check_sectors() ||
-      check_extraction() || check_fractures() || check_upgrades())
+  if (check_math() || check_particles() || check_boundaries() || check_input() || check_controls() ||
+      check_sectors() || check_extraction() || check_fractures() || check_upgrades())
     return 1;
   Flight f;
   flight_start(&f, 0, 1);

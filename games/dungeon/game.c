@@ -1,5 +1,5 @@
 #include "game.h"
-#include "presentation.h"
+#include "src/random.h"
 #include "src/viewport.h"
 
 #include <errno.h>
@@ -81,6 +81,19 @@ static void record(GameTrace *trace, const DungeonInput *input, const Game *game
   fputs("]}\n", out);
 }
 
+static void step_embers(Embers *embers, unsigned tick) {
+  particles_step(embers->slots, EMBERS, 1.f / ROOM_HZ);
+  // Stagger the fires: one ember every other tick across the whole room.
+  if (tick % 2 == 0)
+    return;
+  Vec2 p = braziers[(tick / 2) % BRAZIERS];
+  float x = p.x + 0.32f * (random_unit(&embers->rng) - 0.5f);
+  float vx = 0.95f * (random_unit(&embers->rng) - 0.5f);
+  float vy = 0.85f + 0.8f * random_unit(&embers->rng);
+  float life = 0.65f + 0.5f * random_unit(&embers->rng);
+  particles_emit(embers->slots, EMBERS, &embers->next, (Particle){x, p.y + 0.20f, vx, vy, life});
+}
+
 static void update(Game *game, const DungeonInput *input, AudioMixer *audio, GameTrace *trace) {
   int was_paused = game->paused;
   RoomEvents events = {0};
@@ -91,7 +104,12 @@ static void update(Game *game, const DungeonInput *input, AudioMixer *audio, Gam
       audio_reset(audio);
   } else if (!game->paused || input->room.restart) {
     game->paused = 0;
+    unsigned tick = game->room.tick;
     events = room_step(&game->room, &input->room);
+    if (events.restarted)
+      game->embers = (Embers){0};
+    else if (game->room.tick != tick)
+      step_embers(&game->embers, game->room.tick);
     if (audio) {
       if (events.restarted)
         audio_reset(audio);
@@ -170,7 +188,7 @@ int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
 }
 
 GameCursor game_draw(const Game *game, int width, int height, const Vec2 *pointer) {
-  dungeon_draw(&game->room, width, height, game->paused);
+  dungeon_draw(&game->room, &game->embers, width, height, game->paused);
   if (!pointer || game->paused || game->room.phase != ROOM_FIGHT)
     return CURSOR_SYSTEM;
   Vec2 target = viewport_world(width, height, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT, *pointer);

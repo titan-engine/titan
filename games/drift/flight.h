@@ -2,6 +2,7 @@
 #define TITAN_FLIGHT_H
 
 #include "src/game/game.h"
+#include "src/particles.h"
 #include "src/physics/physics.h"
 #include "src/titan_math.h"
 
@@ -43,10 +44,6 @@ typedef struct {
 } Rock;
 
 typedef struct {
-  float x, y, vx, vy, life;
-} Particle;
-
-typedef struct {
   enum Phase phase;
   Body2D ship;
   float heading, yaw_rate, bank, thrust;
@@ -60,7 +57,8 @@ typedef struct {
   unsigned upgrades;
   int selected; // Pending choice at the carrier. Enter commits it.
   Rock rocks[ROCK_SLOTS]; // hp > 0: solid, 0: exposed core, -1: gone
-  Particle shots[SHOTS], sparks[SPARKS];
+  Particle shots[SHOTS]; // Gameplay: fire only into a free slot.
+  Particle sparks[SPARKS];
 } Flight;
 
 // One simulation step shared by audio and recording. Rock masks use one bit per slot.
