@@ -35,6 +35,11 @@ void game_destroy(Game *game, const TitanAllocator *allocator) {
   allocator->release(game);
 }
 
+void game_copy_state(Game *dest, const Game *source) {
+  dest->flight = source->flight;
+  physics_copy_state(dest->world, source->world);
+}
+
 uint64_t game_tick(Game *game, uint64_t step) {
   return physics_step(game->world, step * GAME_SPEED);
 }

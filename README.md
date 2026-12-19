@@ -71,6 +71,7 @@ Each launch picks a new run seed, shown below the sector number. To play the sam
 | Enter | Launch the next sector and buy the selected upgrade, if any |
 | M | Mute / unmute |
 | F1 | Toggle the engine profiler (debug builds) |
+| F9 / F10 | Save / restore a [simulation checkpoint](#simulation-checkpoints) (debug builds) |
 | Q | Quit |
 
 Let go of thrust to coast. The ship keeps drifting even as you turn; releasing the turn key fires counter-thrusters to steady the nose. Hold **S** to brake in the direction opposite your drift, regardless of where you're aiming. Braking takes priority over thrust.
@@ -103,7 +104,7 @@ ninja dungeon-dynamic
 ./build/dungeon/dynamic/titan --play
 ```
 
-Clear all six enemies, then walk north through the open door. Use the pillars for cover. Move with **WASD**, aim the in-game crosshair with the **mouse**, and tap or hold the **left button** to fire. **Esc** or **P** pauses and resumes. Losing focus pauses automatically; release the mouse button before firing again. **R** retries the room, even while paused. **M** toggles sound and **Q** quits.
+Clear all six enemies, then walk north through the open door. Use the pillars for cover. Move with **WASD**, aim the in-game crosshair with the **mouse**, and tap or hold the **left button** to fire. **Esc** or **P** pauses and resumes. Losing focus pauses automatically; release the mouse button before firing again. **R** retries the room, even while paused. **M** toggles sound and **Q** quits. Debug builds also support [F9 / F10 checkpoints](#simulation-checkpoints).
 
 Record a room in any build, then replay headlessly from the fixed layout:
 
@@ -114,6 +115,16 @@ Record a room in any build, then replay headlessly from the fixed layout:
 ```
 
 Dungeon v1 uses trace **1001**, without a seed. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
+
+## Simulation checkpoints
+
+In either game, use a debug build (the default for `hot` and `dynamic`) with `--play`. Press **F9** to save the last completed simulation step, then **F10** as often as you like to try different inputs from that point. For example, save just before an asteroid splits, change the collision response, hot-reload and restore to test it again. The terminal reports each save or restore. F10 before the first save does nothing.
+
+- One in-memory slot lasts until you quit. F9 overwrites it; retrying or starting a new run does not. Compatible hot swaps keep the slot but **not** the old code. To reproduce a continuation, use the same build and the same inputs on the same ticks.
+- Restore brings back the simulation, including pause state, timers, projectiles and random state. It discards pending and held controls, queued sound and leftover frame time. Press held controls again to resume movement or fire. The pointer, mute setting and profiler stay live.
+- Both keys are disabled during `--record`: an input-only replay cannot represent a rewind. Checkpoints never enter the trace or headless replay.
+
+Restart once when upgrading a running hot build: checkpoints change engine state and the APIs for both game and physics.
 
 ## Engine profiler
 
@@ -208,6 +219,8 @@ ninja check
 ## Module APIs
 
 Keep each game's sources and private headers in its own directory, like [Drift](games/drift/) and [Dungeon](games/dungeon/). To add a game, implement [the shared game API](src/game/game.h) and add a `Module` to `GAMES` in [configure.py](configure.py) with `api=GAME_API`, its sources, direct Titan dependencies (`deps`) and system libraries (`libs`). This registers the Ninja targets and watcher name. `ninja check` also builds a [test-only counter](tests/fixture/game.c) in all three modes to check selection and hot manifest isolation. It isn't a playable game.
+
+For checkpoints, implement `game_copy_state` between two existing instances. Copy simulation values, not borrowed pointers, device input gates or ownership. Drift copies the contents of its [physics world](src/physics/physics.c) into the destination's own allocation. This keeps checkpoints under the same hot-reload version checks as live objects.
 
 Recording and replay are opt-in. Before opening a recording or emitting replay output, Titan asks the new game for `game_trace_format`: return a positive output version and set the header seed (zero to omit it). Return zero from both `game_trace_format` and `game_replay_step` to reject `--record` and `--replay`, as the fixture does. Restart running hot builds when moving to this API.
 

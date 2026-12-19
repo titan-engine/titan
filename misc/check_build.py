@@ -268,6 +268,9 @@ for mode, exe in by_mode.items():
 print("virtual memory and arenas: OK")
 subprocess.run([by_mode["static"].parent / "test/instances"], check=True, timeout=5)
 print("independent game instances and allocation cleanup: OK")
+for build in (by_mode["static"].parent, Path("build/dungeon/static")):
+    subprocess.run([build / "test/checkpoint"], check=True, timeout=5)
+print("Drift and Dungeon checkpoint restore and deterministic continuation: OK")
 # The flight sweep simulates 5,000 sectors, including under debug sanitizers.
 subprocess.run([by_mode["static"].parent / "test/flight"], check=True, timeout=30)
 print("flight, collisions, salvage and docking: OK")

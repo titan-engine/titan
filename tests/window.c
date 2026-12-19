@@ -104,6 +104,9 @@ void SDL_GL_SwapWindow(SDL_Window *window) {
     key(SDL_SCANCODE_SPACE, SDLK_SPACE, 0);
     key(SDL_SCANCODE_4, SDLK_4, 1);
     key(SDL_SCANCODE_KP_2, SDLK_KP_2, 1);
+    // Neither checkpoint key may perturb the pending inputs or the recording.
+    key(SDL_SCANCODE_F9, SDLK_F9, 1);
+    key(SDL_SCANCODE_F10, SDLK_F10, 1);
   }
   // Hold the clock at each checkpoint until real non-silent samples were queued.
   // Block here while the parent publishes, before Titan polls the next marker.

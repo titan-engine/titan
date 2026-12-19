@@ -39,8 +39,8 @@ GAMES = {
 # Exercise a different implementation and import graph without offering it for play.
 FIXTURE = Module(("tests/fixture/game.c",), deps=("audio",), api=GAME_API)
 STATIC_TESTS = {
-    "drift": ("instances", "flight", "audio"),
-    "dungeon": ("dungeon", "dungeon_presentation", "dungeon_game"),
+    "drift": ("instances", "flight", "audio", "checkpoint"),
+    "dungeon": ("dungeon", "dungeon_presentation", "dungeon_game", "checkpoint"),
 }
 
 

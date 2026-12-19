@@ -21,6 +21,10 @@ void game_destroy(Game *game, const TitanAllocator *allocator) {
   allocator->release(game);
 }
 
+void game_copy_state(Game *dest, const Game *source) {
+  dest->ticks = source->ticks;
+}
+
 uint64_t game_tick(Game *game, uint64_t step) {
   game->ticks += 7 * step;
   return game->ticks;

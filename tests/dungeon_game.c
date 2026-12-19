@@ -114,6 +114,17 @@ int main(int argc, char **argv) {
   step(game, &input, NULL);
   CHECK(!r->cooldown && r->aim.x == aim.x && r->aim.y == aim.y);
 
+  // The held-fire release gate belongs to the device, not the checkpoint.
+  Game *saved = game_create(&allocator, 0);
+  CHECK(saved);
+  tap(&input, TK_P);
+  game_update_live(game, &input, 1.f / GAME_HZ, NULL, NULL);
+  game_copy_state(saved, game);
+  CHECK(saved->paused && !saved->wait_for_release && game->wait_for_release);
+  game->paused = 0;
+  game_copy_state(game, saved);
+  CHECK(game->paused && !game->wait_for_release);
+  game_destroy(saved, &allocator);
   game_destroy(game, &allocator);
   audio_destroy(audio, &allocator);
   if (!trace.file)
