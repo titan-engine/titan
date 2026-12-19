@@ -32,6 +32,60 @@ static int audible(AudioMixer *audio) {
   return 0;
 }
 
+// Use only live input from spawn, including held movement and fire at the fork.
+static int play_path(Game *game, enum Route path) {
+  TitanInput input = {0};
+  Room *r = &game->room;
+  int hp = 0;
+  for (int tick = 0; tick < 30 * ROOM_HZ; tick++) {
+    if (game->route == ROUTE_FORK) {
+      CHECK(!hp && r->phase == ROOM_WON);
+      hp = r->hp;
+      tap(&input, TK_P);
+      step(game, &input, NULL);
+      tap(&input, TK_2);
+      step(game, &input, NULL);
+      CHECK(game->paused && game->route == ROUTE_FORK);
+      tap(&input, TK_ESCAPE);
+      step(game, &input, NULL);
+      step(game, &input, NULL);
+      CHECK(!game->paused && game->route == ROUTE_FORK);
+      tap(&input, path == ROUTE_SPRING ? TK_1 : TK_KP_2);
+      step(game, &input, NULL);
+      CHECK(game->route == path && r->phase == ROOM_FIGHT && !r->tick);
+      CHECK(r->hp == (path == ROUTE_SPRING ? ROOM_HEALTH : hp));
+      input_key(&input, TK_W, TK_W, 0);
+      step(game, &input, NULL);
+      CHECK(!r->cooldown && !r->shots[0].life);
+      input_button(&input.mouse[MOUSE_LEFT], 0);
+      continue;
+    }
+    if (r->phase == ROOM_WON)
+      break;
+    CHECK(r->phase != ROOM_LOST);
+    int north = r->phase == ROOM_CLEAR;
+    for (int j = 0; j < ROOM_ENEMIES; j++) {
+      const RoomEnemy *enemy = &r->enemies[j];
+      if (!enemy->hp)
+        continue;
+      input_pointer(&input, 700 + (int)(50*enemy->pos.x), 450 - (int)(50*enemy->pos.y),
+                    1400, 900, 1400, 900, 1);
+      north = enemy->kind == ROOM_SENTRY && r->player.y < 4;
+      break;
+    }
+    input_button(&input.mouse[MOUSE_LEFT], 1);
+    input_key(&input, TK_W, TK_W, north);
+    step(game, &input, NULL);
+  }
+  CHECK(hp && game->route == path && r->phase == ROOM_WON);
+  step(game, &input, NULL);
+  CHECK(game->route == path && r->phase == ROOM_WON);
+  tap(&input, TK_R);
+  step(game, &input, NULL);
+  CHECK(game->route == ROUTE_VAULT && !r->tick && r->hp == ROOM_HEALTH);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--record"))
     trace.file = stdout;
@@ -40,9 +94,17 @@ int main(int argc, char **argv) {
   Game *game = game_create(&allocator, 42);
   CHECK(game && audio && !game->paused && !game->room.tick);
   uint32_t seed = 42;
-  CHECK(game_trace_format(game, &seed) == 1001 && !seed);
+  CHECK(game_trace_format(game, &seed) == 1009 && !seed);
+  if (argc == 2 && (!strcmp(argv[1], "--spring") || !strcmp(argv[1], "--treasure"))) {
+    trace.file = stdout;
+    CHECK(!play_path(game, !strcmp(argv[1], "--spring") ? ROUTE_SPRING : ROUTE_TREASURE));
+    game_destroy(game, &allocator);
+    audio_destroy(audio, &allocator);
+    return 0;
+  }
   CHECK(!game_replay_step(game, "", 1.f / GAME_HZ, NULL));
-  CHECK(!game_replay_step(game, "D1 1 1 1 1 0 0 0 NaN", 1.f / GAME_HZ, &trace));
+  CHECK(!game_replay_step(game, "D9 1 1 1 1 0 0 0 0 NaN", 1.f / GAME_HZ, &trace));
+  CHECK(!game_replay_step(game, "D9 1 1 1 1 0 0 3 0 0", 1.f / GAME_HZ, &trace));
   CHECK(!game->paused && !game->room.tick && !trace.tick);
   Room *r = &game->room;
   Vec2 spawn = r->player;

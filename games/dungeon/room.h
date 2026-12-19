@@ -55,6 +55,8 @@ typedef struct {
   int fired, hurt, opened, won, lost, restarted;
 } RoomEvents;
 
+enum Encounter { EMBER_VAULT, WELLSPRING, TREASURY };
+void room_enter(Room *room, enum Encounter encounter, int hp);
 void room_start(Room *room);
 RoomEvents room_step(Room *room, const RoomInput *input); // Exactly 1/ROOM_HZ second.
 

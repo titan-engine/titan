@@ -27,7 +27,7 @@ class DungeonReplayTests(unittest.TestCase):
         capture = subprocess.check_output(["build/dungeon/static/test/dungeon_game", "--record"], timeout=5)
         steps = [json.loads(line) for line in capture.splitlines()]
         self.assertEqual(steps[0]["input"], dict(move_x=-1, move_y=1, fire=1, pause=0, restart=0,
-                                                 focus_lost=0, aim_x=4, aim_y=0))
+                                                 focus_lost=0, choice=0, aim_x=4, aim_y=0))
         self.assertEqual(steps[1]["input"]["fire"], 0)
         focus = next(i for i, s in enumerate(steps) if s["input"]["focus_lost"])
         self.assertEqual([s["phase"] for s in steps[focus:focus+3]], ["paused", "paused", "fight"])
@@ -40,7 +40,7 @@ class DungeonReplayTests(unittest.TestCase):
             self.assertFalse(steps[retry["tick"]]["input"]["fire"])
         self.assertEqual(steps[-1]["input"]["aim_y"], 0)  # Outside the window.
 
-        header = {"trace": 1001, "hz": 120, "mode": "hot", "source": "observed"}
+        header = {"trace": 1009, "hz": 120, "mode": "hot", "source": "observed"}
         original = [header, {"tick": 0, "build": {"game": "first"}}, {**steps[0], "hp": -1, "x": 999},
                     {"tick": 1, "build": {"game": "second"}}, *steps[1:]]
         cli = [sys.executable, "replay.py"]
@@ -78,6 +78,46 @@ class DungeonReplayTests(unittest.TestCase):
                                 self.assertAlmostEqual(actual["aim"][axis], expected["aim"][axis], places=6)
                             actual = {**actual, "aim": expected["aim"]}
                         self.assertEqual(actual, expected)
+
+    def test_paths(self):
+        def rerun(version, controls):
+            with tempfile.TemporaryDirectory() as tmp:
+                src, dst = Path(tmp)/"live", Path(tmp)/"replay"
+                with src.open("w") as f:
+                    print(json.dumps({"trace": version, "hz": 120}), file=f)
+                    for tick, keys in enumerate(controls, 1):
+                        print(json.dumps({"tick": tick, "input": keys}), file=f)
+                subprocess.run([sys.executable, "replay.py", "run", src, dst, "--exe", "build/dungeon/static/titan"],
+                               check=True, timeout=5)
+                header, *steps = replay.records(dst)
+                self.assertEqual(header["trace"], version)
+                return steps
+
+        for option, route, gems in [("--spring", "wellspring", 1), ("--treasure", "treasury", 3)]:
+            live = subprocess.check_output(["build/dungeon/static/test/dungeon_game", option], timeout=5)
+            rows = list(map(json.loads, live.splitlines()))
+            controls = [r["input"] for r in rows]
+            self.assertEqual(rerun(1009, controls), rows)
+            events = [e["kind"] for r in rows for e in r["events"]
+                      if "enemy" not in e and e["kind"] not in ("fire", "hurt")]
+            self.assertEqual(events,
+                             ["opened", "fork", "pause", "resume", route, "opened", "won", "restart"])
+            self.assertEqual([(r["route"], r["gems"]) for r in rows if r["gems"]], [(route, gems)]*2)
+
+        # Stand still after choosing the Treasury: death pays nothing.
+        entry = next(r for r in rows if r["route"] == "treasury")
+        idle = dict.fromkeys(controls[0], 0)
+        lost = rerun(1009, controls[:entry["tick"]] + [idle]*1200)
+        self.assertEqual((lost[-1]["phase"], lost[-1]["gems"]), ("lost", 0))
+
+        # Same approach to the north door under classic rules ends immediately, even after retry.
+        fork = next(r for r in rows if r["phase"] == "choice")
+        classic = [{k: v for k, v in keys.items() if k != "choice"}
+                   for keys in [controls[-1], *controls[:fork["tick"]]]]
+        original = rerun(1001, classic)
+        self.assertEqual(original[-1]["events"], [{"kind": "won"}])
+        self.assertEqual(original[-1]["phase"], "won")
+        self.assertNotIn("route", original[-1])
 
     def test_combat_events(self):
         # Shoot the western hound, then stand still through a sentry attack.

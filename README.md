@@ -103,9 +103,14 @@ ninja dungeon-dynamic
 ./build/dungeon/dynamic/titan --play
 ```
 
-Clear all six enemies, then walk north through the open door. Use the pillars for cover. Move with **WASD**, aim the in-game crosshair with the **mouse**, and tap or hold the **left button** to fire. **Esc** or **P** pauses and resumes. Losing focus pauses automatically; release the mouse button before firing again. **R** retries the room, even while paused. **M** toggles sound and **Q** quits.
+Move with **WASD**, aim with the **mouse**, and tap or hold the **left button** to fire. Use the pillars for cover. Clear all six enemies, walk through the north door and choose your final fight:
 
-Record a room in any build, then replay headlessly from the fixed layout:
+- **1 — Wellspring** restores full health. Defeat two hounds and one sentry for **one gem**.
+- **2 — Treasury** keeps your remaining health. Defeat three hounds and two sentries for **three gems**.
+
+Walk out the north door again to claim the gems and end the run. Die and you get none. **Esc** or **P** pauses and resumes. Losing focus pauses automatically; release the mouse button before firing again after a pause or path choice. **R** restarts at Ember Vault, even while paused. **M** toggles sound and **Q** quits.
+
+Record a run in any build, then replay headlessly:
 
 ```sh
 ./watch.py --play dungeon --record build/vault.jsonl   # Q to finish
@@ -113,7 +118,7 @@ Record a room in any build, then replay headlessly from the fixed layout:
 ./replay.py run build/vault.jsonl build/rerun.jsonl    # defaults to build/dungeon/hot/titan
 ```
 
-Dungeon v1 uses trace **1001**, without a seed. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
+Dungeon trace **1009** records `choice` (0, 1 or 2), route and gems. Classic **1001** recordings still end at the first north door. Neither layout is random: `replay.py` passes `--seed 1009` for the new rules and leaves classic playback unseeded. Restart a running hot build once for the new state layout. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
 
 ## Engine profiler
 
