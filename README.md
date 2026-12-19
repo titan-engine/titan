@@ -37,7 +37,27 @@ ninja check                 # build, inspect and run all three modes
 
 Drift Salvage is the default. To name it explicitly, use `ninja drift-static`, `ninja drift-dynamic` or `ninja drift-hot`. These build the same files as the short targets above. Other games use `ninja <game>-<mode>` and get their own `build/<game>/<mode>/` directory, including hot bindings, libraries and `titan.ready`. Selection happens at build time, not inside a running engine.
 
-On Wayland, Titan marks both games as `game` before showing the window. Desktops can use this hint to keep touchpad aiming active while movement keys are held. `./configure.py` enables it when `pkg-config`, `wayland-scanner`, the Wayland client development files and `content-type-v1.xml` are available (Ubuntu: `pkg-config libwayland-dev libwayland-bin wayland-protocols`). Check for `Wayland game hint: enabled` and restart the game after rebuilding. `--no-wayland` omits the hint without disabling SDL's Wayland backend. X11 and compositors without this protocol still work.
+On Wayland, Titan marks its windows as `game` before showing the window. Desktops can use this hint to keep touchpad aiming active while movement keys are held. `./configure.py` enables it when `pkg-config`, `wayland-scanner`, the Wayland client development files and `content-type-v1.xml` are available (Ubuntu: `pkg-config libwayland-dev libwayland-bin wayland-protocols`). Check for `Wayland game hint: enabled` and restart the game after rebuilding. `--no-wayland` omits the hint without disabling SDL's Wayland backend. X11 and compositors without this protocol still work.
+
+## Create a game
+
+```sh
+./create_game.py spark_run
+./watch.py --play spark_run
+```
+
+Use the **arrow keys** to collect all five sparks, **R** to restart and **Q** to quit. Edit `games/spark_run/game.c` while playing to try a different movement speed or spark layout. The private state lives in `games/spark_run/game.h`. Bump the game's `TITAN_GAME_STATE_VERSION` in `configure.py` and restart after incompatible state changes.
+
+`./create_game.py NAME` accepts 1–32 lowercase ASCII letters, digits and underscores, starting with a letter. It refuses registered or reserved names and existing game, test or build paths. It adds entries to `GAMES` and `STATIC_TESTS` in `configure.py`, so Ninja and the watcher use the new game without changing the default.
+
+```sh
+./configure.py                         # if not already configured by the watcher
+ninja spark_run-static spark_run-dynamic spark_run-hot
+./build/spark_run/static/titan --play
+ninja check                            # includes tests/spark_run.c
+```
+
+The generated test checks movement, collection and reset without opening a window. `ninja check` also exercises the generator in a temporary copy. For additional sources, dependencies or recording support, see [Module APIs](#module-apis).
 
 ## Play Drift Salvage
 

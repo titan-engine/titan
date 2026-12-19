@@ -35,12 +35,14 @@ GAMES = {
     "dungeon": Module(("games/dungeon/game.c", "games/dungeon/room.c", "games/dungeon/render.c",
                        "games/dungeon/sound.c"), deps=("audio",), api=GAME_API, libs=("GL", "m"),
                       defines=("TITAN_GAME_STATE_VERSION=0xD001",)),
+    # New games
 }
 # Exercise a different implementation and import graph without offering it for play.
 FIXTURE = Module(("tests/fixture/game.c",), deps=("audio",), api=GAME_API)
 STATIC_TESTS = {
     "drift": ("instances", "flight", "audio"),
     "dungeon": ("dungeon", "dungeon_presentation", "dungeon_game"),
+    # New game tests
 }
 
 
@@ -390,6 +392,7 @@ def main():
                description="PUBLISH $out")
         tests = ["misc.test_bindings", "misc.test_watch", "misc.test_replay", "misc.test_flight_report"]
         w.rule("smoke", shell([sys.executable, "-m", "unittest", *tests]) + " && " +
+               shell([sys.executable, "-m", "misc.check_create_game", *regen[2:]]) + " && " +
                shell([sys.executable, "-m", "misc.check_build"]) + " $in",
                description="CHECK executables and module dependencies")
         wayland = None if DARWIN or args.no_wayland else wayland_protocol(w)
@@ -401,12 +404,15 @@ def main():
                 write_mode(w, game, modules, mode, compiler, args.profile, args.lto, args.sanitize, wayland, sdl2)
         w.build("all", "phony", list(MODES))
         exes = [f"build/{mode}/titan" for mode in MODES]
-        fixtures = [*(f"fixture-{mode}" for mode in MODES), *(f"dungeon-{mode}" for mode in MODES),
+        fixtures = [*(f"{game}-{mode}" for game in (*GAMES, "fixture") if game != DEFAULT_GAME for mode in MODES),
                     *(f"{output_dir(game, 'static')}/test/{test}"
                       for game, tests in STATIC_TESTS.items() for test in tests),
                     *(f"build/{mode}/test/memory" for mode in MODES),
                     *(f"build/hot/test/{v}{LIB_SUFFIX}" for v in TEST_IMAGES)]
         w.build("check", "smoke", exes, implicit=["misc/check_build.py", "misc/test_bindings.py",
+                                                 "create_game.py", "misc/check_create_game.py",
+                                                 "misc/game_template/game.c", "misc/game_template/game.h",
+                                                 "misc/game_template/test.c",
                                                  "watch.py", "misc/test_watch.py", "replay.py", "misc/replay.html",
                                                  "misc/test_replay.py", "misc/flight_report.py", "misc/test_flight_report.py",
                                                  "build/hot/titan.ready", *fixtures])
