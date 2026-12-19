@@ -26,6 +26,9 @@ struct Window {
   SDL_AudioDeviceID device;
   AudioMixer *mixer;
   int muted;
+#ifndef NDEBUG
+  Game *checkpoint;
+#endif
 };
 
 static void open_audio(Window *window) {
@@ -68,8 +71,12 @@ static void queue_audio(Window *window, Uint32 queued) {
 }
 
 void window_close(Window *window) {
+  const TitanAllocator allocator = {malloc, free};
+#ifndef NDEBUG
+  if (window->checkpoint)
+    game_destroy(window->checkpoint, &allocator);
+#endif
   if (window->device) {
-    const TitanAllocator allocator = {malloc, free};
     SDL_CloseAudioDevice(window->device);
     audio_destroy(window->mixer, &allocator);
   }
@@ -171,7 +178,39 @@ static enum TitanKey key_symbol(SDL_Keycode code) {
   }
 }
 
+static void reset_audio(Window *window, Profile *profile) {
+  if (!window->device)
+    return;
+  SDL_ClearQueuedAudio(window->device);
+  audio_reset(window->mixer);
+#ifndef NDEBUG
+  profile->primed = 0;
+#else
+  (void)profile;
+#endif
+}
+
+#ifndef NDEBUG
+// A second, independently owned instance follows the same hot-reload
+// compatibility checks as the live game. Allocate only on the first save.
+static void save_checkpoint(Window *window, const Game *game) {
+  if (!window->checkpoint) {
+    const TitanAllocator allocator = {malloc, free};
+    window->checkpoint = game_create(&allocator, 0);
+    if (!window->checkpoint) {
+      fprintf(stderr, "Checkpoint allocation failed.\n");
+      return;
+    }
+  }
+  game_copy_state(window->checkpoint, game);
+  fprintf(stderr, "Checkpoint saved.\n");
+}
+#endif
+
 int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile) {
+#ifndef NDEBUG
+  int restored = 0;
+#endif
   TitanInput *input = &window->input;
   SDL_Event event;
   while (SDL_PollEvent(&event)) {
@@ -205,16 +244,28 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
       case SDLK_q: return 0;
 #ifndef NDEBUG
       case SDLK_F1: profile->visible = !profile->visible; continue;
+      case SDLK_F9:
+      case SDLK_F10:
+        if (trace && trace->file) {
+          fprintf(stderr, "Checkpoints disabled while recording.\n");
+        } else if (event.key.keysym.sym == SDLK_F9) {
+          save_checkpoint(window, game);
+        } else if (!window->checkpoint) {
+          fprintf(stderr, "No checkpoint saved.\n");
+        } else {
+          game_copy_state(game, window->checkpoint);
+          *input = (TitanInput){0};
+          reset_audio(window, profile);
+          restored = 1;
+          fprintf(stderr, "Checkpoint restored.\n");
+        }
+        continue;
 #endif
       case SDLK_m:
         if (window->device) {
           window->muted = !window->muted;
           SDL_PauseAudioDevice(window->device, window->muted);
-          SDL_ClearQueuedAudio(window->device);
-#ifndef NDEBUG
-          profile->primed = 0;
-#endif
-          audio_reset(window->mixer);
+          reset_audio(window, profile);
         }
         continue;
       }
@@ -234,10 +285,15 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
   double elapsed = (double)(now - window->last) / SDL_GetPerformanceFrequency();
   window->last = now;
   double accepted = elapsed < 0.1 ? elapsed : 0.1;
-  window->accumulator += accepted;
 #ifndef NDEBUG
+  // Draw the restored tick once before accepting any more simulation time.
+  if (restored) {
+    window->accumulator = 0;
+    accepted = 0;
+  }
   profile_frame(profile, elapsed, accepted);
 #endif
+  window->accumulator += accepted;
   PROFILE_START(profile);
   while (window->accumulator >= step) {
     if (trace && trace->file)

@@ -12,7 +12,7 @@
 
 static SDL_AudioDeviceID output;
 static SDL_GLContext context;
-static int frame, audible, lost_focus;
+static int frame, audible, restore_frame, lost_focus;
 enum { FIRE_FRAME = 6, STAGE_FRAMES = 8 };
 
 static void check(int ok, const char *message) {
@@ -24,6 +24,11 @@ static void check(int ok, const char *message) {
 
 static void push(SDL_Event event) {
   check(SDL_PushEvent(&event) == 1, "could not inject input");
+}
+
+static void press(SDL_Scancode code, SDL_Keycode symbol) {
+  push((SDL_Event){.key = {.type = SDL_KEYDOWN, .state = SDL_PRESSED,
+                          .keysym = {.scancode = code, .sym = symbol}}});
 }
 
 // Move the pointer while W is held, on a frame without a simulation step.
@@ -59,17 +64,15 @@ int SDL_QueueAudio(SDL_AudioDeviceID device, const void *data, Uint32 bytes) {
 
 // Follow the lower edge of the player's blue halo along the center column.
 // A reset or lost W press would put it back at spawn or stop its advance.
-static void check_player(int w, int h, float scale) {
+static float player_height(int w, int h, float scale) {
   int rows = 6 * scale;
   unsigned char pixels[rows][4];
   glReadPixels(w/2, h/2 - rows, 1, rows, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
   int y = 0;
   while (y < rows && (pixels[y][1] < 140 || pixels[y][2] < 170))
     y++;
-  static float previous = -6;
-  float height = (y - rows) / scale;
-  check(y < rows && height > previous + 0.3f, "player not advancing with W held");
-  previous = height;
+  check(y < rows, "player halo not found");
+  return (y - rows) / scale;
 }
 
 void SDL_GL_SwapWindow(SDL_Window *window) {
@@ -99,24 +102,30 @@ void SDL_GL_SwapWindow(SDL_Window *window) {
   // Eight frames of held fire cover a full shot cooldown. If the real dummy
   // device hasn't drained yet, keep drawing without advancing the clock.
   int checkpoint = !lost_focus && frame > FIRE_FRAME && (frame - FIRE_FRAME) % STAGE_FRAMES == 0;
-  if (checkpoint && audible)
-    check_player(dw, dh, scale);
+  static float previous = -6, saved;
+  if (frame == FIRE_FRAME)
+    saved = player_height(dw, dh, scale);
+  if (checkpoint && audible) {
+    float height = player_height(dw, dh, scale);
+    check(height > previous + 0.3f, "player not advancing with W held");
+    previous = height;
+  }
+  if (restore_frame && !lost_focus) {
+    check(player_height(dw, dh, scale) == saved, "wrong restored position or stale movement");
+    check(!audible, "audio or held fire survived restore");
+  }
   check(glGetError() == GL_NO_ERROR, "OpenGL error drawing frame");
   NEXT(SDL_GL_SwapWindow)(window);
   check(glGetError() == GL_NO_ERROR, "OpenGL error swapping buffers");
-  if (frame == 0 || frame == 2 || frame == 3) {
-    // Initialize the keyboard member, not just the union's type: nonzero
-    // repeat would silently discard the simulated press.
-    SDL_Event key = {.key = {.type = SDL_KEYDOWN, .state = SDL_PRESSED,
-                             .keysym = {.scancode = frame ? SDL_SCANCODE_P : SDL_SCANCODE_W,
-                                        .sym = frame ? SDLK_p : SDLK_w}}};
-    push(key);
-    if (frame) {
-      key.key.type = SDL_KEYUP;
-      key.key.state = SDL_RELEASED;
-      push(key);
-    }
+  if (!frame) {
+    press(SDL_SCANCODE_W, SDLK_w);
+    press(SDL_SCANCODE_F10, SDLK_F10); // Empty slot must not clear W.
+  } else if (frame == 2 || frame == 3) {
+    press(SDL_SCANCODE_P, SDLK_p);
+    push((SDL_Event){.key = {.type = SDL_KEYUP, .state = SDL_RELEASED,
+                            .keysym = {.scancode = SDL_SCANCODE_P, .sym = SDLK_p}}});
   } else if (frame == FIRE_FRAME) {
+    press(SDL_SCANCODE_F9, SDLK_F9);
     push((SDL_Event){.button = {.type = SDL_MOUSEBUTTONDOWN, .button = SDL_BUTTON_LEFT, .state = SDL_PRESSED}});
   } else if (checkpoint) {
     if (!audible)
@@ -127,9 +136,14 @@ void SDL_GL_SwapWindow(SDL_Window *window) {
     int command = getchar();
     check(command == 'r' || command == 'q', "missing test command");
     if (command == 'q') {
-      lost_focus = frame;
-      push((SDL_Event){.window = {.type = SDL_WINDOWEVENT, .event = SDL_WINDOWEVENT_FOCUS_LOST}});
+      // Restore across all swaps, with a pending pause and movement/fire held.
+      restore_frame = frame;
+      press(SDL_SCANCODE_P, SDLK_p);
+      press(SDL_SCANCODE_F10, SDLK_F10);
     }
+  } else if (restore_frame && frame == restore_frame + 2) {
+    lost_focus = frame;
+    push((SDL_Event){.window = {.type = SDL_WINDOWEVENT, .event = SDL_WINDOWEVENT_FOCUS_LOST}});
   } else if (lost_focus && frame == lost_focus + 2) {
     push((SDL_Event){.quit = {.type = SDL_QUIT}});
   }

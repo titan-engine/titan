@@ -92,6 +92,8 @@ def play(work, video, *, dungeon=False):
     if dungeon:
         print("Dungeon crosshair, pause, pointer focus, movement, audio, reload and rollback: OK")
     else:
+        if messages.count("Checkpoints disabled while recording.") != 2:
+            sys.exit("Expected both checkpoint keys to be blocked while recording")
         check_recording(work / "run.jsonl", set(libraries))
 
 

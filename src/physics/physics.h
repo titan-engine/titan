@@ -22,6 +22,7 @@ TITAN_API int physics_contact(Body2D *a, Body2D *b);
 
 TITAN_API PhysicsWorld *physics_create(const TitanAllocator *allocator);
 TITAN_API void physics_destroy(PhysicsWorld *world, const TitanAllocator *allocator);
+TITAN_API void physics_copy_state(PhysicsWorld *dest, const PhysicsWorld *source);
 TITAN_API uint64_t physics_step(PhysicsWorld *world, uint64_t step);
 
 #endif

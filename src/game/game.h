@@ -23,6 +23,9 @@ typedef struct {
 TITAN_API const char *game_title(void);
 TITAN_API Game *game_create(const TitanAllocator *allocator, uint32_t seed);
 TITAN_API void game_destroy(Game *game, const TitanAllocator *allocator);
+// Copy simulation state between existing instances. Keep ownership separate:
+// copy the contents of owned objects, never their pointers. Reset live input gates.
+TITAN_API void game_copy_state(Game *dest, const Game *source);
 TITAN_API uint64_t game_tick(Game *game, uint64_t step);
 // Live play maps the borrowed snapshot to the same controls replay consumes.
 // Both outputs are optional and borrowed for this step only.

@@ -21,6 +21,10 @@ void physics_destroy(PhysicsWorld *world, const TitanAllocator *allocator) {
   allocator->release(world);
 }
 
+void physics_copy_state(PhysicsWorld *dest, const PhysicsWorld *source) {
+  *dest = *source;
+}
+
 uint64_t physics_step(PhysicsWorld *world, uint64_t step) {
   world->counter += step * PHYSICS_SCALE;
   return world->counter;

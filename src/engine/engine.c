@@ -30,9 +30,9 @@ static int bind_import(const Image *image, const char *symbol, uint64_t abi, con
 #define ENGINE_STEP 1
 #endif
 
-// Bump for incompatible changes, even when sizeof(EngineState) is unchanged.
+// Bump for incompatible changes to EngineState or its Window, even at the same size.
 #ifndef ENGINE_STATE_VERSION
-#define ENGINE_STATE_VERSION 12 // 10 is reserved for the incompatible test image.
+#define ENGINE_STATE_VERSION 13 // 10 is reserved for the incompatible test image.
 #endif
 
 // This prefix stays readable across all engine state versions.
