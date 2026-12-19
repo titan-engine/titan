@@ -115,12 +115,26 @@ Record a room in any build, then replay headlessly from the fixed layout:
 
 Dungeon v1 uses trace **1001**, without a seed. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
 
+## Live audio and simulation limits
+
+Both games accept these optional integer settings with `--play`:
+
+```sh
+./watch.py --play dungeon --audio-queue-frames 1024 --catch-up-ms 50
+./build/dynamic/titan --play --audio-queue-frames 4096
+```
+
+- **`--audio-queue-frames`** (512–8192, default **2048**): refill to this many stereo frames at 48 kHz. The default buffers about 43 ms. A smaller queue reduces sound latency but can run dry more often on slow frames.
+- **`--catch-up-ms`** (10–250, default **100**): accept at most this much elapsed time per rendered frame. Excess time is discarded, not saved as backlog. A lower cap reduces work after a stall but slows simulation if frames regularly take longer than the cap.
+
+The simulation still runs in fixed 120 Hz steps. Recordings contain the steps actually taken; headless replay needs neither setting and rejects both. Settings survive compatible hot reloads. Restart to change them or to upgrade a running hot build from before these options.
+
 ## Engine profiler
 
 Press **F1** while playing a debug build (the default for `hot` and `dynamic`). Sampling continues while hidden. The graph shows the last 120 frame intervals, newest on the right, with a 16.7 ms line. Amber bars exceed roughly one 60 Hz frame, red bars exceed two, and the graph clips at 40 ms.
 
 - **FPS** and timings average up to 30 completed frames. **Update** includes fixed steps and recording, **Mix** covers audio refill, **Draw** measures game rendering calls and **Swap** includes waiting for presentation. These are elapsed milliseconds on the main thread, not GPU timings.
-- **Steps** is the current frame's simulation tick count. **Drop** totals time discarded by the 100 ms catch-up cap. **Queue** is audio left before refill. **Empty** counts observations of an empty queue after startup or unmuting, not an exact device underrun count.
+- **Steps** is the current frame's simulation tick count. **Drop** totals time discarded by the configured catch-up cap. **Queue** is the actual audio left in milliseconds before refill. **Empty** counts observations of an empty queue after startup or unmuting, not an exact device underrun count.
 - In `hot` mode the four module numbers are live generations, starting at one. Green means the latest swap succeeded; red means it was rejected. The last reload time excludes compilation. Rejected builds increment **Reject** without advancing any generation.
 
 F1 never enters game input or recordings. Release builds omit profiling. Restart once when upgrading from a pre-profiler engine or switching between debug and release hot builds.

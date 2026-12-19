@@ -44,8 +44,10 @@ Uint32 SDL_GetMouseState(int *x, int *y) {
 }
 
 int SDL_QueueAudio(SDL_AudioDeviceID device, const void *data, Uint32 bytes) {
-  if (!output)
+  if (!output) {
+    check(bytes == 2048 * 2 * sizeof(float), "wrong default audio queue target");
     output = device;
+  }
   check(device && device == output && bytes % sizeof(float) == 0, "invalid audio queue");
   const float *samples = data;
   for (size_t i = 0; i < bytes / sizeof(float); i++) {

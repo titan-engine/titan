@@ -32,7 +32,7 @@ static int bind_import(const Image *image, const char *symbol, uint64_t abi, con
 
 // Bump for incompatible changes, even when sizeof(EngineState) is unchanged.
 #ifndef ENGINE_STATE_VERSION
-#define ENGINE_STATE_VERSION 12 // 10 is reserved for the incompatible test image.
+#define ENGINE_STATE_VERSION 13 // 10 is reserved for the incompatible test image.
 #endif
 
 // This prefix stays readable across all engine state versions.
@@ -214,30 +214,45 @@ static int wait_for_input(EngineState *state) {
 }
 #endif
 
+// All numeric options are positive. Keep zero for omitted options and reject duplicates.
+static int parse_number(const char *value, uint32_t min, uint32_t max, uint32_t *out) {
+  unsigned long long parsed = strtoull(value, NULL, 10);
+  if (*out || parsed < min || parsed > max || value[strspn(value, "0123456789")])
+    return 0;
+  *out = (uint32_t)parsed;
+  return 1;
+}
+
 int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv, const WindowHint *hint) {
   EngineState *state = *root;
   if (!state) {
     int play = argc >= 2 && !strcmp(argv[1], "--play");
     int simulate = argc >= 2 && !strcmp(argv[1], "--replay");
     const char *record = NULL;
-    uint32_t seed = 0;
+    uint32_t seed = 0, audio_queue_frames = 0, catch_up_ms = 0;
     int arg = play || simulate ? 2 : 1;
     while (arg + 1 < argc) {
       const char *option = argv[arg], *value = argv[arg+1];
       if (play && !record && !strcmp(option, "--record")) {
         record = value;
-      } else if ((play || simulate) && !seed && !strcmp(option, "--seed")) {
-        unsigned long long parsed = strtoull(value, NULL, 10);
-        if (!parsed || parsed > UINT32_MAX || value[strspn(value, "0123456789")])
+      } else if ((play || simulate) && !strcmp(option, "--seed")) {
+        if (!parse_number(value, 1, UINT32_MAX, &seed))
           break;
-        seed = (uint32_t)parsed;
+      } else if (play && !strcmp(option, "--audio-queue-frames")) {
+        if (!parse_number(value, MIN_QUEUE_FRAMES, MAX_QUEUE_FRAMES, &audio_queue_frames))
+          break;
+      } else if (play && !strcmp(option, "--catch-up-ms")) {
+        if (!parse_number(value, MIN_CATCH_UP_MS, MAX_CATCH_UP_MS, &catch_up_ms))
+          break;
       } else {
         break;
       }
       arg += 2;
     }
     if (arg != argc) {
-      fprintf(stderr, "Usage: %s [--play [--record FILE] [--seed 1..4294967295] | --replay [--seed N]]\n", argv[0]);
+      fprintf(stderr, "Usage: %s [--play [--record FILE] [--seed 1..4294967295] "
+                      "[--audio-queue-frames %d..%d] [--catch-up-ms %d..%d] | --replay [--seed N]]\n",
+              argv[0], MIN_QUEUE_FRAMES, MAX_QUEUE_FRAMES, MIN_CATCH_UP_MS, MAX_CATCH_UP_MS);
       return ENGINE_ERROR;
     }
     // Supply a fresh seed only for live play. Games interpret zero on replay.
@@ -273,7 +288,8 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv,
       return result;
     }
     if (play) {
-      state->window = window_open(hint);
+      state->window = window_open(hint, audio_queue_frames ? audio_queue_frames : 2048,
+                                  catch_up_ms ? catch_up_ms : 100);
       if (!state->window) {
         shutdown_engine(state);
         return ENGINE_ERROR;

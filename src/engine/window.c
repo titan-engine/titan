@@ -20,12 +20,14 @@ struct Window {
   void *content;
   SDL_GLContext context;
   Uint64 last;
-  double accumulator;
+  double accumulator, catch_up_seconds;
   TitanInput input;
   int unfocused;
   SDL_AudioDeviceID device;
   AudioMixer *mixer;
   int muted;
+  Uint32 audio_queue_frames;
+  float samples[MAX_QUEUE_FRAMES * AUDIO_CHANNELS];
 };
 
 static void open_audio(Window *window) {
@@ -53,15 +55,12 @@ static void open_audio(Window *window) {
 }
 
 static void queue_audio(Window *window, Uint32 queued) {
-  // Refill to about 43 ms, not one block per frame. Never chase the audio
-  // thread in a loop if a frame takes longer than the buffered sound.
-  enum { TARGET = 2048 };
-  float samples[TARGET * AUDIO_CHANNELS];
-  if (queued >= TARGET)
+  // Refill once, without chasing the audio thread if a frame stalls.
+  if (queued >= window->audio_queue_frames)
     return;
-  Uint32 frames = TARGET - queued;
-  audio_mix(window->mixer, samples, frames);
-  if (SDL_QueueAudio(window->device, samples, frames * sizeof(float) * AUDIO_CHANNELS) < 0) {
+  Uint32 frames = window->audio_queue_frames - queued;
+  audio_mix(window->mixer, window->samples, frames);
+  if (SDL_QueueAudio(window->device, window->samples, frames * sizeof(float) * AUDIO_CHANNELS) < 0) {
     fprintf(stderr, "Audio output failed: %s\n", SDL_GetError());
     window->muted = 1;
   }
@@ -83,10 +82,12 @@ void window_close(Window *window) {
   free(window);
 }
 
-Window *window_open(const WindowHint *hint) {
+Window *window_open(const WindowHint *hint, uint32_t audio_queue_frames, uint32_t catch_up_ms) {
   Window *window = calloc(1, sizeof(*window));
   if (!window)
     return NULL;
+  window->audio_queue_frames = audio_queue_frames;
+  window->catch_up_seconds = catch_up_ms / 1000.0;
   if (SDL_Init(SDL_INIT_VIDEO) < 0)
     goto fail;
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
@@ -233,7 +234,7 @@ int window_frame(Window *window, Game *game, GameTrace *trace, Profile *profile)
   Uint64 now = SDL_GetPerformanceCounter();
   double elapsed = (double)(now - window->last) / SDL_GetPerformanceFrequency();
   window->last = now;
-  double accepted = elapsed < 0.1 ? elapsed : 0.1;
+  double accepted = elapsed < window->catch_up_seconds ? elapsed : window->catch_up_seconds;
   window->accumulator += accepted;
 #ifndef NDEBUG
   profile_frame(profile, elapsed, accepted);

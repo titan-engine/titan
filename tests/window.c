@@ -12,6 +12,7 @@
 static SDL_AudioDeviceID output;
 static SDL_GLContext context;
 static unsigned frame, stage;
+static Uint32 queued_bytes;
 static int audible, quitting;
 
 static void check(int ok, const char *message) {
@@ -25,7 +26,8 @@ static void check(int ok, const char *message) {
 // The real SDL dummy audio thread still runs on wall time.
 Uint64 SDL_GetPerformanceCounter(void) {
   // Frame 1 receives a tap but takes no steps. Frame 2 catches up.
-  return frame == 1 ? 0 : frame * SDL_GetPerformanceFrequency() / 60;
+  // Every advancing frame exceeds the configured 20 ms cap.
+  return frame == 1 ? 0 : frame * SDL_GetPerformanceFrequency() / 40;
 }
 
 static void key(SDL_Scancode code, SDL_Keycode symbol, int down) {
@@ -43,8 +45,15 @@ SDL_AudioDeviceID SDL_OpenAudioDevice(const char *name, int capture, const SDL_A
   return output;
 }
 
+Uint32 SDL_GetQueuedAudioSize(SDL_AudioDeviceID device) {
+  // Save the engine's observation; the dummy thread may drain more before refill.
+  queued_bytes = NEXT(SDL_GetQueuedAudioSize)(device);
+  return queued_bytes;
+}
+
 int SDL_QueueAudio(SDL_AudioDeviceID device, const void *data, Uint32 bytes) {
   check(device && device == output && bytes % sizeof(float) == 0, "invalid audio queue");
+  check(queued_bytes + bytes == 8192 * 2 * sizeof(float), "wrong audio refill target");
   const float *samples = data;
   for (size_t i = 0; i < bytes / sizeof(float); i++) {
     check(isfinite(samples[i]) && fabsf(samples[i]) <= 1, "invalid audio sample");

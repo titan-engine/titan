@@ -43,7 +43,8 @@ def play(work, video, *, dungeon=False):
         # The second engine must not go live until we repair the audio image.
         bad["engine"] = libraries["engine"]
     else:
-        command.extend(["--record", "run.jsonl", "--seed", "42"])
+        command.extend(["--record", "run.jsonl", "--seed", "42",
+                        "--audio-queue-frames", "8192", "--catch-up-ms", "20"])
         swaps = [libraries]
     shutil.copy(libraries["audio"], work / "good.so")
     with (work / "game.log").open("w+") as log, subprocess.Popen(
@@ -111,6 +112,9 @@ def check_recording(path, modules):
             if row["input"]["upgrade"] != (0 if controls else 2):
                 sys.exit(f"Unexpected upgrade input at tick {row['tick']}: {row['input']}")
             controls.append((len(changes), row["input"]["thrust"], row["input"]["fire"]))
+    # Frames 2..32 each contribute 20 ms. Waiting at a checkpoint adds no time.
+    if header["hz"] != 120 or len(controls) != 31 * 20 * 120 // 1000:
+        sys.exit(f"Unexpected catch-up at {header['hz']} Hz: {len(controls)} steps")
     if changes != [modules, modules, {"audio"}]:
         sys.exit(f"Unexpected recorded build changes: {changes}")
     # (live generation, thrust, fire): the rejection must leave generation 2 live.
