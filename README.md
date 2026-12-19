@@ -46,7 +46,9 @@ On Wayland, Titan marks both games as `game` before showing the window. Desktops
 ./watch.py --play drift     # same command with the game named explicitly
 ```
 
-Break asteroids with the ship's guns and fly near the glowing cores to pull them aboard. Six cores open the mothership's bay on the left. **Brake with S and fly into the green ring at 2.0 units/s or less** to dock automatically. Any heading works. A fast pass gives a warning, not a penalty. On capture the carrier aligns your ship and closes its clamps. Your haul is already safe, so you can press **Enter** to skip straight to the next sector. A run has five sectors. Each starts with a fresh ship and adds one asteroid to the previous count, with a faster range of drift speeds.
+Break asteroids with the ship's guns and fly near the glowing cores to pull them aboard. Six cores open the mothership's bay on the left. **Brake with S and fly into the green ring at 2.0 units/s or less** to dock automatically. Any heading works. A fast pass gives a warning, not a penalty. On capture the carrier aligns your ship and closes its clamps. Your haul is already safe, so in sectors 1–4 you can press **Enter** to skip straight to the next sector. Each starts with a fresh ship and adds one asteroid to the previous count, with a faster range of drift speeds.
+
+**Docking in sector five wins the campaign.** Enter leaves the victory screen up. Once the clamps close and **ALL SECTORS CLEARED** appears, press **E** to continue into **Endless 6** with the same seed, bank and equipment. Keep docking and pressing Enter to advance. Belts reach 14 asteroids by sector seven; initial drift speeds top out at 2.87 units/s from sector nine. Layouts keep changing. The six-core quota, retry rules and docking speed stay the same.
 
 The first six cores are worth 100 points each. Each extra core is worth 250. Watch the mineral seams:
 
@@ -68,7 +70,8 @@ Each launch picks a new run seed, shown below the sector number. To play the sam
 | R | Retry this sector with its original layout |
 | N | New seed, back to sector one |
 | 1–4 | Select a shipyard upgrade after docking, or press again to deselect |
-| Enter | Launch the next sector and buy the selected upgrade, if any |
+| Enter | Launch from the shipyard and buy the selected upgrade, if any |
+| E | Continue into endless play from the sector-five victory screen |
 | M | Mute / unmute |
 | F1 | Toggle the engine profiler (debug builds) |
 | Q | Quit |
@@ -79,7 +82,7 @@ Try changing `ENGINE_FORCE`, `TURN_ACCEL`, `COUNTER_TORQUE`, `COAST_DRAG` or `BR
 
 ### Shipyard
 
-After docking in sectors 1–4, wait for the clamps to close to see the shipyard. Pick one affordable part, or press **Enter** without a selection to save your points. The shipyard previews the bank balance after purchase. You pay only when you launch. Pause to check installed parts.
+After docking in sectors 1–4 or any endless sector, wait for the clamps to close to see the shipyard. Pick one affordable part, or press **Enter** without a selection to save your points. The shipyard previews the bank balance after purchase. You pay only when you launch. Pause to check installed parts.
 
 | Key | Upgrade | Cost | Effect |
 | --- | --- | ---: | --- |
@@ -143,9 +146,9 @@ ninja hot
 
 Open the HTML file locally. Jump to an input change, ignition, gunshot, rock hit or destruction, fracture, wall bounce, ship/rock contact, hull loss, pickup, mineral bonus, bay opening, fast approach, docking, upgrade purchase or build change. Scrub or step one tick at a time. Solid and dashed trails show the second before and after the selected tick. The two colors compare runs with identical inputs. No server, network or Python packages required. Use new output paths; the tools refuse to overwrite files. Short captures work best (roughly 5 MB/minute per run; the HTML loads all steps).
 
-`--play --record FILE` works directly on all three Drift Salvage executables. It records **consumed game controls**, not keystrokes or video. Trace v3 starts with the initial seed and source (`observed` or `replay`). Each step row contains the controls (including new run, advance and the upgrade key), current seed and sector, ship state, phase, rocks (`[x,y,radius,hp]` by slot, optionally followed by `large`, `rich` or `fragment` and remaining fragment grace in seconds) and events. New traces also show the docking target, speed limit, haul, bank, pending selection and installed upgrades. V2 traces replay with the upgrade key idle, applying today's sector layout and extraction rules to the original inputs. V1 recordings still use the original hand-placed field and finish at six cores. `tick` counts completed 120 Hz steps, including idle, pause and restart. Input in row N applied at N−1; events and telemetry are at N. `events` reports both on that clock, in ticks and seconds. With the tuning from `b9c2a11`, the scripted test in [misc/test_replay.py](misc/test_replay.py) releases thrust at 144, bounces at 168 and loses hull at 210. This is a test case, not a player recording.
+`--play --record FILE` works directly on all three Drift Salvage executables. It records **consumed game controls**, not keystrokes or video. Trace v9 starts with the initial seed and source (`observed` or `replay`). Each step row contains the controls (including new run, advance, the upgrade key and the `endless` opt-in), current seed and sector, ship state, phase, rocks (`[x,y,radius,hp]` by slot, optionally followed by `large`, `rich` or `fragment` and remaining fragment grace in seconds) and events. New traces also show the docking target, speed limit, haul, bank, pending selection and installed upgrades. V2 and v3 traces replay with `endless` idle, so Enter never carries an old run past victory. V2 also leaves the upgrade key idle. V1 recordings still use the original hand-placed field and finish at six cores. `tick` counts completed 120 Hz steps, including idle, pause and restart. Input in row N applied at N−1; events and telemetry are at N. `events` reports both on that clock, in ticks and seconds. With the tuning from `b9c2a11`, the scripted test in [misc/test_replay.py](misc/test_replay.py) releases thrust at 144, bounces at 168 and loses hull at 210. This is a test case, not a player recording.
 
-`run` drives the native simulation headlessly from its normal reset, with only the initial seed and recorded inputs. It uses `build/hot/titan` by default (override with `--exe build/static/titan`) and does not reload during replay. Hot traces mark the live engine, game, physics and audio images at startup and after accepted swaps using device, inode and modification time. These markers don't archive code. A single-build replay cannot reconstruct a sequence of swaps, and different reset conditions, tuning, compilers or floating-point behavior can cause divergence. Keep the observed file as the original outcome. Restart Titan once when upgrading from a pre-shipyard build: the game state and controls changed.
+`run` drives the native simulation headlessly from its normal reset, with only the initial seed and recorded inputs. It uses `build/hot/titan` by default (override with `--exe build/static/titan`) and does not reload during replay. Hot traces mark the live engine, game, physics and audio images at startup and after accepted swaps using device, inode and modification time. These markers don't archive code. A single-build replay cannot reconstruct a sequence of swaps, and different reset conditions, tuning, compilers or floating-point behavior can cause divergence. Keep the observed file as the original outcome. Restart Titan once when upgrading from a pre-endless build so the recording header and controls agree.
 
 ## Optional rebuild on save
 

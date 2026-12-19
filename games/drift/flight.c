@@ -29,8 +29,12 @@ static void generate_belt(Flight *f) {
   // Never use the particle stream here: previous fights must not affect
   // retries or the next sector. Mix the sector into the run seed.
   uint32_t rng = f->seed ^ (0x9e3779b9u * f->sector);
-  // Vary the starting density by run, then add one rock per sector.
-  int count = 7 + f->sector + (int)(f->seed % 3);
+  // Keep mixing the full sector above, but bound difficulty before adding
+  // anything to the sector number. At tier 9 initial drift tops out at 2.87.
+  int tier = f->sector < 9 ? f->sector : 9;
+  int count = 7 + tier + (int)(f->seed % 3);
+  if (count > ROCKS)
+    count = ROCKS;
   while (f->rock_count < count) {
     int pick = (int)random_below(&rng, remaining);
     int cell = cells[pick];
@@ -52,7 +56,7 @@ static void generate_belt(Flight *f) {
     if (x*x + (y+100)*(y+100) < clear*clear)
       continue;
     float angle = random_unit(&rng) * TITAN_TAU;
-    float speed = 0.4f + 0.19f*(f->sector-1) + 0.95f*random_unit(&rng);
+    float speed = 0.4f + 0.19f*(tier-1) + 0.95f*random_unit(&rng);
     Vec2 drift = v2_scale(v2_dir(angle), speed);
     Rock *rock = &f->rocks[f->rock_count++];
     rock->body = (Body2D){x/100.0f, y/100.0f, drift.x, drift.y, radius/100.0f};
@@ -284,13 +288,16 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
     flight_start(f, seed, 1);
     return events;
   }
-  int between = f->phase == RECOVERED && f->sector < SECTORS;
+  int between = f->phase == RECOVERED && f->sector != SECTORS;
   if (between && !input->restart && f->dock_time >= DOCK_RESULTS && can_buy(f, input->upgrade)) {
     // The part is only paid for on launch, so changing your mind is free.
     f->selected = input->upgrade == f->selected ? NONE : input->upgrade;
     events.selection_changed = 1;
   }
-  int advance = between && input->advance && !input->restart;
+  // Enter never skips the victory screen, even during the capture animation.
+  int continue_run = f->phase == RECOVERED && f->sector == SECTORS &&
+                     f->dock_time >= DOCK_RESULTS && input->endless;
+  int advance = !input->restart && ((between && input->advance) || continue_run);
   if (input->restart || advance) {
     int bank = advance ? flight_score(f) : f->previous_score;
     unsigned upgrades = f->upgrades;
@@ -299,7 +306,10 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
       bank -= upgrade_price(f->selected);
       upgrades |= 1u << (f->selected-1);
     }
-    flight_start(f, f->seed, f->sector + advance);
+    int sector = f->sector;
+    if (advance && sector < INT_MAX)
+      sector++;
+    flight_start(f, f->seed, sector);
     f->previous_score = bank;
     f->upgrades = upgrades;
     f->hull = hull_capacity(f);

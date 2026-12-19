@@ -78,15 +78,24 @@ static int check_sectors(void) {
   Flight f;
   for (uint32_t seed = 1; seed <= 1000; seed++) {
     flight_start(&f, seed, 1);
-    for (int sector = 1; sector <= SECTORS; sector++) {
+    const int sectors[] = {1, 2, 3, 4, 5, 6, 7, 9, 10, 1000000, INT_MAX};
+    for (size_t n = 0; n < sizeof(sectors)/sizeof(sectors[0]); n++) {
+      int sector = sectors[n];
+      if (sector > SECTORS)
+        flight_start(&f, seed, sector);
       CHECK(f.phase == READY && f.seed == seed && f.sector == sector);
       CHECK(f.hull == HULL && f.cargo == 0);
-      CHECK(flight_score(&f) == (sector-1)*QUOTA*CORE_POINTS);
+      CHECK(flight_score(&f) == (sector > SECTORS ? 0 : (sector-1)*QUOTA*CORE_POINTS));
       CHECK(f.rock_count >= QUOTA && f.rock_count <= ROCKS);
+      if (sector >= 7)
+        CHECK(f.rock_count == ROCKS);
       int rich = 0;
       for (int i = 0; i < f.rock_count; i++) {
         Body2D a = f.rocks[i].body;
         CHECK(f.rocks[i].hp > 0 && a.radius > 0);
+        float base = 0.4f + 0.19f * (sector < 9 ? sector-1 : 8);
+        float speed = hypotf(a.vx, a.vy);
+        CHECK(speed >= base-0.0001f && speed <= base+0.9501f);
         if (f.rocks[i].kind == RICH)
           rich++;
         else
@@ -101,10 +110,13 @@ static int check_sectors(void) {
       }
       CHECK(rich == (sector >= 3 ? 2 : 1));
       Flight initial = f;
-      steps(&f, (GameInput){.advance=1}, 1);
+      steps(&f, (GameInput){.advance=1, .endless=1}, 1);
       CHECK(f.phase == READY && f.sector == sector);
       steps(&f, (GameInput){.turn=1}, 1);
-      steps(&f, (GameInput){0}, GAME_HZ);
+      // Sample the longer idle simulation on late belts to keep sanitizer
+      // runs cheap. Check layout, retry and docking on every seed.
+      if (sector <= SECTORS || seed <= 100)
+        steps(&f, (GameInput){0}, GAME_HZ);
       CHECK(f.hull == HULL);
       steps(&f, (GameInput){.restart=1}, 1);
       CHECK(f.rock_count == initial.rock_count && !memcmp(f.rocks, initial.rocks, sizeof(f.rocks)));
@@ -114,14 +126,67 @@ static int check_sectors(void) {
       steps(&f, (GameInput){.fire=1}, 1);
       CHECK(f.phase == RECOVERED);
       steps(&f, (GameInput){.advance=1}, 1);
-      if (sector < SECTORS)
+      if (sector < SECTORS) {
         CHECK(f.rock_count == initial.rock_count + 1);
+      } else if (sector == SECTORS) {
+        CHECK(f.phase == RECOVERED && f.sector == SECTORS);
+        CHECK(flight_score(&f) == SECTORS*QUOTA*CORE_POINTS);
+      } else {
+        CHECK(f.phase == READY && f.sector == (sector == INT_MAX ? sector : sector+1));
+        CHECK(flight_score(&f) == QUOTA*CORE_POINTS);
+        if (sector < INT_MAX)
+          CHECK(memcmp(f.rocks, initial.rocks, sizeof(f.rocks)));
+      }
     }
-    CHECK(f.phase == RECOVERED && f.sector == SECTORS);
-    CHECK(flight_score(&f) == SECTORS*QUOTA*CORE_POINTS);
     steps(&f, (GameInput){.new_run=1}, 1);
     CHECK(f.seed && f.seed != seed && f.sector == 1 && f.phase == READY && !flight_score(&f));
   }
+  return 0;
+}
+
+static int check_endless(void) {
+  Flight f;
+  flight_start(&f, 42, SECTORS);
+  f.upgrades = 1u << (ARMOR-1);
+  f.previous_score = 1700;
+  f.cargo = QUOTA;
+  f.phase = RECOVERED;
+  steps(&f, (GameInput){.endless=1}, 1);
+  CHECK(f.sector == SECTORS); // Wait for victory, not just docking.
+  steps(&f, (GameInput){0}, 2*GAME_HZ);
+  steps(&f, (GameInput){.advance=1, .upgrade=JETS}, 1);
+  CHECK(f.phase == RECOVERED && !f.selected && flight_score(&f) == 2300);
+  steps(&f, (GameInput){.endless=1}, 1);
+  CHECK(f.phase == READY && f.seed == 42 && f.sector == SECTORS+1);
+  CHECK(f.hull == HULL+1 && installed(&f, ARMOR) && flight_score(&f) == 2300);
+  Flight initial = f;
+  f.phase = RECOVERED;
+  f.cargo = QUOTA;
+  f.dock_time = DOCK_RESULTS;
+  steps(&f, (GameInput){.endless=1, .upgrade=JETS}, 1);
+  CHECK(f.phase == RECOVERED && f.selected == JETS && flight_score(&f) == 2900);
+  steps(&f, (GameInput){.restart=1, .advance=1}, 1);
+  CHECK(!f.selected && !installed(&f, JETS) && flight_score(&f) == 2300);
+  CHECK(f.sector == initial.sector && !memcmp(f.rocks, initial.rocks, sizeof(f.rocks)));
+  f.phase = RECOVERED;
+  f.cargo = QUOTA;
+  f.dock_time = DOCK_RESULTS;
+  steps(&f, (GameInput){.upgrade=JETS, .advance=1}, 1);
+  CHECK(f.sector == SECTORS+2 && installed(&f, JETS) && flight_score(&f) == 2300);
+
+  flight_start(&f, UINT32_MAX, INT_MAX-1);
+  f.previous_score = INT_MAX-100;
+  f.cargo = ROCKS;
+  f.rich_cargo = 2;
+  f.phase = RECOVERED;
+  CHECK(flight_score(&f) == INT_MAX);
+  steps(&f, (GameInput){.advance=1}, 1);
+  CHECK(f.sector == INT_MAX && flight_score(&f) == INT_MAX);
+  f.phase = LOST;
+  steps(&f, (GameInput){.restart=1}, 1);
+  CHECK(f.sector == INT_MAX && f.phase == READY && flight_score(&f) == INT_MAX);
+  steps(&f, (GameInput){.new_run=1, .endless=1}, 1);
+  CHECK(f.sector == 1 && !flight_score(&f) && !f.upgrades);
   return 0;
 }
 
@@ -149,7 +214,7 @@ static int check_fractures(void) {
 
   // Stress the upper mask bits: even simultaneous rich fractures fit, and
   // shooting a fragment removes it without a second split or a free core.
-  flight_start(&f, 17, SECTORS);
+  flight_start(&f, 17, INT_MAX);
   f.phase = FLYING;
   CHECK(f.rock_count == ROCKS);
   for (int i = 0; i < ROCKS; i++) {
@@ -337,13 +402,14 @@ static int check_input(void) {
   CHECK(left->pressed && left->released && !left->held);
   CHECK(input.keys[TK_SPACE].pressed && input.keys[TK_SPACE].released && !input.keys[TK_SPACE].held);
   GameInput c = flight_controls(&input);
-  CHECK(c.thrust && c.turn == 1 && c.pause && c.fire);
+  CHECK(c.thrust && c.turn == 1 && c.pause && c.fire && !c.endless);
   input_consumed(&input);
   input_key(&input, TK_E, TK_P, 1); // No second press without a release.
   c = flight_controls(&input);
   CHECK(c.thrust && c.turn == 1 && !c.pause && !c.fire);
   CHECK(!input.keys[TK_W].pressed && !input.keys[TK_SPACE].released && !left->pressed && !left->released);
 
+  input_key(&input, TK_F, TK_E, 1);
   input_key(&input, TK_D, TK_D, 1);
   input_key(&input, TK_DOWN, TK_DOWN, 1);
   input_key(&input, TK_R, TK_R, 1);
@@ -355,13 +421,13 @@ static int check_input(void) {
   CHECK(flight_controls(&input).upgrade == 4);
   input_key(&input, TK_KP_2, TK_KP_2, 1);
   c = flight_controls(&input);
-  CHECK(!c.turn && c.brake && c.restart && c.new_run && c.advance && c.upgrade == 2);
+  CHECK(!c.turn && c.brake && c.restart && c.new_run && c.advance && c.endless && c.upgrade == 2);
 
   input_button(left, 1);
   input_key(&input, TK_SPACE, TK_SPACE, 1);
   input_focus_lost(&input);
   c = flight_controls(&input);
-  CHECK(c.focus_lost && !c.thrust && !c.fire && !c.restart && !c.new_run && !c.advance && !c.upgrade);
+  CHECK(c.focus_lost && !c.thrust && !c.fire && !c.restart && !c.new_run && !c.advance && !c.endless && !c.upgrade);
   CHECK(!left->held && !left->pressed && left->released && input.keys[TK_W].released);
   input_consumed(&input);
   CHECK(!input.focus_lost && !left->released && !input.keys[TK_W].released);
@@ -429,7 +495,7 @@ static int check_controls(void) {
 
 int main(void) {
   if (check_math() || check_boundaries() || check_input() || check_controls() || check_sectors() ||
-      check_extraction() || check_fractures() || check_upgrades())
+      check_extraction() || check_fractures() || check_upgrades() || check_endless())
     return 1;
   Flight f;
   flight_start(&f, 0, 1);

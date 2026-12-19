@@ -5,6 +5,8 @@
 #include "src/physics/physics.h"
 #include "src/titan_math.h"
 
+#include <limits.h>
+
 // Gameplay stays in XY. Only the renderer introduces depth.
 #define FIELD_X 15.5f
 #define FIELD_Y 8.4f
@@ -33,6 +35,7 @@ typedef struct {
   int turn, thrust, brake, fire;
   int pause, restart, focus_lost, new_run, advance;
   int upgrade; // Number key pressed this step (1-4), zero otherwise.
+  int endless; // Opt in from the campaign victory screen.
 } GameInput;
 
 typedef struct {
@@ -85,7 +88,8 @@ static inline int flight_haul(const Flight *f) {
 }
 
 static inline int flight_score(const Flight *f) {
-  return f->previous_score + (f->phase == RECOVERED ? flight_haul(f) : 0);
+  int payout = f->phase == RECOVERED ? flight_haul(f) : 0;
+  return f->previous_score > INT_MAX - payout ? INT_MAX : f->previous_score + payout;
 }
 
 static inline int upgrade_price(int id) {

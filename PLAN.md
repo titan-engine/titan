@@ -22,6 +22,12 @@ The game reserves the carrier footprint on the left, deflects solid rocks there,
 
 Between sectors one through four, selecting a part only previews its cost. Advancing commits at most one purchase from the bank, then initializes the next sector with that remaining balance and the run's installed parts. A retry restores those sector-entry values; a new run resets both. The flight model stays unchanged without upgrades. Trace v3 adds the consumed upgrade key (zero or 1–4), installed bitmask, selection and purchase events. Replaying v2 inputs means no purchases.
 
+## Endless salvage
+
+Sector five still ends the campaign. Only a fresh E press on its results screen advances to six. Higher sectors reuse the shipyard and normal launch path. Trace v9 appends `endless` to seeded input; older formats default it to zero. Drift schema 16 prevents a hot swap from changing the row format under an existing recording header.
+
+The full sector number feeds layout randomness. Density caps at 14 originals and initial speed at tier nine (2.87 units/s), so the existing cell, fragment and event-mask budgets still hold. Bank and sector saturate at `INT_MAX` rather than wrapping. At that sector the same field can be relaunched.
+
 ## Audio across reloads
 
 The engine opens the SDL output device only for windowed play. It owns an opaque `AudioMixer *` created by the independently reloadable audio module. Gameplay translates per-step flight events into sounds, borrowing the mixer for that update. Tone parameters are copied; oscillators, envelopes and noise state survive swaps without pointing into any image.
