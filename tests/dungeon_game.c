@@ -32,6 +32,35 @@ static int audible(AudioMixer *audio) {
   return 0;
 }
 
+static int music_controls(Game *game, AudioMixer *audio) {
+  TitanInput input = {0};
+  step(game, &input, audio);
+  CHECK(audible(audio)); // Opening downbeat, before any effects.
+  tap(&input, TK_P);
+  step(game, &input, audio);
+  CHECK(!audible(audio));
+  tap(&input, TK_N);
+  step(game, &input, NULL); // Master muted and paused.
+  tap(&input, TK_R);
+  step(game, &input, audio);
+  step(game, &input, audio);
+  CHECK(!audible(audio)); // Retry kept music off.
+
+  tap(&input, TK_N);
+  step(game, &input, NULL);
+  CHECK(game->room.tick == 2);
+  step(game, &input, audio);
+  CHECK(!audible(audio)); // No replay of the missed downbeat.
+  tap(&input, TK_R);
+  step(game, &input, audio);
+  step(game, &input, audio);
+  CHECK(audible(audio));
+  tap(&input, TK_N);
+  step(game, &input, audio);
+  CHECK(audible(audio) && !audible(audio)); // Short release, then silence.
+  return 0;
+}
+
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--record"))
     trace.file = stdout;
@@ -51,6 +80,7 @@ int main(int argc, char **argv) {
   // 2x drawable, 50 pixels per unit. (4,-5) lies due east of the player,
   // not of the world origin. Move northwest while tapping between ticks.
   input_pointer(&input, 550, 350, 900, 450, 1800, 900, 1);
+  tap(&input, TK_N); // Isolate effects for the no-repeat and release checks below.
   input_key(&input, TK_W, TK_Z, 1);
   input_key(&input, TK_A, TK_Q, 1);
   input_button(left, 1);
@@ -95,7 +125,7 @@ int main(int argc, char **argv) {
   step(game, &input, audio);
   CHECK(!r->tick && !audible(audio));
   step(game, &input, audio);
-  CHECK(r->tick == 1 && !r->cooldown);
+  CHECK(r->tick == 1 && !r->cooldown && !audible(audio));
 
   tap(&input, TK_P);
   step(game, &input, audio);
@@ -115,6 +145,12 @@ int main(int argc, char **argv) {
   CHECK(!r->cooldown && r->aim.x == aim.x && r->aim.y == aim.y);
 
   game_destroy(game, &allocator);
+  if (!trace.file) {
+    game = game_create(&allocator, 42);
+    audio_reset(audio);
+    CHECK(game && !music_controls(game, audio));
+    game_destroy(game, &allocator);
+  }
   audio_destroy(audio, &allocator);
   if (!trace.file)
     puts("dungeon adapter: ok");

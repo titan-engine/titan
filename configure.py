@@ -34,7 +34,7 @@ GAMES = {
                     defines=("TITAN_GAME_STATE_VERSION=8",)),
     "dungeon": Module(("games/dungeon/game.c", "games/dungeon/room.c", "games/dungeon/render.c",
                        "games/dungeon/sound.c"), deps=("audio",), api=GAME_API, libs=("GL", "m"),
-                      defines=("TITAN_GAME_STATE_VERSION=0xD001",)),
+                      defines=("TITAN_GAME_STATE_VERSION=0xD002",)),
 }
 # Exercise a different implementation and import graph without offering it for play.
 FIXTURE = Module(("tests/fixture/game.c",), deps=("audio",), api=GAME_API)
@@ -65,7 +65,7 @@ EXECUTABLE = Module(("src/bootstrap/main.c",), deps=("engine",))
 TEST_IMAGES = {
     "step": ("engine", "ENGINE_STEP=10"),
     "schema": ("engine", "ENGINE_STATE_VERSION=10"),
-    "audio_schema": ("audio", "TITAN_AUDIO_STATE_VERSION=2"),
+    "audio_schema": ("audio", "TITAN_AUDIO_STATE_VERSION=3"),
     "game_fast": ("game", "GAME_SPEED=2"),
     "game_schema": ("game", "TITAN_GAME_STATE_VERSION=9"),
     "physics_fast": ("physics", "PHYSICS_SCALE=10"),

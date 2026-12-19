@@ -66,6 +66,35 @@ static int rejected_commands(AudioMixer *m) {
   return 0;
 }
 
+static int music_bank(AudioMixer *m) {
+  // Saturate music, then release it. Neither the effect pool nor the
+  // sustained warning nor the effects' noise sequence should change.
+  float expected[FRAMES * AUDIO_CHANNELS];
+  for (int pass = 0; pass < 2; pass++) {
+    start_playback(m);
+    audio_play(m, &(AudioTone){200, 80, 1, .gain=0.25f, .noise=1});
+    if (pass) {
+      for (int i = 0; i < 32; i++)
+        audio_play_music(m, &(AudioTone){200, 200, 1, .gain=0.01f, .noise=0.5f});
+      audio_play_music(m, &(AudioTone){800, 800, 1, .gain=1, .delay=0.03f});
+    }
+    CHECK(energy(m) > 0);
+    audio_stop_music(m);
+    CHECK(energy(m) > 0);
+    audio_mix(m, pass ? samples : expected, FRAMES);
+  }
+  CHECK(!memcmp(samples, expected, sizeof(samples)));
+  audio_reset(m);
+  audio_play_music(m, &(AudioTone){440, 440, 1, .gain=0.1f});
+  audio_stop_music(m); // Cancelled during catch-up, before the next refill.
+  CHECK(energy(m) == 0);
+  audio_play_music(m, &(AudioTone){440, 440, 1, .gain=0.1f});
+  CHECK(energy(m) > 0);
+  audio_reset(m);
+  CHECK(energy(m) == 0);
+  return 0;
+}
+
 int main(void) {
   const TitanAllocator allocator = {malloc, free};
   AudioMixer *m = audio_create(&allocator);
@@ -93,6 +122,7 @@ int main(void) {
   CHECK(!memcmp(samples, split, sizeof(samples)));
 
   CHECK(rejected_commands(m) == 0);
+  CHECK(music_bank(m) == 0);
 
   Flight f;
   flight_start(&f, 0, 1);

@@ -63,6 +63,49 @@ static Vec2 energy(AudioMixer *audio) {
   return sum;
 }
 
+// Mix the full phrase at each threat level without any sound effects.
+static int score(AudioMixer *audio) {
+  Room room;
+  room_start(&room);
+  float last = 0;
+  for (int level = 0; level < 3; level++) {
+    audio_reset(audio);
+    room.cooldown = level == 1;
+    room.shots[0] = (RoomShot){.life=level == 2, .hostile=1, .pos=room.player};
+    float total = 0;
+    for (room.tick = 1; room.tick <= 8 * 8 * 36; room.tick++) {
+      dungeon_music(audio, &room, (RoomEvents){0});
+      Vec2 e = energy(audio);
+      CHECK(isfinite(e.x + e.y));
+      total += e.x + e.y;
+    }
+    CHECK(total > last);
+    last = total;
+  }
+
+  // End states can freeze on a downbeat. Neither the delayed echo nor a
+  // repeated call at that tick should resurrect the backing track.
+  const struct { enum RoomPhase phase; RoomEvents events; } exits[] = {
+    {ROOM_CLEAR, {.opened=1}}, {ROOM_WON, {.won=1}}, {ROOM_LOST, {.lost=1}},
+  };
+  for (int i = 0; i < 3; i++) {
+    audio_reset(audio);
+    room.tick = 1;
+    room.phase = ROOM_FIGHT;
+    dungeon_music(audio, &room, (RoomEvents){0});
+    CHECK(energy(audio).x > 0);
+    room.phase = exits[i].phase;
+    dungeon_music(audio, &room, exits[i].events);
+    energy(audio);
+    energy(audio);
+    for (int t = 0; t < ROOM_HZ; t++) {
+      dungeon_music(audio, &room, (RoomEvents){0});
+      CHECK(v2_len_sq(energy(audio)) == 0);
+    }
+  }
+  return 0;
+}
+
 int main(void) {
   CHECK(!viewport());
   const TitanAllocator allocator = {malloc, free};
@@ -95,6 +138,7 @@ int main(void) {
   for (int i = 0; i < 20; i++)
     energy(audio);
   CHECK(energy(audio).x < 1e-10f);
+  CHECK(!score(audio));
   audio_destroy(audio, &allocator);
   return 0;
 }

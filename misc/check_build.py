@@ -274,6 +274,8 @@ print("flight, collisions, salvage and docking: OK")
 subprocess.run([by_mode["static"].parent / "test/audio"], check=True, timeout=5)
 print("audio mixing and gameplay cues: OK")
 for test in ("dungeon", "dungeon_presentation", "dungeon_game"):
-    subprocess.run([Path("build/dungeon/static/test") / test], check=True, timeout=5)
+    # The presentation test mixes nearly a minute of stereo, including under sanitizers.
+    timeout = 30 if test == "dungeon_presentation" else 5
+    subprocess.run([Path("build/dungeon/static/test") / test], check=True, timeout=timeout)
 check_reload(by_mode["hot"], by_mode["dynamic"])
 check_automatic(by_mode["hot"])

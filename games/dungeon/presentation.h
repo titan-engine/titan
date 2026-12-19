@@ -11,5 +11,6 @@
 void dungeon_draw(const Room *room, int width, int height, int paused);
 void dungeon_crosshair(Vec2 target);
 void dungeon_sound(AudioMixer *audio, const Room *room, RoomEvents events);
+void dungeon_music(AudioMixer *audio, const Room *room, RoomEvents events);
 
 #endif
