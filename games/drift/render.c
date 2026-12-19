@@ -324,6 +324,43 @@ static const char equipment[UPGRADE_COUNT][20] = {
   "", "REINFORCED HULL", "IMPROVED TRACTOR", "RAPID CANNON", "MANEUVERING JETS"
 };
 
+static void contract_hud(const Flight *f) {
+  char goal[40], label[40];
+  int pending = f->contract == EVERY_CORE && f->phase != RECOVERED;
+  int missed = f->phase == LOST || (!pending && !contract_met(f));
+  int paid = contract_bonus(f);
+  unsigned color = missed ? 0xff7954 : paid ? 0x47ffc5 : GOLD;
+  if (f->contract == EXPRESS) {
+    int ticks = EXPRESS_LIMIT - f->express_ticks;
+    snprintf(goal,sizeof(goal),"TIME LEFT %.1fS",ceilf(10.0f*fmaxf(0,ticks)/GAME_HZ)/10);
+  } else if (f->contract == INTACT) {
+    snprintf(goal,sizeof(goal),"NO DAMAGE  %d / %d",f->hull,hull_capacity(f));
+  } else {
+    snprintf(goal,sizeof(goal),"ALL CORES  %d / %d",f->cargo,f->core_count);
+  }
+  if (missed)
+    snprintf(label,sizeof(label),"CONTRACT MISSED");
+  else
+    snprintf(label,sizeof(label),"%s  +%d",paid ? "PAID" : "CONTRACT",CONTRACT_BONUS);
+  draw_text(-15.45f,9.62f,0.055f,color,label);
+  draw_text(-15.45f,9.02f,0.05f,WHITE,goal);
+}
+
+static void contract_offer(const Flight *f) {
+  char goal[40], action[48];
+  if (f->contract == EXPRESS)
+    snprintf(goal,sizeof(goal),"DOCK WITHIN %d SECONDS",EXPRESS_LIMIT/GAME_HZ);
+  else if (f->contract == INTACT)
+    snprintf(goal,sizeof(goal),"DOCK WITHOUT DAMAGE");
+  else
+    snprintf(goal,sizeof(goal),"RECOVER ALL %d CORES",f->core_count);
+  snprintf(action,sizeof(action),"C  %s CONTRACT  /  +%d",f->accepted ? "CANCEL" : "ACCEPT",CONTRACT_BONUS);
+  draw_tint(f->accepted ? 0x164248 : 0x101f31,0.96f);
+  draw_rect(-5.3f,-6.58f,10.6f,1.58f);
+  draw_text_centered(0,-5.27f,0.05f,WHITE,goal);
+  draw_text_centered(0,-5.92f,0.05f,f->accepted ? 0x47ffc5 : GOLD,action);
+}
+
 static void shipyard(const Flight *f) {
   static const char benefit[UPGRADE_COUNT][20] = {
     "", "+1 HULL POINT", "RANGE 3.6 TO 4.3", "20% LESS COOLDOWN", "20% MORE BRAKING"
@@ -337,6 +374,10 @@ static void shipyard(const Flight *f) {
   draw_text(10.5f-draw_text_width(0.081f,text),5.08f,0.081f,GOLD,text);
   snprintf(text,sizeof(text),"%d BASE  /  %d BONUS",QUOTA*CORE_POINTS,flight_haul(f)-QUOTA*CORE_POINTS);
   draw_text(-10.5f,3.8f,0.056f,WHITE,text);
+  if (f->accepted) {
+    snprintf(text,sizeof(text),"CONTRACT  +%d",contract_bonus(f));
+    draw_text(10.5f-draw_text_width(0.056f,text),3.8f,0.056f,contract_bonus(f) ? 0x47ffc5 : 0xff7954,text);
+  }
   draw_text(-10.5f,2.52f,0.052f,0x93afc7,"SHIPYARD  /  1-4 TO SELECT ONE UPGRADE");
   draw_text(9.07f,2.52f,0.052f,0x93afc7,"COST");
   for (int id = ARMOR; id < UPGRADE_COUNT; id++) {
@@ -369,8 +410,12 @@ static void hud(const Flight *f) {
   draw_tint(0x07111f, 0.9f);
   draw_rect(-16,8.48f,32,1.52f);
   draw_rect(-16,-10,32,1.52f);
-  draw_text(-15.45f,9.52f,0.075f,WHITE,"DRIFT");
-  draw_text(-12.42f,9.52f,0.075f,ICE,"SALVAGE");
+  if (f->accepted)
+    contract_hud(f);
+  else {
+    draw_text(-15.45f,9.52f,0.075f,WHITE,"DRIFT");
+    draw_text(-12.42f,9.52f,0.075f,ICE,"SALVAGE");
+  }
   char sector[32];
   snprintf(sector, sizeof(sector), "SECTOR %d / %d", f->sector, SECTORS);
   draw_text(-7.8f,9.5f,0.049f,0xa0b9cf,sector);
@@ -418,6 +463,8 @@ static void hud(const Flight *f) {
     draw_text_centered(0,-3.59f,0.05f,ICE,goal);
     snprintf(goal,sizeof(goal),"VIOLET CORE  %d BONUS PTS",RICH_BONUS);
     draw_text_centered(0,-4.21f,0.05f,VIOLET,goal);
+    if (f->contract)
+      contract_offer(f);
   } else if (f->phase != FLYING) {
     draw_tint(0x040918, 0.6f);
     draw_rect(-16,-8.4f,32,16.8f);
@@ -440,7 +487,10 @@ static void hud(const Flight *f) {
       title = "ALL SECTORS CLEARED";
     }
     draw_text_centered(0,1.65f,0.16f, f->phase == LOST ? 0xff7954 : ICE, title);
-    if (f->phase == RECOVERED) {
+    if (f->phase == RECOVERED && f->accepted) {
+      snprintf(goal,sizeof(goal),"%d HAUL   /   %d CONTRACT   /   BANK %d",
+               flight_haul(f), contract_bonus(f), flight_score(f));
+    } else if (f->phase == RECOVERED) {
       snprintf(goal,sizeof(goal),"%d BASE   /   %d BONUS   /   BANK %d",
                QUOTA*CORE_POINTS, flight_haul(f)-QUOTA*CORE_POINTS, flight_score(f));
     } else {

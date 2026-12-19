@@ -22,6 +22,8 @@ The game reserves the carrier footprint on the left, deflects solid rocks there,
 
 Between sectors one through four, selecting a part only previews its cost. Advancing commits at most one purchase from the bank, then initializes the next sector with that remaining balance and the run's installed parts. A retry restores those sector-entry values; a new run resets both. The flight model stays unchanged without upgrades. Trace v3 adds the consumed upgrade key (zero or 1–4), installed bitmask, selection and purchase events. Replaying v2 inputs means no purchases.
 
+Optional contracts rotate by seed and sector without consuming layout or particle randomness. Trace v7 adds the pre-launch toggle, defaulting to idle for older inputs. The goal uses active ticks, full hull or the original deposit count. Resolve it from the frozen extraction state, not the capture animation or the launch button. The 400-point award follows the haul through shipyard purchases, retries and advances.
+
 ## Audio across reloads
 
 The engine opens the SDL output device only for windowed play. It owns an opaque `AudioMixer *` created by the independently reloadable audio module. Gameplay translates per-step flight events into sounds, borrowing the mixer for that update. Tone parameters are copied; oscillators, envelopes and noise state survive swaps without pointing into any image.

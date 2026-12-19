@@ -53,6 +53,7 @@ GameInput flight_controls(const TitanInput *input) {
     switch (key) {
     case TK_ESCAPE: case TK_P: controls.pause = 1; break;
     case TK_R: controls.restart = 1; break;
+    case TK_C: controls.contract = 1; break;
     case TK_N: controls.new_run = 1; break;
     case TK_ENTER: case TK_KP_ENTER: controls.advance = 1; break;
     case TK_1: case TK_2: case TK_3: case TK_4: controls.upgrade = key - TK_1 + 1; break;
@@ -82,20 +83,21 @@ void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer 
 
 int game_trace_format(const Game *game, uint32_t *seed) {
   *seed = game->flight.seed;
-  return *seed ? 3 : 1;
+  return *seed ? 7 : 1;
 }
 
 int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
   GameInput input = {0};
   int *fields[] = {&input.turn, &input.thrust, &input.brake, &input.fire, &input.pause,
-                   &input.restart, &input.focus_lost, &input.new_run, &input.advance, &input.upgrade};
-  // V1 uses the original field. Seeded V2 rows omit V3's final upgrade key.
-  int count = game->flight.seed ? 10 : 7;
+                   &input.restart, &input.focus_lost, &input.new_run, &input.advance, &input.upgrade,
+                   &input.contract};
+  // V1 uses the original field. V2 lacks upgrades; V2 and V3 never opt in.
+  int count = game->flight.seed ? 11 : 7;
   const char *space = " \t\r\v\f";
   line += strspn(line, space);
   for (int i = 0; i < count; i++) {
     int *field = fields[i];
-    if (!*line && field == &input.upgrade)
+    if (!*line && (field == &input.upgrade || field == &input.contract))
       break;
     char *end;
     long value = strtol(line, &end, 10);

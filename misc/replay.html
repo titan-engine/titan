@@ -33,6 +33,7 @@ function label(e) {
   if (e.kind === 'build') return 'build: ' + e.changed.join(', ');
   if (e.kind === 'bounce') return `bounce / ${e.wall}`;
   if (e.kind === 'hull_loss') return `hull ${e.from} → ${e.to}`;
+  if (e.kind === 'contract_bonus') return `${e.contract} contract / +${e.points} pts`;
   if (e.kind === 'upgrade') return `installed ${upgrades[e.id-1]} / ${e.cost} pts · bank ${e.bank}`;
   if (e.kind === 'fracture') return `rock ${e.rock} / ${e.pieces} fragments`;
   if (e.kind === 'mineral_bonus') return `rich core ${e.rock} / +${e.points} pts`;
@@ -100,6 +101,8 @@ function draw(run, i, tick) {
   if (s.dock) line.textContent += `\n    bay ${s.dock.open?'open':'locked'} · max speed ${f(s.dock.speed_limit)} · haul ${s.haul} · bank ${s.bank}`;
   if (s.upgrades) line.textContent += ` · installed ${upgrades.filter((_,idx)=>s.upgrades & (1<<idx)).join(', ')}`;
   if (s.selected) line.textContent += ` · selected ${upgrades[s.selected-1]}`;
+  const c = s.contract;
+  if (c?.accepted) line.textContent += `\n    ${c.kind} contract · ${c.progress}/${c.target}${c.kind==='express'?' ticks':''} · bonus ${c.bonus}`;
   document.querySelector('#info').append(line);
 }
 function show(t) {
