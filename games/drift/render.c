@@ -372,8 +372,13 @@ static void hud(const Flight *f) {
   draw_text(-15.45f,9.52f,0.075f,WHITE,"DRIFT");
   draw_text(-12.42f,9.52f,0.075f,ICE,"SALVAGE");
   char sector[32];
-  snprintf(sector, sizeof(sector), "SECTOR %d / %d", f->sector, SECTORS);
-  draw_text(-7.8f,9.5f,0.049f,0xa0b9cf,sector);
+  if (f->sector > SECTORS) {
+    snprintf(sector, sizeof(sector), "ENDLESS %d", f->sector);
+    draw_text(-7.8f,9.5f,0.038f,ICE,sector);
+  } else {
+    snprintf(sector, sizeof(sector), "SECTOR %d / %d", f->sector, SECTORS);
+    draw_text(-7.8f,9.5f,0.049f,0xa0b9cf,sector);
+  }
   snprintf(sector, sizeof(sector), "SEED %u", (unsigned)f->seed);
   draw_text(-7.8f,9.0f,0.038f,0xa0b9cf,sector);
   draw_text(-2.75f,9.45f,0.052f,0xa0b9cf,"HULL");
@@ -384,7 +389,7 @@ static void hud(const Flight *f) {
   }
   char goal[64];
   snprintf(goal,sizeof(goal),"BANK  %d",flight_score(f));
-  draw_text(4.05f,9.50f,0.049f,ICE,goal);
+  draw_text(4.05f,9.50f,0.045f,ICE,goal);
   snprintf(goal,sizeof(goal),"HAUL  %d",flight_haul(f));
   draw_text(4.05f,9.0f,0.049f,GOLD,goal);
   if (f->mineral_flash > 0 && f->phase == FLYING) {
@@ -425,7 +430,7 @@ static void hud(const Flight *f) {
     glPushMatrix();
     if (f->phase == RECOVERED)
       glTranslatef(2.6f,0,0);
-    if (f->phase == RECOVERED && f->sector < SECTORS) {
+    if (f->phase == RECOVERED && f->sector != SECTORS) {
       shipyard(f);
       glPopMatrix();
       return;
@@ -438,6 +443,7 @@ static void hud(const Flight *f) {
       action = "ESC  RESUME    R  RETRY SECTOR    N  NEW RUN";
     } else if (f->phase == RECOVERED) {
       title = "ALL SECTORS CLEARED";
+      action = "E  CONTINUE IN ENDLESS MODE";
     }
     draw_text_centered(0,1.65f,0.16f, f->phase == LOST ? 0xff7954 : ICE, title);
     if (f->phase == RECOVERED) {

@@ -155,6 +155,8 @@ class ReplayTests(unittest.TestCase):
             (42, seeded, classic + " 0 2\n"),
             (42, seeded, seeded + " 10\n"),
             (42, seeded, seeded + " 0 junk\n"),
+            (42, seeded, seeded + " 0 2\n"),
+            (42, seeded, seeded + " 0 1 0\n"),
             (42, seeded, seeded),
         ]:
             with self.subTest(seed=seed, bad=bad):
@@ -190,7 +192,7 @@ class ReplayTests(unittest.TestCase):
         inputs = idle + burn * 45 + retry + new + burn * 10 + retry
         seed = 4294967295
         header, build, *steps = simulate(inputs, seed=seed)
-        self.assertEqual((header["trace"], header["seed"]), (3, seed))
+        self.assertEqual((header["trace"], header["seed"]), (9, seed))
         self.assertFalse(steps[0]["dock"]["open"])
         self.assertGreater(steps[0]["dock"]["speed_limit"], 0)
         self.assertEqual((steps[0]["haul"], steps[0]["bank"]), (0, 0))
@@ -215,12 +217,20 @@ class ReplayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             src, dst, html = (Path(tmp)/name for name in ("old", "new", "view"))
             row = steps[0]
-            old = {**row, "input": {k: v for k, v in row["input"].items() if k != "upgrade"}}
-            src.write_text(json.dumps({**header, "trace": 2}) + "\n" + json.dumps(old) + "\n")
             cli = [sys.executable, "replay.py"]
-            subprocess.run([*cli, "run", src, dst], check=True, timeout=5)
-            self.assertEqual(list(replay.records(dst)), [header, build, row])
-            subprocess.run([*cli, "view", src, html, "--compare", dst], check=True, timeout=5)
+            for version, step in ((2, row), (3, steps[4])):
+                current = {**step, "tick": 1}
+                keys = step["input"].copy()
+                del keys["endless"]
+                if version == 2:
+                    del keys["upgrade"]
+                old = {**current, "input": keys}
+                src.write_text(json.dumps({**header, "trace": version}) + "\n" + json.dumps(old) + "\n")
+                subprocess.run([*cli, "run", src, dst], check=True, timeout=5)
+                self.assertEqual(list(replay.records(dst)), [header, build, current])
+                subprocess.run([*cli, "view", src, html, "--compare", dst], check=True, timeout=5)
+                dst.unlink()
+                html.unlink()
             row["input"]["upgrade"] = 5
             src.write_text(json.dumps(header) + "\n" + json.dumps(row) + "\n")
             with self.assertRaisesRegex(ValueError, "invalid input"):
@@ -228,6 +238,22 @@ class ReplayTests(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError) as invalid:
             simulate("0 0 0 0 0 0 0 0 0 5\n", seed=42)
         self.assertIn("Invalid replay input", invalid.exception.stderr)
+
+    def test_endless_input(self):
+        # The opt-in is consumed even when not on the victory screen.
+        inputs = "0 0 0 0 0 0 0 0 0 0 1\n"
+        header, build, row = simulate(inputs, seed=42)
+        self.assertEqual((row["input"]["endless"], row["sector"]), (1, 1))
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp)/"flight", Path(tmp)/"replay"
+            src.write_text("".join(json.dumps(r) + "\n" for r in [header, build, row]))
+            subprocess.run([sys.executable, "replay.py", "run", src, dst], check=True, timeout=5)
+            self.assertEqual(list(replay.records(dst)), [header, build, row])
+            for value in (2, True, None):
+                row["input"]["endless"] = value
+                src.write_text(json.dumps(header) + "\n" + json.dumps(row) + "\n")
+                with self.assertRaisesRegex(ValueError, "invalid input"):
+                    list(replay.records(src))
 
     def test_mineral_run(self):
         # Seed 86 puts a rich asteroid directly in the firing lane.
