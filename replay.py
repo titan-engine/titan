@@ -9,6 +9,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent
+DEFAULT_MODE = "static" if sys.platform == "win32" else "hot"
 FIELDS = ("turn", "thrust", "brake", "fire", "pause", "restart", "focus_lost")
 SEEDED_FIELDS = FIELDS + ("new_run", "advance")
 DUNGEON = 1001
@@ -84,7 +85,8 @@ def events(rows):
 def run(args, header, rows):
     # Only feed the initial seed and inputs, never captured simulation state.
     dungeon = header["trace"] == DUNGEON
-    default = ROOT / ("build/dungeon/hot/titan" if dungeon else "build/hot/titan")
+    directory = ROOT / ("build/dungeon" if dungeon else "build")
+    default = directory / DEFAULT_MODE / ("titan.exe" if sys.platform == "win32" else "titan")
     command = [args.exe or default, "--replay"]
     fields = TRACE_FIELDS[header["trace"]]
     if header["trace"] in (2, 3):
@@ -121,9 +123,9 @@ def view(args):
                 {"upgrade": 0, **a["input"]} != {"upgrade": 0, **b["input"]}
                 for a, b in zip(first, second)):
             raise ValueError("cannot overlay runs with different inputs or lengths")
-    template = (ROOT / "misc/replay.html").read_text()
+    template = (ROOT / "misc/replay.html").read_text(encoding="utf-8")
     payload = json.dumps(runs, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
-    with args.output.open("x") as out:
+    with args.output.open("x", encoding="utf-8") as out:
         out.write(template.replace("/*TRACES*/", payload))
 
 
@@ -136,7 +138,7 @@ def main():
     for command in (simulate, extract, render):
         command.add_argument("trace", type=Path)
     simulate.add_argument("output", type=Path)
-    simulate.add_argument("--exe", type=Path, help="override the recorded game's hot executable")
+    simulate.add_argument("--exe", type=Path, help="override the recorded game's default executable")
     render.add_argument("output", type=Path)
     render.add_argument("--compare", type=Path, help="overlay another run of the same inputs")
     args = parser.parse_args()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate Titan's native Linux or macOS Ninja build graph."""
+"""Generate Titan's native Linux, macOS or Windows Ninja build graph."""
 
 import argparse
 import os
@@ -24,6 +24,8 @@ class Module:
 
 
 DARWIN = sys.platform == "darwin"
+WINDOWS = sys.platform == "win32"
+EXE_SUFFIX = ".exe" if WINDOWS else ""
 LIB_SUFFIX = ".dylib" if DARWIN else ".so"
 DEFAULT_GAME = "drift"
 GAME_API = "src/game/game.h"
@@ -71,7 +73,7 @@ TEST_IMAGES = {
     "physics_fast": ("physics", "PHYSICS_SCALE=10"),
     "physics_schema": ("physics", "TITAN_PHYSICS_STATE_VERSION=2"),
 }
-MODES = ("static", "dynamic", "hot")
+MODES = ("static",) if WINDOWS else ("static", "dynamic", "hot")
 
 
 @dataclass(frozen=True)
@@ -81,7 +83,7 @@ class Compiler:
 
 
 def shell(args):
-    return ninja.escape(shlex.join(args))
+    return ninja.escape(subprocess.list2cmdline(args) if WINDOWS else shlex.join(args))
 
 
 def probe_tcc(cc):
@@ -115,6 +117,10 @@ def compilers(parser, override, sanitize):
     if sanitize and is_tcc:
         parser.error("TinyCC does not support --sanitize; use --cc gcc or --cc clang")
     default = Compiler(system, is_tcc)
+    if WINDOWS:
+        if "__MINGW64__" not in macros:
+            parser.error("use the x64 MinGW-w64 compiler from MSYS2 UCRT64 on Windows")
+        return default, default
     if DARWIN:
         if is_tcc:
             parser.error("use Apple Clang on macOS")
@@ -264,6 +270,8 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland
         for lib in dict.fromkeys(lib for name in names for lib in modules[name].libs):
             if lib == "SDL2":
                 flags += sdl2.libs
+            elif WINDOWS and lib == "GL":
+                flags.append("-lopengl32")
             elif DARWIN and lib == "GL":
                 flags += ["-framework", "OpenGL"]
             else:
@@ -294,7 +302,7 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland
         else:
             link(libs[name], parts, module.deps, shared_flags(name))
 
-    exe = f"{out}/titan"
+    exe = f"{out}/titan{EXE_SUFFIX}"
     platform = wayland.libs if wayland else []
     if mode == "hot":
         # SDL's compatibility layer uses process-wide state and cannot safely
@@ -319,14 +327,14 @@ def write_mode(w, game, modules, mode, compiler, profile, lto, sanitize, wayland
         parts = [obj for name in test_modules for obj in module_objects[name]]
         for test in STATIC_TESTS[game]:
             tests = compile_objects("test", Module((f"tests/{test}.c",)))
-            link(f"{out}/test/{test}", tests + parts, (), libraries(test_modules))
+            link(f"{out}/test/{test}{EXE_SUFFIX}", tests + parts, (), libraries(test_modules))
 
     # Keep the original aliases and shared infrastructure tests on Drift alone.
     if game != DEFAULT_GAME:
         return
     w.build(mode, "phony", f"{game}-{mode}")
     memory = compile_objects("test", Module(("tests/memory.c", "src/memory.c")))
-    link(f"{out}/test/memory", memory, ())
+    link(f"{out}/test/memory{EXE_SUFFIX}", memory, ())
     if mode == "hot":
         for variant, (name, _) in TEST_IMAGES.items():
             parts = compile_objects(name, modules[name], shared=True, variant=variant)
@@ -349,12 +357,12 @@ def main():
     parser.add_argument("--sanitize", action="store_true", help="enable ASan and UBSan in all modes (Linux, GCC or Clang)")
     parser.add_argument("--no-wayland", action="store_true", help="omit optional Wayland game content hints")
     args = parser.parse_args()
-    if not DARWIN and not sys.platform.startswith("linux"):
-        parser.error("only native Linux and macOS builds are supported")
-    if DARWIN and args.sanitize:
+    if not (DARWIN or WINDOWS or sys.platform.startswith("linux")):
+        parser.error("only native Linux, macOS and Windows builds are supported")
+    if (DARWIN or WINDOWS) and args.sanitize:
         # Under ASan, Homebrew's SDL2 compatibility library can fail to locate
         # SDL3 and open a modal error dialog before main, even in headless tests.
-        parser.error("--sanitize is Linux-only; use --profile debug on macOS")
+        parser.error("--sanitize is Linux-only; use --profile debug instead")
     sdl2 = sdl2_package(parser)
     system, dev = compilers(parser, args.cc, args.sanitize)
     if args.lto and system.tiny:
@@ -384,15 +392,15 @@ def main():
                description="GENERATE $out")
         w.rule("cc", "$cc $cflags -MF $out.d -c $in -o $out", description="CC $out",
                depfile="$out.d", deps="gcc")
-        # Never truncate a shared object that might still be mapped by a running process.
-        w.rule("link", "$cc $in $ldflags -o $out.tmp && mv -f $out.tmp $out", description="LINK $out")
+        # On Unix never truncate a shared object that might still be mapped.
+        # Windows Ninja invokes the linker directly, without a POSIX shell.
+        output = "$out" if WINDOWS else "$out.tmp && mv -f $out.tmp $out"
+        w.rule("link", "$cc $in $ldflags -o " + output, description="LINK $out")
         w.rule("publish", shell([sys.executable, "misc/publish.py"]) + " $out $in",
                description="PUBLISH $out")
-        tests = ["misc.test_bindings", "misc.test_watch", "misc.test_replay", "misc.test_flight_report"]
-        w.rule("smoke", shell([sys.executable, "-m", "unittest", *tests]) + " && " +
-               shell([sys.executable, "-m", "misc.check_build"]) + " $in",
+        w.rule("smoke", shell([sys.executable, "-m", "misc.check_build"]) + " $in",
                description="CHECK executables and module dependencies")
-        wayland = None if DARWIN or args.no_wayland else wayland_protocol(w)
+        wayland = None if DARWIN or WINDOWS or args.no_wayland else wayland_protocol(w)
         print("Wayland game hint:", "enabled" if wayland else "disabled")
         for game, module in {**GAMES, "fixture": FIXTURE}.items():
             modules = modules_for(module)
@@ -400,17 +408,19 @@ def main():
                 compiler = system if mode == "static" else dev
                 write_mode(w, game, modules, mode, compiler, args.profile, args.lto, args.sanitize, wayland, sdl2)
         w.build("all", "phony", list(MODES))
-        exes = [f"build/{mode}/titan" for mode in MODES]
+        exes = [f"build/{mode}/titan{EXE_SUFFIX}" for mode in MODES]
         fixtures = [*(f"fixture-{mode}" for mode in MODES), *(f"dungeon-{mode}" for mode in MODES),
-                    *(f"{output_dir(game, 'static')}/test/{test}"
+                    *(f"{output_dir(game, 'static')}/test/{test}{EXE_SUFFIX}"
                       for game, tests in STATIC_TESTS.items() for test in tests),
-                    *(f"build/{mode}/test/memory" for mode in MODES),
-                    *(f"build/hot/test/{v}{LIB_SUFFIX}" for v in TEST_IMAGES)]
+                    *(f"build/{mode}/test/memory{EXE_SUFFIX}" for mode in MODES)]
+        if "hot" in MODES:
+            fixtures.append("build/hot/titan.ready")
+            fixtures.extend(f"build/hot/test/{v}{LIB_SUFFIX}" for v in TEST_IMAGES)
         w.build("check", "smoke", exes, implicit=["misc/check_build.py", "misc/test_bindings.py",
                                                  "watch.py", "misc/test_watch.py", "replay.py", "misc/replay.html",
                                                  "misc/test_replay.py", "misc/flight_report.py", "misc/test_flight_report.py",
-                                                 "build/hot/titan.ready", *fixtures])
-        w.default("dynamic")
+                                                 *fixtures])
+        w.default("static" if WINDOWS else "dynamic")
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from configure import DARWIN, LIB_SUFFIX
+from configure import DARWIN, EXE_SUFFIX, LIB_SUFFIX, WINDOWS
 from misc.publish import publish
 
 
@@ -39,6 +39,10 @@ def check_manifest(directory):
 
 
 def linked_modules(path):
+    if WINDOWS:
+        output = subprocess.check_output(["objdump", "-p", path], text=True)
+        return {line.split(":", 1)[1].strip() for line in output.splitlines()
+                if "DLL Name:" in line and "titan" in line.lower()}
     if not DARWIN:
         dynamic = subprocess.check_output(["readelf", "-d", path], text=True)
         return {line.split("[")[1].split("]")[0] for line in dynamic.splitlines()
@@ -66,13 +70,13 @@ def check_baseline(exe, game="drift"):
         del dependencies[library("physics")]  # no consumer in this graph
     if mode == "hot":
         check_manifest(exe.parent)
-    for file in ("titan",) if mode == "static" else dependencies:
+    for file in (exe.name,) if mode == "static" else dependencies:
         modules = linked_modules(exe.parent / file)
         expected = dependencies[file] if mode == "dynamic" else set()
         if modules != expected:
             sys.exit(f"{exe.parent / file}: expected {expected}, got {modules}")
 
-    output = subprocess.check_output([exe], cwd="/", input="\ntick\n\n", text=True, timeout=5)
+    output = subprocess.check_output([exe], cwd=exe.anchor, input="\ntick\n\n", text=True, timeout=5)
     if output != ("7\n14\n21\n" if game == "fixture" else "1\n2\n3\n"):
         sys.exit(f"{exe}: unexpected ticks: {output!r}")
     print(f"{game}-{mode}: OK")
@@ -254,7 +258,10 @@ def check_automatic(hot):
     print("automatic publication, coordinated swaps and rollback: OK")
 
 
-inspector = "otool" if DARWIN else "readelf"
+tests = ["misc.test_bindings", "misc.test_watch", "misc.test_replay", "misc.test_flight_report"]
+subprocess.run([sys.executable, "-m", "unittest", *tests], check=True)
+
+inspector = "objdump" if WINDOWS else "otool" if DARWIN else "readelf"
 if not shutil.which(inspector):
     sys.exit(f"ninja check requires {inspector}")
 
@@ -263,17 +270,18 @@ by_mode = {exe.parent.name: exe for exe in executables}
 for mode, exe in by_mode.items():
     check_baseline(exe)
     for game in ("fixture", "dungeon"):
-        check_baseline(Path("build", game).resolve() / mode / "titan", game)
-    subprocess.run([exe.parent / "test/memory"], check=True, timeout=5)
+        check_baseline(Path("build", game).resolve() / mode / f"titan{EXE_SUFFIX}", game)
+    subprocess.run([exe.parent / f"test/memory{EXE_SUFFIX}"], check=True, timeout=5)
 print("virtual memory and arenas: OK")
-subprocess.run([by_mode["static"].parent / "test/instances"], check=True, timeout=5)
+subprocess.run([by_mode["static"].parent / f"test/instances{EXE_SUFFIX}"], check=True, timeout=5)
 print("independent game instances and allocation cleanup: OK")
 # The flight sweep simulates 5,000 sectors, including under debug sanitizers.
-subprocess.run([by_mode["static"].parent / "test/flight"], check=True, timeout=30)
+subprocess.run([by_mode["static"].parent / f"test/flight{EXE_SUFFIX}"], check=True, timeout=30)
 print("flight, collisions, salvage and docking: OK")
-subprocess.run([by_mode["static"].parent / "test/audio"], check=True, timeout=5)
+subprocess.run([by_mode["static"].parent / f"test/audio{EXE_SUFFIX}"], check=True, timeout=5)
 print("audio mixing and gameplay cues: OK")
 for test in ("dungeon", "dungeon_presentation", "dungeon_game"):
-    subprocess.run([Path("build/dungeon/static/test") / test], check=True, timeout=5)
-check_reload(by_mode["hot"], by_mode["dynamic"])
-check_automatic(by_mode["hot"])
+    subprocess.run([Path("build/dungeon/static/test") / f"{test}{EXE_SUFFIX}"], check=True, timeout=5)
+if "hot" in by_mode:
+    check_reload(by_mode["hot"], by_mode["dynamic"])
+    check_automatic(by_mode["hot"])

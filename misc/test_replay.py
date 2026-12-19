@@ -8,11 +8,11 @@ import unittest
 from pathlib import Path
 
 import replay
-from configure import LIB_SUFFIX
+from configure import EXE_SUFFIX, LIB_SUFFIX, MODES
 
 
-def simulate(inputs, mode="hot", seed=None):
-    args = [f"build/{mode}/titan", "--replay"]
+def simulate(inputs, mode=replay.DEFAULT_MODE, seed=None):
+    args = [f"build/{mode}/titan{EXE_SUFFIX}", "--replay"]
     if seed is not None:
         args += ["--seed", str(seed)]
     result = subprocess.run(args, input=inputs, text=True,
@@ -24,7 +24,8 @@ class DungeonReplayTests(unittest.TestCase):
     def test_live_round_trip(self):
         # Real live controls (including a high-DPI pointer, catch-up, focus
         # loss + retry, and a held trigger across resume and retry).
-        capture = subprocess.check_output(["build/dungeon/static/test/dungeon_game", "--record"], timeout=5)
+        exe = f"build/dungeon/static/test/dungeon_game{EXE_SUFFIX}"
+        capture = subprocess.check_output([exe, "--record"], timeout=5)
         steps = [json.loads(line) for line in capture.splitlines()]
         self.assertEqual(steps[0]["input"], dict(move_x=-1, move_y=1, fire=1, pause=0, restart=0,
                                                  focus_lost=0, aim_x=4, aim_y=0))
@@ -58,10 +59,11 @@ class DungeonReplayTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(b"view only supports Drift", result.stderr)
             self.assertFalse(html.exists())
-            for mode in ("hot", "dynamic", "static"):
+            for mode in MODES:
                 with self.subTest(mode=mode):
                     dst = Path(tmp)/mode
-                    override = [] if mode == "hot" else ["--exe", f"build/dungeon/{mode}/titan"]
+                    exe = f"build/dungeon/{mode}/titan{EXE_SUFFIX}"
+                    override = [] if mode == replay.DEFAULT_MODE else ["--exe", exe]
                     subprocess.run([*cli, "run", src, dst, *override], check=True, timeout=5)
                     start, *rows = replay.records(dst)
                     self.assertEqual(start, {**header, "mode": mode, "source": "replay"})
@@ -119,6 +121,7 @@ class DungeonReplayTests(unittest.TestCase):
 
 
 class ReplayTests(unittest.TestCase):
+    @unittest.skipUnless("hot" in MODES, "requires hot reload")
     def test_hot_trace_identifies_published_files(self):
         # The Darwin loader maps private copies, but the trace should identify
         # the same original inodes and nanosecond timestamps as titan.ready.
@@ -133,8 +136,8 @@ class ReplayTests(unittest.TestCase):
     def test_unsupported_game(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/"fixture.jsonl"
-            for mode in ("hot", "dynamic", "static"):
-                exe = f"build/fixture/{mode}/titan"
+            for mode in MODES:
+                exe = f"build/fixture/{mode}/titan{EXE_SUFFIX}"
                 for args in (["--replay"], ["--play", "--record", path]):
                     with self.subTest(mode=mode, args=args):
                         result = subprocess.run([exe, *args], input="", text=True, capture_output=True, timeout=5)
@@ -168,7 +171,7 @@ class ReplayTests(unittest.TestCase):
         # bounced at 168 and lost hull at 210. Tuning can move those events.
         coast = "0 0 0 0 0 0 0\n"
         inputs = "-1 0 0 0 0 0 0\n" * 12 + coast * 12 + "0 1 0 0 0 0 0\n" * 120 + coast * 186
-        for mode in ("hot", "dynamic", "static"):
+        for mode in MODES:
             with self.subTest(mode=mode):
                 header, *rows = simulate(inputs, mode)
                 self.assertEqual(header, {"trace": 1, "hz": 120, "mode": mode, "source": "replay"})
@@ -189,7 +192,8 @@ class ReplayTests(unittest.TestCase):
         new = "0 0 0 0 0 0 0 1 0\n"
         inputs = idle + burn * 45 + retry + new + burn * 10 + retry
         seed = 4294967295
-        header, build, *steps = simulate(inputs, seed=seed)
+        trace = simulate(inputs, seed=seed)
+        header, steps = trace[0], [r for r in trace if "input" in r]
         self.assertEqual((header["trace"], header["seed"]), (3, seed))
         self.assertFalse(steps[0]["dock"]["open"])
         self.assertGreater(steps[0]["dock"]["speed_limit"], 0)
@@ -198,18 +202,20 @@ class ReplayTests(unittest.TestCase):
         self.assertNotEqual(steps[47]["seed"], seed)
         self.assertNotEqual(steps[47]["rocks"], steps[0]["rocks"])
         self.assertEqual(steps[-1]["rocks"], steps[47]["rocks"])
-        for mode in ("static", "dynamic"):
-            self.assertEqual(simulate(idle, mode, seed)[1]["rocks"], steps[0]["rocks"])
+        for mode in MODES:
+            if mode != replay.DEFAULT_MODE:
+                self.assertEqual(simulate(idle, mode, seed)[1]["rocks"], steps[0]["rocks"])
         with tempfile.TemporaryDirectory() as tmp:
             src, dst = Path(tmp)/"flight", Path(tmp)/"replay"
-            src.write_text("".join(json.dumps(r) + "\n" for r in [header, build, *steps]))
+            src.write_text("".join(json.dumps(r) + "\n" for r in trace))
             subprocess.run([sys.executable, "replay.py", "run", src, dst], check=True, timeout=5)
-            self.assertEqual(list(replay.records(dst)), [header, build, *steps])
+            self.assertEqual(list(replay.records(dst)), trace)
 
     def test_upgrade_inputs(self):
         # Outside the shipyard, record presses but don't install anything.
         inputs = "".join(f"0 0 0 0 0 0 0 0 0 {i}\n" for i in range(5))
-        header, build, *steps = simulate(inputs, seed=42)
+        trace = simulate(inputs, seed=42)
+        header, steps = trace[0], [r for r in trace if "input" in r]
         self.assertEqual([s["input"]["upgrade"] for s in steps], list(range(5)))
         self.assertTrue(all(not s["upgrades"] and not s["selected"] for s in steps))
         with tempfile.TemporaryDirectory() as tmp:
@@ -219,7 +225,7 @@ class ReplayTests(unittest.TestCase):
             src.write_text(json.dumps({**header, "trace": 2}) + "\n" + json.dumps(old) + "\n")
             cli = [sys.executable, "replay.py"]
             subprocess.run([*cli, "run", src, dst], check=True, timeout=5)
-            self.assertEqual(list(replay.records(dst)), [header, build, row])
+            self.assertEqual(list(replay.records(dst)), [r for r in trace if r.get("tick", 0) <= 1])
             subprocess.run([*cli, "view", src, html, "--compare", dst], check=True, timeout=5)
             row["input"]["upgrade"] = 5
             src.write_text(json.dumps(header) + "\n" + json.dumps(row) + "\n")
@@ -232,7 +238,7 @@ class ReplayTests(unittest.TestCase):
     def test_mineral_run(self):
         # Seed 86 puts a rich asteroid directly in the firing lane.
         inputs = "0 1 0 1 0 0 0 0 0\n" * 120
-        for mode in ("hot", "dynamic", "static"):
+        for mode in MODES:
             with self.subTest(mode=mode):
                 rows = [r for r in simulate(inputs, mode, 86) if "input" in r]
                 split = next(r for r in rows if any(e["kind"] == "fracture" for e in r["events"]))
@@ -246,9 +252,9 @@ class ReplayTests(unittest.TestCase):
                 self.assertEqual(rows[-1]["hull"], 4)
 
     def test_round_trip(self):
-        header, build, *steps = simulate("0 1 0 1 0 0 0\n" * 120 + "0 0 0 0 0 0 1\n"
-                                         "1 0 1 0 1 0 0\n0 0 0 0 0 1 0\n")
-        self.assertEqual(set(build["build"]), {"engine", "game", "physics", "audio"})
+        trace = simulate("0 1 0 1 0 0 0\n" * 120 + "0 0 0 0 0 0 1\n"
+                         "1 0 1 0 1 0 0\n0 0 0 0 0 1 0\n")
+        header, steps = trace[0], [r for r in trace if "input" in r]
         events = [e for s in steps for e in s["events"]]
         self.assertIn({"kind": "ignition"}, events)
         self.assertIn({"kind": "fire"}, events)
@@ -256,6 +262,11 @@ class ReplayTests(unittest.TestCase):
             self.assertIn({"kind": kind, "rock": 0}, events)
         self.assertEqual([s["phase"] for s in steps[-3:]], ["paused", "flying", "ready"])
         # Simulate different observed telemetry and a mid-flight build change.
+        if header["mode"] == "hot":
+            build = trace[1]
+            self.assertEqual(set(build["build"]), {"engine", "game", "physics", "audio"})
+        else:
+            build = {"tick": 0, "build": {"game": "first"}}
         original = [{**header, "source": "observed"}, build, {**steps[0], "x": 999},
                     {"tick": 1, "build": {**build["build"], "game": "new"}}, *steps[1:]]
         with tempfile.TemporaryDirectory() as tmp:
@@ -263,10 +274,11 @@ class ReplayTests(unittest.TestCase):
             src.write_text("".join(json.dumps(r) + "\n" for r in original))
             cli = [sys.executable, "replay.py"]
             subprocess.run([*cli, "run", src, dst], check=True, timeout=5)
-            self.assertEqual(list(replay.records(dst)), [header, build, *steps])
+            self.assertEqual(list(replay.records(dst)), trace)
             subprocess.run([*cli, "view", src, html, "--compare", dst], check=True, timeout=5)
-            self.assertIn('"changed":["game"]', html.read_text())
-            self.assertNotIn("/*TRACES*/", html.read_text())
+            rendered = html.read_text(encoding="utf-8")
+            self.assertIn('"changed":["game"]', rendered)
+            self.assertNotIn("/*TRACES*/", rendered)
             result = subprocess.run([*cli, "run", src, src], stderr=subprocess.PIPE, timeout=5)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(list(replay.records(src)), original)

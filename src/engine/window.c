@@ -10,6 +10,10 @@
 #define SDL_DISABLE_EMMINTRIN_H
 #define SDL_DISABLE_PMMINTRIN_H
 #endif
+#ifdef _WIN32
+// Keep the console main (including its pipes) instead of linking SDL2main.
+#define SDL_MAIN_HANDLED
+#endif
 #include <SDL2/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -87,6 +91,9 @@ Window *window_open(const WindowHint *hint) {
   Window *window = calloc(1, sizeof(*window));
   if (!window)
     return NULL;
+#ifdef _WIN32
+  SDL_SetMainReady();
+#endif
   if (SDL_Init(SDL_INIT_VIDEO) < 0)
     goto fail;
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);

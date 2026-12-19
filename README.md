@@ -2,9 +2,28 @@
 
 A modular game engine in C. Its first playable prototype, **Drift Salvage**, uses lit 3D meshes with movement and collisions on a 2D plane. Hot builds can replace engine, game, physics and audio code mid-flight. See [PLAN.md](PLAN.md) for the architecture.
 
-## Build on Linux or macOS
+## Build
 
 You'll need Python 3.9+ and Ninja. Only playing needs a display and OpenGL 2.1 compatibility support.
+
+### Windows x64 (static only)
+
+Install [MSYS2](https://www.msys2.org/), open its **UCRT64** terminal and run these commands from the repository root. Use the native MinGW-w64 versions of GCC, Python and Ninja, not the MSYS tools in `/usr/bin` or WSL.
+
+```sh
+pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,ninja,python,sdl2-compat}
+python configure.py --cc gcc
+ninja drift-static dungeon-static
+ninja check
+./build/static/titan.exe --play           # Drift Salvage
+./build/dungeon/static/titan.exe --play   # Dungeon: Ember Vault
+```
+
+Plain `ninja` builds Drift Salvage. Static means the Titan modules are linked into each executable. Run from UCRT64 so Windows can find the SDL2 compatibility, SDL3 and toolchain DLLs on `PATH`. Close the game before rebuilding it.
+
+Windows has no `dynamic`, `hot` or `watch.py` support. In the examples below, pass play options such as `--seed` and `--record` directly to the appropriate `.exe --play`. Use `python replay.py run INPUT OUTPUT` to replay with the game's static executable. MSVC and sanitizers are not supported on Windows.
+
+### Linux and macOS
 
 **macOS:** Install the Xcode Command Line Tools (`xcode-select --install`) for Apple Clang, the OpenGL framework and `otool`. Then install the dependencies with Homebrew:
 
@@ -145,7 +164,7 @@ Open the HTML file locally. Jump to an input change, ignition, gunshot, rock hit
 
 `--play --record FILE` works directly on all three Drift Salvage executables. It records **consumed game controls**, not keystrokes or video. Trace v3 starts with the initial seed and source (`observed` or `replay`). Each step row contains the controls (including new run, advance and the upgrade key), current seed and sector, ship state, phase, rocks (`[x,y,radius,hp]` by slot, optionally followed by `large`, `rich` or `fragment` and remaining fragment grace in seconds) and events. New traces also show the docking target, speed limit, haul, bank, pending selection and installed upgrades. V2 traces replay with the upgrade key idle, applying today's sector layout and extraction rules to the original inputs. V1 recordings still use the original hand-placed field and finish at six cores. `tick` counts completed 120 Hz steps, including idle, pause and restart. Input in row N applied at N−1; events and telemetry are at N. `events` reports both on that clock, in ticks and seconds. With the tuning from `b9c2a11`, the scripted test in [misc/test_replay.py](misc/test_replay.py) releases thrust at 144, bounces at 168 and loses hull at 210. This is a test case, not a player recording.
 
-`run` drives the native simulation headlessly from its normal reset, with only the initial seed and recorded inputs. It uses `build/hot/titan` by default (override with `--exe build/static/titan`) and does not reload during replay. Hot traces mark the live engine, game, physics and audio images at startup and after accepted swaps using device, inode and modification time. These markers don't archive code. A single-build replay cannot reconstruct a sequence of swaps, and different reset conditions, tuning, compilers or floating-point behavior can cause divergence. Keep the observed file as the original outcome. Restart Titan once when upgrading from a pre-shipyard build: the game state and controls changed.
+`run` drives the native simulation headlessly from its normal reset, with only the initial seed and recorded inputs. On Linux and macOS it uses `build/hot/titan` by default (override with `--exe build/static/titan`) and does not reload during replay. Hot traces mark the live engine, game, physics and audio images at startup and after accepted swaps using device, inode and modification time. These markers don't archive code. A single-build replay cannot reconstruct a sequence of swaps, and different reset conditions, tuning, compilers or floating-point behavior can cause divergence. Keep the observed file as the original outcome. Restart Titan once when upgrading from a pre-shipyard build: the game state and controls changed.
 
 ## Optional rebuild on save
 
@@ -194,6 +213,8 @@ Ninja regenerates its graph when the generator changes and tracks C headers thro
 
 [GitHub Actions](.github/workflows/ci.yml) runs `ninja check` on macOS (Apple Clang) and Linux x86-64 and ARM64 (GCC, Clang and TinyCC) for pull requests and pushes to `main`. These jobs check static, dynamic and hot builds, including reload and rollback. GCC and Clang use LTO for static builds. TinyCC runs without LTO. Linux also runs Clang debug builds with AddressSanitizer and UndefinedBehaviorSanitizer.
 
+On Windows x64, CI runs `ninja check` with MSYS2 UCRT64 GCC. It builds both static games and a test fixture, checks their DLL imports with `objdump`, and runs headless simulation, replay, audio and memory tests. It doesn't open a Windows game window or test graphics drivers.
+
 A Linux-only job exercises the window, audio device and hot swaps together. Run `python3 -m misc.check_window` locally. This [offscreen Linux smoke test](tests/window.md) uses a private build and doesn't touch a live game.
 
 To reproduce the sanitizer checks on Linux with Clang or GCC (`--sanitize` is disabled on macOS because Homebrew's SDL2 compatibility library can show a startup error dialog under ASan):
@@ -207,7 +228,7 @@ ninja check
 
 ## Module APIs
 
-Keep each game's sources and private headers in its own directory, like [Drift](games/drift/) and [Dungeon](games/dungeon/). To add a game, implement [the shared game API](src/game/game.h) and add a `Module` to `GAMES` in [configure.py](configure.py) with `api=GAME_API`, its sources, direct Titan dependencies (`deps`) and system libraries (`libs`). This registers the Ninja targets and watcher name. `ninja check` also builds a [test-only counter](tests/fixture/game.c) in all three modes to check selection and hot manifest isolation. It isn't a playable game.
+Keep each game's sources and private headers in its own directory, like [Drift](games/drift/) and [Dungeon](games/dungeon/). To add a game, implement [the shared game API](src/game/game.h) and add a `Module` to `GAMES` in [configure.py](configure.py) with `api=GAME_API`, its sources, direct Titan dependencies (`deps`) and system libraries (`libs`). This registers the Ninja targets and watcher name. `ninja check` also builds a [test-only counter](tests/fixture/game.c) in each supported mode to check selection and, where available, hot manifest isolation. It isn't a playable game.
 
 Recording and replay are opt-in. Before opening a recording or emitting replay output, Titan asks the new game for `game_trace_format`: return a positive output version and set the header seed (zero to omit it). Return zero from both `game_trace_format` and `game_replay_step` to reject `--record` and `--replay`, as the fixture does. Restart running hot builds when moving to this API.
 
