@@ -40,7 +40,8 @@ typedef struct {
 static void record(GameTrace *trace, const DungeonInput *input, const Game *game, int was_paused,
                    enum Route before, RoomEvents e) {
   static const char phases[][sizeof("fight")] = {"fight", "clear", "won", "lost"};
-  static const char *const routes[] = {
+  // ARM64 TinyCC misrelocates static string pointers in shared libraries.
+  static const char routes[][sizeof("wellspring")] = {
     [ROUTE_CLASSIC] = "classic", [ROUTE_VAULT] = "vault", [ROUTE_FORK] = "fork",
     [ROUTE_SPRING] = "wellspring", [ROUTE_TREASURE] = "treasury",
   };
