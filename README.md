@@ -37,6 +37,8 @@ ninja check                 # build, inspect and run all three modes
 
 Drift Salvage is the default. To name it explicitly, use `ninja drift-static`, `ninja drift-dynamic` or `ninja drift-hot`. These build the same files as the short targets above. Other games use `ninja <game>-<mode>` and get their own `build/<game>/<mode>/` directory, including hot bindings, libraries and `titan.ready`. Selection happens at build time, not inside a running engine.
 
+Each target builds only the modules reachable from the executable through the `deps` in [configure.py](configure.py). The engine imports game and audio. Drift also needs physics; Dungeon and the headless fixture do not. In hot builds, `titan.ready` lists just those libraries. Leftover libraries from an older build are ignored.
+
 On Wayland, Titan marks both games as `game` before showing the window. Desktops can use this hint to keep touchpad aiming active while movement keys are held. `./configure.py` enables it when `pkg-config`, `wayland-scanner`, the Wayland client development files and `content-type-v1.xml` are available (Ubuntu: `pkg-config libwayland-dev libwayland-bin wayland-protocols`). Check for `Wayland game hint: enabled` and restart the game after rebuilding. `--no-wayland` omits the hint without disabling SDL's Wayland backend. X11 and compositors without this protocol still work.
 
 ## Play Drift Salvage
@@ -121,7 +123,7 @@ Press **F1** while playing a debug build (the default for `hot` and `dynamic`). 
 
 - **FPS** and timings average up to 30 completed frames. **Update** includes fixed steps and recording, **Mix** covers audio refill, **Draw** measures game rendering calls and **Swap** includes waiting for presentation. These are elapsed milliseconds on the main thread, not GPU timings.
 - **Steps** is the current frame's simulation tick count. **Drop** totals time discarded by the 100 ms catch-up cap. **Queue** is audio left before refill. **Empty** counts observations of an empty queue after startup or unmuting, not an exact device underrun count.
-- In `hot` mode the four module numbers are live generations, starting at one. Green means the latest swap succeeded; red means it was rejected. The last reload time excludes compilation. Rejected builds increment **Reject** without advancing any generation.
+- In `hot` mode each loaded module has a generation number starting at one. Only replaced images advance. Green means the latest swap succeeded; red means it was rejected. The last reload time excludes compilation. Rejected builds increment **Reject** without advancing any generation.
 
 F1 never enters game input or recordings. Release builds omit profiling. Restart once when upgrading from a pre-profiler engine or switching between debug and release hot builds.
 
@@ -145,7 +147,7 @@ Open the HTML file locally. Jump to an input change, ignition, gunshot, rock hit
 
 `--play --record FILE` works directly on all three Drift Salvage executables. It records **consumed game controls**, not keystrokes or video. Trace v3 starts with the initial seed and source (`observed` or `replay`). Each step row contains the controls (including new run, advance and the upgrade key), current seed and sector, ship state, phase, rocks (`[x,y,radius,hp]` by slot, optionally followed by `large`, `rich` or `fragment` and remaining fragment grace in seconds) and events. New traces also show the docking target, speed limit, haul, bank, pending selection and installed upgrades. V2 traces replay with the upgrade key idle, applying today's sector layout and extraction rules to the original inputs. V1 recordings still use the original hand-placed field and finish at six cores. `tick` counts completed 120 Hz steps, including idle, pause and restart. Input in row N applied at N−1; events and telemetry are at N. `events` reports both on that clock, in ticks and seconds. With the tuning from `b9c2a11`, the scripted test in [misc/test_replay.py](misc/test_replay.py) releases thrust at 144, bounces at 168 and loses hull at 210. This is a test case, not a player recording.
 
-`run` drives the native simulation headlessly from its normal reset, with only the initial seed and recorded inputs. It uses `build/hot/titan` by default (override with `--exe build/static/titan`) and does not reload during replay. Hot traces mark the live engine, game, physics and audio images at startup and after accepted swaps using device, inode and modification time. These markers don't archive code. A single-build replay cannot reconstruct a sequence of swaps, and different reset conditions, tuning, compilers or floating-point behavior can cause divergence. Keep the observed file as the original outcome. Restart Titan once when upgrading from a pre-shipyard build: the game state and controls changed.
+`run` drives the native simulation headlessly from its normal reset, with only the initial seed and recorded inputs. It uses `build/hot/titan` by default (override with `--exe build/static/titan`) and does not reload during replay. Hot traces identify each live module at startup and after accepted swaps by device, inode and modification time. They use the same module list as the profiler. These markers don't archive code. A single-build replay cannot reconstruct a sequence of swaps, and different reset conditions, tuning, compilers or floating-point behavior can cause divergence. Keep the observed file as the original outcome. Restart Titan once when upgrading from a pre-shipyard build: the game state and controls changed.
 
 ## Optional rebuild on save
 
@@ -167,7 +169,7 @@ The optional game name works with all three forms: `./watch.py drift`, `./watch.
 
 With `./watch.py --run`, skip the manual Ninja commands above. The hot engine checks `build/hot/titan.ready` between ticks and every 100 ms while idle. Ninja replaces that manifest only after the whole hot target links. Titan checks the exact libraries listed there and validates all replacements before switching any of them. A failed build, stale manifest or incompatible candidate leaves the running code and state intact. Fix the issue and rebuild to retry. Changes to the permanent bootstrap require a restart.
 
-With no arguments, all modes accept `tick` or an empty line to advance and `quit`, `q` or EOF to exit. For manual testing, `r physics`, `r game`, `r audio` and `r engine` (`r` alone) still load individual files directly, bypassing the publication check. `reload` also works in place of `r`. `ninja check` exercises both paths in private copies.
+With no arguments, all modes accept `tick` or an empty line to advance and `quit`, `q` or EOF to exit. For manual testing, `r game`, `r audio`, `r engine` (`r` alone) and, in Drift, `r physics` load individual files directly, bypassing the publication check. `reload` also works in place of `r`. `ninja check` exercises both paths in private copies.
 
 ## Instance ownership
 
@@ -207,7 +209,7 @@ ninja check
 
 ## Module APIs
 
-Keep each game's sources and private headers in its own directory, like [Drift](games/drift/) and [Dungeon](games/dungeon/). To add a game, implement [the shared game API](src/game/game.h) and add a `Module` to `GAMES` in [configure.py](configure.py) with `api=GAME_API`, its sources, direct Titan dependencies (`deps`) and system libraries (`libs`). This registers the Ninja targets and watcher name. `ninja check` also builds a [test-only counter](tests/fixture/game.c) in all three modes to check selection and hot manifest isolation. It isn't a playable game.
+Keep each game's sources and private headers in its own directory, like [Drift](games/drift/) and [Dungeon](games/dungeon/). To add a game, implement [the shared game API](src/game/game.h) and add a `Module` to `GAMES` in [configure.py](configure.py) with `api=GAME_API`, its sources, direct Titan dependencies (`deps`) and system libraries (`libs`). This registers the Ninja targets and watcher name. Dependencies are transitive; declare only direct imports. Restart a running hot build after changing its module graph, since the engine cannot reuse a different registry layout. `ninja check` also builds a [test-only counter](tests/fixture/game.c) in all three modes to check selection and hot manifest isolation. It isn't a playable game.
 
 Recording and replay are opt-in. Before opening a recording or emitting replay output, Titan asks the new game for `game_trace_format`: return a positive output version and set the header seed (zero to omit it). Return zero from both `game_trace_format` and `game_replay_step` to reject `--record` and `--replay`, as the fixture does. Restart running hot builds when moving to this API.
 

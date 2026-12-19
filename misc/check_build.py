@@ -19,7 +19,7 @@ def test_image(variant):
     return f"test/{variant}{LIB_SUFFIX}"
 
 
-DEPENDENCIES = {
+DRIFT_DEPENDENCIES = {
     "titan": {library("engine")},
     library("engine"): {library("game"), library("audio")},
     library("game"): {library("physics"), library("audio")},
@@ -28,10 +28,10 @@ DEPENDENCIES = {
 }
 
 
-def check_manifest(directory):
-    # Each publication must describe its own four images, not the other game's.
+def check_manifest(directory, dependencies):
+    # Each publication must describe exactly this game's local images.
     expected = set()
-    for name in DEPENDENCIES.keys() - {"titan"}:
+    for name in dependencies.keys() - {"titan"}:
         info = (directory / name).stat()
         expected.add(f"{name} {info.st_dev} {info.st_ino} {info.st_mtime_ns}")
     if set((directory / "titan.ready").read_text().splitlines()) != expected:
@@ -60,12 +60,12 @@ def linked_modules(path):
 
 def check_baseline(exe, game="drift"):
     mode = exe.parent.name
-    dependencies = DEPENDENCIES.copy()
-    if game in ("fixture", "dungeon") and mode == "dynamic":
+    dependencies = DRIFT_DEPENDENCIES.copy()
+    if game in ("fixture", "dungeon"):
         dependencies[library("game")] = {library("audio")}
         del dependencies[library("physics")]  # no consumer in this graph
     if mode == "hot":
-        check_manifest(exe.parent)
+        check_manifest(exe.parent, dependencies)
     for file in ("titan",) if mode == "static" else dependencies:
         modules = linked_modules(exe.parent / file)
         expected = dependencies[file] if mode == "dynamic" else set()
@@ -82,7 +82,7 @@ def check_reload(hot, dynamic):
     # Publish by rename into a private copy and synchronize on each completed tick.
     with tempfile.TemporaryDirectory(dir=hot.parent) as tmp:
         directory = Path(tmp)
-        for file in DEPENDENCIES:
+        for file in DRIFT_DEPENDENCIES:
             shutil.copy(hot.parent / file, directory)
         with subprocess.Popen([directory / "titan"], cwd="/", stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
@@ -141,10 +141,10 @@ def check_reload(hot, dynamic):
 def check_automatic(hot):
     with tempfile.TemporaryDirectory(dir=hot.parent) as tmp:
         directory = Path(tmp)
-        for file in DEPENDENCIES:
+        for file in DRIFT_DEPENDENCIES:
             shutil.copy(hot.parent / file, directory)
         marker = directory / "titan.ready"
-        libraries = [directory / name for name in DEPENDENCIES if name != "titan"]
+        libraries = [directory / name for name in DRIFT_DEPENDENCIES if name != "titan"]
         publish(marker, libraries)
 
         def link(name, variant=None):
@@ -257,6 +257,13 @@ def check_automatic(hot):
 inspector = "otool" if DARWIN else "readelf"
 if not shutil.which(inspector):
     sys.exit(f"ninja check requires {inspector}")
+
+# Check the graph rather than the filesystem: older builds may have left
+# unused objects, bindings or libraries behind, even after reconfiguration.
+targets = subprocess.check_output(["ninja", "-t", "targets", "all"], text=True)
+for target in targets.splitlines():
+    if target.startswith(("build/dungeon/", "build/fixture/")) and "physics" in target:
+        sys.exit(f"unexpected physics build edge: {target}")
 
 executables = [Path(arg).resolve() for arg in sys.argv[1:]]
 by_mode = {exe.parent.name: exe for exe in executables}

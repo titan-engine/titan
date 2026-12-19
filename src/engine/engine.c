@@ -99,22 +99,18 @@ static void trace_begin(GameTrace *trace, FILE *file, const char *source, int ve
 // Both diagnostics use live images, never the latest files on disk. A new
 // image is pinned before its predecessor closes, so the two fds must differ.
 static void observe_build(EngineState *state, int engine_fd, int accepted) {
-  const struct { const char *name; int fd; } images[] = {
-    {"engine", engine_fd}, {"game", state->modules.game_image.fd},
-    {"physics", state->modules.physics_image.fd}, {"audio", state->modules.audio_image.fd},
-  };
+  LiveImage images[TITAN_MODULE_COUNT];
+  modules_live(&state->modules, engine_fd, images);
 #ifndef NDEBUG
   if (state->window) {
     Profile *p = &state->profile;
-    _Static_assert(sizeof(images)/sizeof(images[0]) == sizeof(p->generation)/sizeof(p->generation[0]),
-                   "Update the profiler's module list");
     if (state->live_engine_fd >= 0) {
       p->reload_ms = profile_ms() - p->started_ms;
       p->attempts++;
       p->rejected = !accepted;
       p->failures += p->rejected;
     }
-    for (size_t i = 0; i < sizeof(images)/sizeof(images[0]); i++) {
+    for (int i = 0; i < TITAN_MODULE_COUNT; i++) {
       if (!p->generation[i] || p->fd[i] != images[i].fd) {
         p->generation[i]++;
         p->fd[i] = images[i].fd;
@@ -129,7 +125,7 @@ static void observe_build(EngineState *state, int engine_fd, int accepted) {
   if (!out || !accepted)
     return;
   fprintf(out, "{\"tick\":%" PRIu64 ",\"build\":{", state->trace.tick);
-  for (size_t i = 0; i < sizeof(images)/sizeof(images[0]); i++) {
+  for (int i = 0; i < TITAN_MODULE_COUNT; i++) {
     struct stat s = {0};
     fstat(images[i].fd, &s);
     struct timespec modified = image_mtime(&s);
@@ -289,9 +285,13 @@ int engine_run(void **root, int engine_fd, int *manifest, int argc, char **argv,
       trace_begin(&state->trace, file, "observed", version, trace_seed);
     }
     *root = state;
-    if (!state->window && isatty(STDIN_FILENO))
-      fprintf(stderr, "Titan | Enter: tick%s | q: quit\n",
-              engine_fd >= 0 ? " | auto reload on | r [engine|game|physics|audio]: retry" : "");
+    if (!state->window && isatty(STDIN_FILENO)) {
+      const char *help = "";
+#ifdef TITAN_HOT
+      help = " | auto reload on | r [" TITAN_RELOAD_TARGETS "]: retry";
+#endif
+      fprintf(stderr, "Titan | Enter: tick%s | q: quit\n", help);
+    }
   }
 
   Profile *profile = NULL;
