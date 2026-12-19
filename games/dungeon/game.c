@@ -91,6 +91,11 @@ static void update(Game *game, const DungeonInput *input, AudioMixer *audio, Gam
       audio_reset(audio);
   } else if (!game->paused || input->room.restart) {
     game->paused = 0;
+#ifndef NDEBUG
+    game->previous_player = game->room.player;
+    for (int i = 0; i < ROOM_ENEMIES; i++)
+      game->previous_enemies[i] = game->room.enemies[i].pos;
+#endif
     events = room_step(&game->room, &input->room);
     if (audio) {
       if (events.restarted)
@@ -169,8 +174,8 @@ int game_replay_step(Game *game, const char *line, float dt, GameTrace *trace) {
   return 1;
 }
 
-GameCursor game_draw(const Game *game, int width, int height, const Vec2 *pointer) {
-  dungeon_draw(&game->room, width, height, game->paused);
+GameCursor game_draw(const Game *game, int width, int height, const Vec2 *pointer, int debug_draw) {
+  dungeon_draw(game, width, height, debug_draw);
   if (!pointer || game->paused || game->room.phase != ROOM_FIGHT)
     return CURSOR_SYSTEM;
   Vec2 target = viewport_world(width, height, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT, *pointer);

@@ -2,6 +2,7 @@
 // painter's order. Only the reliefs need height; the aiming plane stays flat.
 #include "presentation.h"
 #include "src/draw.h"
+#include "src/debug_draw.h"
 
 #define INK    0x0b0c1c
 #define IVORY  0xfff3cf
@@ -195,15 +196,6 @@ static void vault(const Room *room, float time) {
     pillar(room_pillars[i]);
 }
 
-static int on_target_plane(Vec2 p) {
-  if (fabsf(p.x) >= ROOM_X - ROOM_SHOT_RADIUS || fabsf(p.y) >= ROOM_Y - ROOM_SHOT_RADIUS)
-    return 0;
-  for (int i = 0; i < ROOM_PILLARS; i++)
-    if (v2_in_circle(p, room_pillars[i], ROOM_PILLAR_RADIUS + ROOM_SHOT_RADIUS))
-      return 0;
-  return 1;
-}
-
 // The three locked directions match volley() in room.c. Trace dashes in
 // shot-radius increments so the warning stops at cover.
 static void warning(const RoomEnemy *e) {
@@ -218,7 +210,7 @@ static void warning(const RoomEnemy *e) {
     glBegin(GL_QUADS);
     for (int k = 6; k*ROOM_SHOT_RADIUS < 2*(ROOM_X+ROOM_Y); k++) {
       float d = k*ROOM_SHOT_RADIUS;
-      if (!on_target_plane(v2_add_scaled(e->pos, dir, d)))
+      if (room_shot_blocked(v2_add_scaled(e->pos, dir, d)))
         break;
       if (k%4 < 2)
         draw_quad(d, -0.022f, ROOM_SHOT_RADIUS, 0.044f);
@@ -289,7 +281,7 @@ static void player(const Room *room, float time) {
   if (room->phase == ROOM_FIGHT) {
     for (int i = 0; i < 4; i++) {
       float d = 1.10f + i*0.30f;
-      if (!on_target_plane(v2_add_scaled(room->player, room->aim, d)))
+      if (room_shot_blocked(v2_add_scaled(room->player, room->aim, d)))
         break;
       if (i < 3) {
         diamond(d, 0, 0.055f, 0.042f, ICE);
@@ -367,7 +359,41 @@ static void hud(const Room *room, int paused) {
   draw_text_centered(0, -0.53f, 0.068f, IVORY, paused ? "ESC/P RESUME   R RETRY" : "R RETRY");
 }
 
-void dungeon_draw(const Room *room, int width, int height, int paused) {
+#ifndef NDEBUG
+static void debug_room(const Game *game) {
+  const Room *r = &game->room;
+  debug_begin();
+  debug_box(-ROOM_X, -ROOM_Y, ROOM_X, ROOM_Y, DEBUG_BODY);
+  unsigned exit_color = r->phase == ROOM_CLEAR || r->phase == ROOM_WON ? DEBUG_ZONE : DEBUG_HOSTILE;
+  debug_line(v2(-ROOM_EXIT_X, ROOM_EXIT_Y), v2(ROOM_EXIT_X, ROOM_EXIT_Y), exit_color);
+  for (int i = 0; i < ROOM_PILLARS; i++)
+    debug_circle(room_pillars[i], ROOM_PILLAR_RADIUS, DEBUG_BODY);
+  for (int i = 0; i < ROOM_ENEMIES; i++) {
+    const RoomEnemy *e = &r->enemies[i];
+    if (!e->hp)
+      continue;
+    Vec2 target = e->kind == ROOM_HOUND ? r->player : room_sentry_target(r, e);
+    debug_arrow(e->pos, target, DEBUG_TARGET);
+    debug_circle(e->pos, ROOM_ENEMY_RADIUS, DEBUG_BODY);
+    if (r->tick)
+      debug_velocity(e->pos, v2_scale(v2_sub(e->pos, game->previous_enemies[i]), ROOM_HZ));
+  }
+  debug_circle(r->player, ROOM_PLAYER_RADIUS, DEBUG_BODY);
+  if (r->tick)
+    debug_velocity(r->player, v2_scale(v2_sub(r->player, game->previous_player), ROOM_HZ));
+  for (int i = 0; i < ROOM_SHOTS; i++) {
+    const RoomShot *s = &r->shots[i];
+    if (s->life) {
+      debug_circle(s->pos, ROOM_SHOT_RADIUS, DEBUG_BODY);
+      debug_arrow(s->pos, room_shot_path(r, *s), s->hostile ? DEBUG_HOSTILE : DEBUG_PATH);
+    }
+  }
+  debug_end();
+}
+#endif
+
+void dungeon_draw(const Game *game, int width, int height, int debug_draw) {
+  const Room *room = &game->room;
   if (!draw_ortho(width, height, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT, -4, 4))
     return;
   glClearColor(0.033f, 0.030f, 0.078f, 1);
@@ -398,5 +424,11 @@ void dungeon_draw(const Room *room, int width, int height, int paused) {
   for (int i = 0; i < ROOM_SHOTS; i++)
     if (room->shots[i].life)
       shot(&room->shots[i]);
-  hud(room, paused);
+#ifndef NDEBUG
+  if (debug_draw)
+    debug_room(game);
+#else
+  (void)debug_draw;
+#endif
+  hud(room, game->paused);
 }

@@ -8,6 +8,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "debug_geometry.h"
+
 #define NEXT(fn) ((__typeof__(&fn))dlsym(RTLD_NEXT, #fn))
 
 static SDL_AudioDeviceID output;
@@ -82,6 +84,13 @@ void SDL_GL_SwapWindow(SDL_Window *window) {
   SDL_GL_GetDrawableSize(window, &dw, &dh);
   float scale = viewport_scale(dw, dh, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT);
   check(w > 0 && h > 0 && scale >= 1, "invalid window or drawable size");
+  if (frame != 3) // The pause HUD dims the world, including the debug lines.
+    check_geometry(window, frame, 1, 44, DUNGEON_VIEW_WIDTH, DUNGEON_VIEW_HEIGHT,
+                   -4.5f - ROOM_PILLAR_RADIUS, 0x64ff83);
+  GLfloat line_width;
+  glGetFloatv(GL_LINE_WIDTH, &line_width);
+  check(line_width == 1 && glIsEnabled(GL_BLEND) && glIsEnabled(GL_COLOR_MATERIAL) &&
+        !glIsEnabled(GL_DEPTH_TEST) && !glIsEnabled(GL_LIGHTING), "leaked debug GL state");
   // Check for the cyan ring around the current pointer, not the player.
   int side = (int)scale;
   unsigned char pixels[side*side*4];

@@ -30,7 +30,8 @@ TITAN_API void game_update_live(Game *game, const TitanInput *input, float dt, A
 // Latest drawable pixel position (top left), or NULL outside the focused window.
 // Return CURSOR_DRAWN only when the game drew its own pointer this frame.
 typedef enum { CURSOR_SYSTEM, CURSOR_DRAWN } GameCursor;
-TITAN_API GameCursor game_draw(const Game *game, int width, int height, const Vec2 *pointer);
+// debug_draw requests world geometry for this frame only (always zero in release).
+TITAN_API GameCursor game_draw(const Game *game, int width, int height, const Vec2 *pointer, int debug_draw);
 
 // Called before the first step. Return a positive output version and set *seed
 // (zero omits it from the header), or return zero to disable both modes.

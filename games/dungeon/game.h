@@ -10,6 +10,10 @@ struct Game {
   Room room;
   uint64_t ticks; // Headless counter, independent of the playable room.
   int paused, wait_for_release;
+#ifndef NDEBUG
+  // Positions before the last room step, not the last rendered frame.
+  Vec2 previous_player, previous_enemies[ROOM_ENEMIES];
+#endif
 };
 
 #endif

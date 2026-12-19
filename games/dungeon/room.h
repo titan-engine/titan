@@ -12,6 +12,8 @@
 #define ROOM_PLAYER_RADIUS 0.42f
 #define ROOM_ENEMY_RADIUS 0.48f
 #define ROOM_SHOT_RADIUS 0.12f
+#define ROOM_EXIT_X (ROOM_DOOR_X - ROOM_PLAYER_RADIUS)
+#define ROOM_EXIT_Y (ROOM_Y - ROOM_PLAYER_RADIUS)
 
 enum {
   ROOM_HZ = 120, ROOM_HEALTH = 4, ROOM_PILLARS = 2, ROOM_ENEMIES = 6, ROOM_SHOTS = 40,
@@ -55,6 +57,11 @@ typedef struct {
   int fired, hurt, opened, won, lost, restarted;
 } RoomEvents;
 
+int room_shot_blocked(Vec2 pos);
+#ifndef NDEBUG
+Vec2 room_shot_path(const Room *room, RoomShot shot);
+Vec2 room_sentry_target(const Room *room, const RoomEnemy *sentry);
+#endif
 void room_start(Room *room);
 RoomEvents room_step(Room *room, const RoomInput *input); // Exactly 1/ROOM_HZ second.
 

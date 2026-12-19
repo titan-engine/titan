@@ -217,7 +217,33 @@ static int check_playback(void) {
   return 0;
 }
 
+#ifndef NDEBUG
+static int check_shot_path(void) {
+  Room r;
+  room_start(&r);
+  RoomShot shot = {.velocity={ROOM_HZ/8, 0}, .life=ROOM_HZ};
+  Vec2 cover = room_shot_path(&r, shot);
+  CHECK(room_shot_blocked(cover) && cover.x < room_pillars[1].x);
+  CHECK(!room_shot_blocked(v2(cover.x - 0.125f, 0)));
+  shot.life = 2;
+  CHECK(room_shot_path(&r, shot).x == 0.25f);
+  RoomEnemy *sentry = &r.enemies[4];
+  sentry->aim = v2(1, 0);
+  sentry->cooldown = 1;
+  Vec2 locked = room_sentry_target(&r, sentry);
+  CHECK(locked.y == sentry->pos.y && room_shot_blocked(locked));
+  r.player = v2(0, sentry->pos.y);
+  Vec2 hit = room_sentry_target(&r, sentry);
+  CHECK(hit.x < 0 && v2_in_circle(hit, r.player, ROOM_PLAYER_RADIUS + ROOM_SHOT_RADIUS));
+  return 0;
+}
+#endif
+
 int main(void) {
+#ifndef NDEBUG
+  if (check_shot_path())
+    return 1;
+#endif
   if (check_controls() || check_cover() || check_spacing() || check_sentry() ||
       check_door() || check_retry() || check_playback())
     return 1;

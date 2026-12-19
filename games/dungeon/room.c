@@ -70,16 +70,20 @@ static void chase(Room *r, RoomEnemy *hound) {
   hound->pos = constrain(pos, ROOM_ENEMY_RADIUS);
 }
 
+static RoomShot make_shot(Vec2 pos, Vec2 dir, int hostile) {
+  return (RoomShot){
+    .pos = pos, .velocity = v2_scale(dir, hostile ? 6.5f : 20.0f),
+    .life = (hostile ? 5 : 2) * ROOM_HZ, .hostile = hostile,
+  };
+}
+
 static void shoot(Room *r, Vec2 pos, Vec2 dir, int hostile) {
   // At most 16 player shots (two seconds) and three volleys per sentry
   // (five seconds) can coexist, even before accounting for wall impacts.
   for (int i = 0; i < ROOM_SHOTS; i++) {
     if (r->shots[i].life)
       continue;
-    r->shots[i] = (RoomShot){
-      .pos = pos, .velocity = v2_scale(dir, hostile ? 6.5f : 20.0f),
-      .life = (hostile ? 5 : 2) * ROOM_HZ, .hostile = hostile,
-    };
+    r->shots[i] = make_shot(pos, dir, hostile);
     return;
   }
 }
@@ -92,7 +96,7 @@ static void hurt(Room *r, RoomEvents *e) {
   }
 }
 
-static int blocked(Vec2 pos) {
+int room_shot_blocked(Vec2 pos) {
   if (fabsf(pos.x) >= ROOM_X - ROOM_SHOT_RADIUS || fabsf(pos.y) >= ROOM_Y - ROOM_SHOT_RADIUS)
     return 1;
   for (int i = 0; i < ROOM_PILLARS; i++)
@@ -101,33 +105,59 @@ static int blocked(Vec2 pos) {
   return 0;
 }
 
+// Return the hit enemy slot (zero for a player hit), or -1 for no actor.
+// Even the fastest bolt travels less than its diameter each tick.
+static int move_shot(const Room *r, RoomShot *s) {
+  s->pos = v2_add_scaled(s->pos, s->velocity, 1.0f / ROOM_HZ);
+  s->life--;
+  if (room_shot_blocked(s->pos)) {
+    s->life = 0;
+  } else if (s->hostile) {
+    if (v2_in_circle(s->pos, r->player, ROOM_PLAYER_RADIUS + ROOM_SHOT_RADIUS)) {
+      s->life = 0;
+      return 0;
+    }
+  } else {
+    for (int j = 0; j < ROOM_ENEMIES; j++) {
+      const RoomEnemy *enemy = &r->enemies[j];
+      if (enemy->hp && v2_in_circle(s->pos, enemy->pos, ROOM_ENEMY_RADIUS + ROOM_SHOT_RADIUS)) {
+        s->life = 0;
+        return j;
+      }
+    }
+  }
+  return -1;
+}
+
+#ifndef NDEBUG
+Vec2 room_shot_path(const Room *r, RoomShot shot) {
+  while (shot.life > 0)
+    move_shot(r, &shot);
+  return shot.pos;
+}
+
+Vec2 room_sentry_target(const Room *r, const RoomEnemy *sentry) {
+  // Center bolt uses the stored aim, including during locked windup.
+  return room_shot_path(r, make_shot(sentry->pos, unit(sentry->aim), 1));
+}
+#endif
+
 static void advance_shots(Room *r, RoomEvents *e, int hostile) {
   for (int i = 0; i < ROOM_SHOTS; i++) {
     RoomShot *s = &r->shots[i];
     if (!s->life || s->hostile != hostile)
       continue;
-    // Even the fastest bolt travels less than its diameter each tick.
-    s->pos = v2_add_scaled(s->pos, s->velocity, 1.0f / ROOM_HZ);
-    s->life--;
-    if (blocked(s->pos)) {
-      s->life = 0;
-    } else if (hostile) {
-      if (v2_in_circle(s->pos, r->player, ROOM_PLAYER_RADIUS + ROOM_SHOT_RADIUS)) {
-        hurt(r, e);
-        s->life = 0;
-      }
+    int hit = move_shot(r, s);
+    if (hit < 0)
+      continue;
+    if (hostile) {
+      hurt(r, e);
     } else {
-      for (int j = 0; j < ROOM_ENEMIES; j++) {
-        RoomEnemy *enemy = &r->enemies[j];
-        if (!enemy->hp || !v2_in_circle(s->pos, enemy->pos, ROOM_ENEMY_RADIUS + ROOM_SHOT_RADIUS))
-          continue;
-        e->hits |= 1u << j;
-        enemy->flash = 10;
-        if (--enemy->hp == 0)
-          e->kills |= 1u << j;
-        s->life = 0;
-        break;
-      }
+      RoomEnemy *enemy = &r->enemies[hit];
+      e->hits |= 1u << hit;
+      enemy->flash = 10;
+      if (--enemy->hp == 0)
+        e->kills |= 1u << hit;
     }
   }
 }
@@ -181,8 +211,7 @@ RoomEvents room_step(Room *r, const RoomInput *input) {
     r->aim = unit(input->aim);
 
   if (r->phase == ROOM_CLEAR) {
-    if (move.y > 0 && r->player.y >= ROOM_Y - ROOM_PLAYER_RADIUS &&
-        fabsf(r->player.x) <= ROOM_DOOR_X - ROOM_PLAYER_RADIUS) {
+    if (move.y > 0 && r->player.y >= ROOM_EXIT_Y && fabsf(r->player.x) <= ROOM_EXIT_X) {
       r->phase = ROOM_WON;
       e.won = 1;
     }

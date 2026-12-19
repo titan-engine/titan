@@ -71,6 +71,7 @@ Each launch picks a new run seed, shown below the sector number. To play the sam
 | Enter | Launch the next sector and buy the selected upgrade, if any |
 | M | Mute / unmute |
 | F1 | Toggle the engine profiler (debug builds) |
+| F2 | Toggle world-space debug geometry (debug builds) |
 | Q | Quit |
 
 Let go of thrust to coast. The ship keeps drifting even as you turn; releasing the turn key fires counter-thrusters to steady the nose. Hold **S** to brake in the direction opposite your drift, regardless of where you're aiming. Braking takes priority over thrust.
@@ -114,6 +115,18 @@ Record a room in any build, then replay headlessly from the fixed layout:
 ```
 
 Dungeon v1 uses trace **1001**, without a seed. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
+
+## World-space debug drawing
+
+Press **F2** in either debug game (`hot` and `dynamic` by default). The overlay starts off, toggles independently of F1 and stays on through compatible reloads. It uses the game's camera, under the HUD and crosshair.
+
+- **Green** outlines the playfield and collision shapes. Drift shots are points, not circles. Orange fragments are still in their grace period.
+- **Cyan** arrows show half a second at the current velocity. Ember Vault uses the last tick's actual movement after wall, pillar and enemy contacts.
+- **White** and **orange** arrows trace friendly and hostile shots at 120 Hz until impact, the boundary or expiry. They use current target positions, not predictions of future movement.
+- **Pink** arrows show hound targets and sentry center shots, including locked aim and cover.
+- **Yellow** marks loose cores, pickup and tractor ranges (including the upgrade), the carrier shield and docking circle. Ember Vault's north exit line shows where the player's center must reach while moving north. Locked exits and docking pads are orange.
+
+F2 never enters simulation input or recordings. Release builds omit the toggle and debug drawing. Restart hot games once when upgrading to the new `game_draw` signature.
 
 ## Engine profiler
 

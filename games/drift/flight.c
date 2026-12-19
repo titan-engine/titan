@@ -194,7 +194,7 @@ static void collect(Flight *f, Rock *rock, float dt) {
   Body2D *core = &rock->body;
   Vec2 pull = v2_sub(body_pos(&f->ship), body_pos(core));
   float d2 = v2_len_sq(pull);
-  if (d2 < 0.8f * 0.8f) {
+  if (d2 < PICKUP_RADIUS * PICKUP_RADIUS) {
     rock->hp = -1;
     f->cargo++;
     if (rock->kind == RICH) {
@@ -226,13 +226,40 @@ static void fracture(Flight *f, const Rock *rock) {
   }
 }
 
+static void move_shot(Particle *p, float dt) {
+  move_particle(p, dt);
+  if (fabsf(p->x) > FIELD_X || fabsf(p->y) > FIELD_Y)
+    p->life = 0;
+}
+
+static int shot_hits(const Particle *p, const Body2D *b) {
+  return v2_in_circle(v2(p->x, p->y), body_pos(b), b->radius);
+}
+
+#ifndef NDEBUG
+// Trace a copy against the current snapshot, not a second simulation.
+Vec2 flight_shot_path(const Flight *f, Particle shot) {
+  Vec2 end = v2(shot.x, shot.y);
+  while (shot.life > 0) {
+    move_shot(&shot, 1.0f / GAME_HZ);
+    if (shot.life <= 0)
+      break;
+    end = v2(shot.x, shot.y);
+    for (int i = 0; i < f->rock_count; i++)
+      if (f->rocks[i].hp > 0 && shot_hits(&shot, &f->rocks[i].body))
+        return end;
+  }
+  return end;
+}
+#endif
+
 static void hit_rock(Flight *f, Rock *rock) {
   Body2D *b = &rock->body;
   for (int i = 0; i < SHOTS; i++) {
     Particle *p = &f->shots[i];
     if (p->life <= 0)
       continue;
-    if (!v2_in_circle(v2(p->x, p->y), body_pos(b), b->radius))
+    if (!shot_hits(p, b))
       continue;
     p->life = 0;
     rock->flash = 0.1f;
@@ -331,9 +358,7 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
     Particle *p = &f->shots[i];
     if (p->life <= 0)
       continue;
-    move_particle(p, dt);
-    if (fabsf(p->x) > FIELD_X || fabsf(p->y) > FIELD_Y)
-      p->life = 0;
+    move_shot(p, dt);
   }
   // Appended fragments start moving on the next step, regardless of slot.
   int count = f->rock_count;
