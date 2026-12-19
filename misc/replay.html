@@ -26,7 +26,7 @@ const colors = ['#76dfd4', '#ffb17a'];
 const slider = document.querySelector('input'), jump = document.querySelector('#jump');
 const ctx = document.querySelector('canvas').getContext('2d');
 const hz = runs[0].hz;
-const upgrades = ['hull','tractor','cannon','jets'];
+const upgrades = ['hull','tractor','cannon','jets','shields','tractor pulse','afterburner'];
 slider.max = runs[0].steps.length;
 function label(e) {
   if (e.kind === 'input') return Object.entries(e.changes).map(([k,v]) => `${k}=${v}`).join(' ');
@@ -95,11 +95,14 @@ function draw(run, i, tick) {
   const f = n => n.toFixed(2);
   const line = document.createElement('div'); line.style.color = color;
   const field = s.seed ? `seed ${s.seed} · sector ${s.sector}` : 'classic';
-  line.textContent = `${i?'B':'A'} · ${run.name} (${run.source}, ${run.mode}) · ${field} · ${s.phase} · hull ${s.hull} · cargo ${s.cargo} · shield ${f(s.shield)}s\n` +
+  line.textContent = `${i?'B':'A'} · ${run.name} (${run.source}, ${run.mode}) · ${field} · ${s.phase} · hull ${s.hull} · cargo ${s.cargo} · hit grace ${f(s.shield)}s\n` +
     `    xy ${f(s.x)}, ${f(s.y)} · velocity ${f(s.vx)}, ${f(s.vy)} · speed ${f(v)} · thrust ${f(s.thrust)} · yaw ${f(s.yaw_rate)} rad/s`;
   if (s.dock) line.textContent += `\n    bay ${s.dock.open?'open':'locked'} · max speed ${f(s.dock.speed_limit)} · haul ${s.haul} · bank ${s.bank}`;
   if (s.upgrades) line.textContent += ` · installed ${upgrades.filter((_,idx)=>s.upgrades & (1<<idx)).join(', ')}`;
   if (s.selected) line.textContent += ` · selected ${upgrades[s.selected-1]}`;
+  if (s.upgrades & 16) line.textContent += ` · shields ${f(s.shield_cd/hz)}s`;
+  if (s.upgrades & 32) line.textContent += ` · pulse ${f(s.pulse_cd/hz)}s`;
+  if (s.upgrades & 64) line.textContent += ` · boost ${f(s.boost_cd/hz)}s${s.boost_ticks?' active':''}`;
   document.querySelector('#info').append(line);
 }
 function show(t) {

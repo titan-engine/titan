@@ -14,12 +14,15 @@ SEEDED_FIELDS = FIELDS + ("new_run", "advance")
 DUNGEON = 1001
 TRACE_FIELDS = {
     1: FIELDS, 2: SEEDED_FIELDS, 3: SEEDED_FIELDS + ("upgrade",),
+    8: SEEDED_FIELDS + ("upgrade", "pulse", "boost"),
     DUNGEON: ("move_x", "move_y", "fire", "pause", "restart", "focus_lost", "aim_x", "aim_y"),
 }
 CHOICES = {"turn": (-1, 0, 1), "upgrade": (0, 1, 2, 3, 4), "move_x": (-1, 0, 1), "move_y": (-1, 0, 1)}
 
 
-def valid_control(key, value):
+def valid_control(key, value, version):
+    if key == "upgrade" and version == 8:
+        return type(value) is int and 0 <= value <= 7
     if key in ("aim_x", "aim_y"):
         # Match the native world-space range; reject booleans, NaN and infinity.
         return type(value) in (float, int) and (value == 0 or 2**-126 <= abs(value) <= 2**36)
@@ -30,11 +33,11 @@ def records(path):
     with path.open() as file:
         header = json.loads(file.readline())
         if type(header.get("trace")) is not int or header["trace"] not in TRACE_FIELDS or header.get("hz") != 120:
-            raise ValueError(f"{path}: expected Drift v1–3 or Dungeon 1001 at 120 Hz")
+            raise ValueError(f"{path}: expected Drift v1–3, v8 or Dungeon 1001 at 120 Hz")
         dungeon = header["trace"] == DUNGEON
         if dungeon and "seed" in header:
             raise ValueError(f"{path}: Dungeon traces have no seed")
-        seeded = header["trace"] in (2, 3)
+        seeded = header["trace"] in (2, 3, 8)
         if seeded and (type(header.get("seed")) is not int or not 1 <= header["seed"] <= 0xffffffff):
             raise ValueError(f"{path}: invalid run seed")
         fields = set(TRACE_FIELDS[header["trace"]])
@@ -51,7 +54,7 @@ def records(path):
                 tick += 1
                 keys = row["input"]
                 if not isinstance(keys, dict) or keys.keys() != fields or not all(
-                        valid_control(k, v) for k, v in keys.items()):
+                        valid_control(k, v, header["trace"]) for k, v in keys.items()):
                     raise ValueError(f"{path}: invalid input at step {tick}")
             if row["tick"] != tick or (dungeon and type(row["tick"]) is not int):
                 raise ValueError(f"{path}: expected tick {tick}, got {row['tick']}")
@@ -87,7 +90,7 @@ def run(args, header, rows):
     default = ROOT / ("build/dungeon/hot/titan" if dungeon else "build/hot/titan")
     command = [args.exe or default, "--replay"]
     fields = TRACE_FIELDS[header["trace"]]
-    if header["trace"] in (2, 3):
+    if header["trace"] in (2, 3, 8):
         command += ["--seed", str(header["seed"])]
 
     def encode(keys):
@@ -115,10 +118,11 @@ def view(args):
     runs = [timeline(args.trace)]
     if args.compare:
         runs.append(timeline(args.compare))
-        # A v2 source replayed on a v3 build has an explicit idle upgrade key.
+        # Replays of older versions explicitly record the missing controls as idle.
+        idle = {"upgrade": 0, "pulse": 0, "boost": 0}
         first, second = (run["steps"] for run in runs)
         if len(first) != len(second) or any(
-                {"upgrade": 0, **a["input"]} != {"upgrade": 0, **b["input"]}
+                {**idle, **a["input"]} != {**idle, **b["input"]}
                 for a, b in zip(first, second)):
             raise ValueError("cannot overlay runs with different inputs or lengths")
     template = (ROOT / "misc/replay.html").read_text()

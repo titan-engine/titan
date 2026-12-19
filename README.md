@@ -67,7 +67,9 @@ Each launch picks a new run seed, shown below the sector number. To play the sam
 | Esc or P | Pause / resume |
 | R | Retry this sector with its original layout |
 | N | New seed, back to sector one |
-| 1–4 | Select a shipyard upgrade after docking, or press again to deselect |
+| 1–7 (or keypad) | Select a shipyard upgrade after docking, or press again to deselect |
+| E | Trigger a fitted tractor pulse |
+| Shift | Fire a fitted afterburner; brake to cut it short |
 | Enter | Launch the next sector and buy the selected upgrade, if any |
 | M | Mute / unmute |
 | F1 | Toggle the engine profiler (debug builds) |
@@ -87,6 +89,11 @@ After docking in sectors 1–4, wait for the clamps to close to see the shipyard
 | 2 | Improved tractor | 600 | Pull cores from 4.3 units away instead of 3.6 |
 | 3 | Rapid cannon | 850 | 20% shorter firing cooldown |
 | 4 | Maneuvering jets | 600 | 20% stronger braking |
+| 5 | Shields | 1,100 | Automatically absorb one hit every 10 seconds. You still bounce. |
+| 6 | Tractor pulse | 800 | Press **E** to reach loose cores within 7.5 units for 0.75 seconds. Recharges in 5 seconds. |
+| 7 | Afterburner | 600 | Tap **Shift** for a half-second forward burst, even from rest. Recharges in 3 seconds. |
+
+A blue ring means your shield is ready. A block flashes blue instead of red and grants normal hit protection. The violet pulse temporarily replaces either tractor range; you still have to bring a core aboard to earn points. Orange exhaust marks a boost. **S** overrides Shift but doesn't refund a burst. The bottom strip shows active systems and time until their next use. Recharge begins on activation, stops during pause and resets on launch or retry.
 
 Each part can be bought once per run. **R** restores the bank and equipment you started this sector with, discarding any pending purchase. **N** starts a fresh run without upgrades.
 
@@ -143,9 +150,9 @@ ninja hot
 
 Open the HTML file locally. Jump to an input change, ignition, gunshot, rock hit or destruction, fracture, wall bounce, ship/rock contact, hull loss, pickup, mineral bonus, bay opening, fast approach, docking, upgrade purchase or build change. Scrub or step one tick at a time. Solid and dashed trails show the second before and after the selected tick. The two colors compare runs with identical inputs. No server, network or Python packages required. Use new output paths; the tools refuse to overwrite files. Short captures work best (roughly 5 MB/minute per run; the HTML loads all steps).
 
-`--play --record FILE` works directly on all three Drift Salvage executables. It records **consumed game controls**, not keystrokes or video. Trace v3 starts with the initial seed and source (`observed` or `replay`). Each step row contains the controls (including new run, advance and the upgrade key), current seed and sector, ship state, phase, rocks (`[x,y,radius,hp]` by slot, optionally followed by `large`, `rich` or `fragment` and remaining fragment grace in seconds) and events. New traces also show the docking target, speed limit, haul, bank, pending selection and installed upgrades. V2 traces replay with the upgrade key idle, applying today's sector layout and extraction rules to the original inputs. V1 recordings still use the original hand-placed field and finish at six cores. `tick` counts completed 120 Hz steps, including idle, pause and restart. Input in row N applied at N−1; events and telemetry are at N. `events` reports both on that clock, in ticks and seconds. With the tuning from `b9c2a11`, the scripted test in [misc/test_replay.py](misc/test_replay.py) releases thrust at 144, bounces at 168 and loses hull at 210. This is a test case, not a player recording.
+`--play --record FILE` works directly on all three Drift Salvage executables. It records **consumed game controls**, not keystrokes or video. Trace v8 starts with the initial seed and source (`observed` or `replay`). Each step row contains the controls (including new run, advance and the upgrade key), current seed and sector, ship state, phase, rocks (`[x,y,radius,hp]` by slot, optionally followed by `large`, `rich` or `fragment` and remaining fragment grace in seconds) and events. V8 adds `pulse` and `boost` press edges, upgrade IDs 5–7, `shield_cd`, `pulse_cd`, `boost_cd` and `boost_ticks` (remaining simulation ticks), and `shield_block`, `tractor_pulse` and `afterburner` events. `shield` remains post-contact grace in seconds, not the fitted shield's recharge. V3 traces replay with the new buttons idle, and V2 also leaves the upgrade key idle. Both use today's sector layout and extraction rules. V1 recordings still use the original hand-placed field and finish at six cores. `tick` counts completed 120 Hz steps, including idle, pause and restart. Input in row N applied at N−1; events and telemetry are at N. `events` reports both on that clock, in ticks and seconds. With the tuning from `b9c2a11`, the scripted test in [misc/test_replay.py](misc/test_replay.py) releases thrust at 144, bounces at 168 and loses hull at 210. This is a test case, not a player recording.
 
-`run` drives the native simulation headlessly from its normal reset, with only the initial seed and recorded inputs. It uses `build/hot/titan` by default (override with `--exe build/static/titan`) and does not reload during replay. Hot traces mark the live engine, game, physics and audio images at startup and after accepted swaps using device, inode and modification time. These markers don't archive code. A single-build replay cannot reconstruct a sequence of swaps, and different reset conditions, tuning, compilers or floating-point behavior can cause divergence. Keep the observed file as the original outcome. Restart Titan once when upgrading from a pre-shipyard build: the game state and controls changed.
+`run` drives the native simulation headlessly from its normal reset, with only the initial seed and recorded inputs. It uses `build/hot/titan` by default (override with `--exe build/static/titan`) and does not reload during replay. Hot traces mark the live engine, game, physics and audio images at startup and after accepted swaps using device, inode and modification time. These markers don't archive code. A single-build replay cannot reconstruct a sequence of swaps, and different reset conditions, tuning, compilers or floating-point behavior can cause divergence. Keep the observed file as the original outcome. Restart Titan once when upgrading to the expanded shipyard: the game state and controls changed.
 
 ## Optional rebuild on save
 

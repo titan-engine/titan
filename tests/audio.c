@@ -124,6 +124,15 @@ int main(void) {
   flight_sound(m, &f, (FlightEvents){0});
   CHECK(energy(m) > 0);
 
+  // Equipment cues are audible even without a running engine or gunfire.
+  const FlightEvents cues[] = {{.pulsed=1}, {.boosted=1}, {.blocked=1}};
+  f.yaw_jet = 0;
+  for (int i = 0; i < 3; i++) {
+    audio_reset(m);
+    flight_sound(m, &f, cues[i]);
+    CHECK(energy(m) > 0);
+  }
+
   Game *game = game_create(&allocator, 42);
   CHECK(game);
   const float dt = 1.0f/GAME_HZ;

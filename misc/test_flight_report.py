@@ -58,6 +58,7 @@ class FlightReportTests(unittest.TestCase):
                                              text=True, timeout=5)
             self.assertEqual(output.split()[-1], "hull+cannon")
         self.assertEqual(flight_report.upgrades(10), "tractor+brakes")
+        self.assertEqual(flight_report.upgrades(112), "shields+pulse+afterburner")
         self.assertEqual(flight_report.upgrades(0), "none")
 
     def test_cli_sources_timing_and_validation(self):

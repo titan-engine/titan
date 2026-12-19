@@ -280,7 +280,7 @@ static int check_upgrades(void) {
   steps(&f, (GameInput){.upgrade=ARMOR}, 1);
   steps(&f, (GameInput){.restart=1}, 1);
   CHECK(f.hull == HULL && !f.selected && !flight_score(&f) && installed(&f, TRACTOR));
-  for (int id = ARMOR; id < UPGRADE_COUNT; id++) {
+  for (int id = ARMOR; id <= JETS; id++) {
     if (id == TRACTOR)
       continue;
     f.phase = RECOVERED;
@@ -312,6 +312,93 @@ static int check_upgrades(void) {
   f.ship.vx = 5;
   steps(&f, (GameInput){.brake=1, .fire=1}, 16);
   CHECK(f.ship.vx > 0 && f.shots[1].life == 0);
+  return 0;
+}
+
+static int check_equipment(void) {
+  Flight f;
+  flight_start(&f, 86, 1);
+  const float dt = 1.0f / GAME_HZ;
+  const GameInput both = {.pulse=1, .boost=1};
+  FlightEvents e = flight_update(&f, &both, dt);
+  CHECK(f.phase == READY && !e.pulsed && !e.boosted);
+  for (int id = SHIELDS; id < UPGRADE_COUNT; id++) {
+    f.phase = RECOVERED;
+    f.dock_time = DOCK_RESULTS;
+    f.cargo = QUOTA + 2;
+    int bank = flight_score(&f);
+    steps(&f, (GameInput){.upgrade=id}, 1);
+    CHECK(f.selected == id && flight_score(&f) == bank && !installed(&f, id));
+    e = flight_update(&f, &(GameInput){.advance=1}, dt);
+    CHECK(e.purchased == id && installed(&f, id) && flight_score(&f) == bank-upgrade_price(id));
+  }
+  CHECK(f.sector == 4 && f.upgrades == 112 && flight_score(&f) == 800);
+  steps(&f, (GameInput){.boost=1, .brake=1}, 1);
+  CHECK(f.phase == READY && !f.boost_cd);
+  f.rock_count = 0;
+  e = flight_update(&f, &both, dt);
+  CHECK(e.boosted && e.pulsed && f.phase == FLYING && f.boost_ticks == BOOST_DURATION);
+  steps(&f, (GameInput){.pause=1}, 1);
+  steps(&f, both, GAME_HZ);
+  CHECK(f.phase == PAUSED && f.pulse_cd == PULSE_RECHARGE && f.boost_cd == BOOST_RECHARGE);
+  steps(&f, (GameInput){.pause=1}, 1);
+  steps(&f, (GameInput){0}, BOOST_DURATION-2);
+  CHECK(f.ship.vy > 10 && f.boost_ticks == 1);
+  e = flight_update(&f, &both, dt);
+  CHECK(!e.boosted && !e.pulsed && !f.boost_ticks && pulse_active(&f));
+  steps(&f, (GameInput){.brake=1}, BOOST_RECHARGE-BOOST_DURATION-1);
+  CHECK(!pulse_active(&f) && !f.ship.vy && f.boost_cd == 1);
+  e = flight_update(&f, &both, dt);
+  CHECK(e.boosted && !e.pulsed);
+  steps(&f, (GameInput){.brake=1}, 1);
+  CHECK(!f.boost_ticks && !f.thrust && f.boost_cd == BOOST_RECHARGE-1);
+  steps(&f, (GameInput){.restart=1}, 1);
+  CHECK(f.upgrades == 112 && flight_score(&f) == 800 && !f.boost_cd && !f.pulse_cd);
+
+  // A pulse only extends normal collection: no remote points or solid rock pulls.
+  f.rock_count = 3;
+  f.rocks[0] = (Rock){.body={6,-1,0,0,0.26f}, .kind=RICH};
+  f.rocks[1] = (Rock){.body={-PULSE_RANGE,-1,0,0,0.26f}};
+  f.rocks[2] = (Rock){.body={0,4,0,0,1}, .hp=1};
+  steps(&f, (GameInput){.turn=1}, 1);
+  CHECK(f.rocks[0].body.vx == 0);
+  e = flight_update(&f, &(GameInput){.pulse=1}, dt);
+  CHECK(e.pulsed && f.rocks[0].body.vx < 0 && !f.cargo);
+  CHECK(!f.rocks[1].body.vx && !f.rocks[2].body.vy);
+  steps(&f, (GameInput){0}, PULSE_DURATION);
+  CHECK(!pulse_active(&f) && f.cargo == 1 && flight_haul(&f) == 300 && flight_score(&f) == 800);
+  steps(&f, (GameInput){0}, PULSE_RECHARGE-PULSE_DURATION-1);
+  e = flight_update(&f, &(GameInput){.pulse=1}, dt);
+  CHECK(e.pulsed);
+
+  // Shield blocks one contact, not the physical collision. Normal grace
+  // still applies, then a second hit before recharge costs one hull.
+  f.rock_count = 1;
+  Rock piece = {.body=f.ship, .kind=FRAGMENT, .hp=1};
+  f.rocks[0] = piece;
+  e = flight_update(&f, &(GameInput){0}, dt);
+  CHECK(e.collisions == 1 && e.blocked == 1 && !e.damage && f.hull == HULL && shield_blocking(&f));
+  CHECK(f.ship.x != piece.body.x);
+  f.rocks[0].body = f.ship;
+  e = flight_update(&f, &(GameInput){0}, dt);
+  CHECK(e.collisions == 1 && !e.blocked && !e.damage);
+  f.rock_count = 0;
+  steps(&f, (GameInput){0}, 2*GAME_HZ-1);
+  f.rock_count = 1;
+  f.rocks[0].body = f.ship;
+  e = flight_update(&f, &(GameInput){0}, dt);
+  CHECK(e.damage == 1 && !e.blocked && f.hull == HULL-1 && !shield_blocking(&f));
+  f.rock_count = 0;
+  steps(&f, (GameInput){0}, SHIELD_RECHARGE-2*GAME_HZ-2);
+  CHECK(f.shield_cd == 1);
+  f.rock_count = 1;
+  f.rocks[0].body = f.ship;
+  e = flight_update(&f, &(GameInput){0}, dt);
+  CHECK(e.blocked && !e.damage && f.hull == HULL-1);
+  steps(&f, (GameInput){.restart=1}, 1);
+  CHECK(!f.shield_cd && f.hull == HULL && installed(&f, SHIELDS));
+  steps(&f, (GameInput){.new_run=1}, 1);
+  CHECK(!f.upgrades && !flight_score(&f));
   return 0;
 }
 
@@ -357,6 +444,21 @@ static int check_input(void) {
   c = flight_controls(&input);
   CHECK(!c.turn && c.brake && c.restart && c.new_run && c.advance && c.upgrade == 2);
 
+  input_consumed(&input);
+  input_key(&input, TK_E, TK_P, 0);
+  input_key(&input, TK_E, TK_F, 1);
+  input_key(&input, TK_RSHIFT, TK_RSHIFT, 1);
+  input_key(&input, TK_RSHIFT, TK_RSHIFT, 0);
+  input_key(&input, TK_5, TK_5, 1);
+  CHECK(flight_controls(&input).upgrade == SHIELDS);
+  input_key(&input, TK_KP_6, TK_KP_6, 1);
+  CHECK(flight_controls(&input).upgrade == PULSE);
+  input_key(&input, TK_7, TK_7, 1);
+  c = flight_controls(&input);
+  CHECK(c.pulse && c.boost && c.upgrade == AFTERBURNER);
+  input_consumed(&input);
+  c = flight_controls(&input);
+  CHECK(!c.pulse && !c.boost && !c.upgrade);
   input_button(left, 1);
   input_key(&input, TK_SPACE, TK_SPACE, 1);
   input_focus_lost(&input);
@@ -429,7 +531,7 @@ static int check_controls(void) {
 
 int main(void) {
   if (check_math() || check_boundaries() || check_input() || check_controls() || check_sectors() ||
-      check_extraction() || check_fractures() || check_upgrades())
+      check_extraction() || check_fractures() || check_upgrades() || check_equipment())
     return 1;
   Flight f;
   flight_start(&f, 0, 1);

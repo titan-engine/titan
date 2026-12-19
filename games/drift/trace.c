@@ -18,9 +18,12 @@ void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, Fl
           trace->tick, input->turn, input->thrust, input->brake, input->fire,
           input->pause, input->restart, input->focus_lost);
   if (f->seed) {
-    fprintf(out, ",\"new_run\":%d,\"advance\":%d,\"upgrade\":%d},\"seed\":%" PRIu32 ",\"sector\":%d,"
-                 "\"upgrades\":%u,\"selected\":%d,",
-            input->new_run, input->advance, input->upgrade, f->seed, f->sector, f->upgrades, f->selected);
+    fprintf(out, ",\"new_run\":%d,\"advance\":%d,\"upgrade\":%d,\"pulse\":%d,\"boost\":%d},"
+                 "\"seed\":%" PRIu32 ",\"sector\":%d,\"upgrades\":%u,\"selected\":%d,",
+            input->new_run, input->advance, input->upgrade, input->pulse, input->boost,
+            f->seed, f->sector, f->upgrades, f->selected);
+    fprintf(out, "\"shield_cd\":%d,\"pulse_cd\":%d,\"boost_cd\":%d,\"boost_ticks\":%d,",
+            f->shield_cd, f->pulse_cd, f->boost_cd, f->boost_ticks);
     fprintf(out, "\"dock\":{\"x\":%.9g,\"radius\":%.9g,\"speed_limit\":%.9g,\"open\":%s},"
                  "\"haul\":%d,\"bank\":%d,", DOCK_X, DOCK_RADIUS, DOCK_SPEED,
             f->cargo >= QUOTA ? "true" : "false", flight_haul(f), flight_score(f));
@@ -46,6 +49,14 @@ void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, Fl
   if (events.purchased) {
     fprintf(out, "{\"kind\":\"upgrade\",\"id\":%d,\"cost\":%d,\"bank\":%d}",
             events.purchased, upgrade_price(events.purchased), flight_score(f));
+    sep = ",";
+  }
+  if (events.pulsed) {
+    fprintf(out, "%s{\"kind\":\"tractor_pulse\"}", sep);
+    sep = ",";
+  }
+  if (events.boosted) {
+    fprintf(out, "%s{\"kind\":\"afterburner\"}", sep);
     sep = ",";
   }
   if (events.ignited) {
@@ -82,6 +93,8 @@ void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, Fl
         fprintf(out, ",{\"kind\":\"mineral_bonus\",\"rock\":%d,\"points\":%d}", i, RICH_BONUS);
       sep = ",";
     }
+    if (events.blocked & bit)
+      fprintf(out, ",{\"kind\":\"shield_block\",\"rock\":%d}", i);
     if (events.damage & bit)
       fprintf(out, ",{\"kind\":\"hull_loss\",\"rock\":%d,\"from\":%d,\"to\":%d}", i, f->hull + 1, f->hull);
   }

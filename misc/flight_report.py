@@ -60,7 +60,7 @@ def attempts(rows):
 def upgrades(mask):
     if mask is None:
         return "-"
-    names = ("hull", "tractor", "cannon", "brakes")
+    names = ("hull", "tractor", "cannon", "brakes", "shields", "pulse", "afterburner")
     return "+".join(name for i, name in enumerate(names) if mask & (1 << i)) or "none"
 
 

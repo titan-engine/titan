@@ -17,7 +17,15 @@ void flight_sound(AudioMixer *m, const Flight *f, FlightEvents events) {
   } else if (events.selection_changed) {
     audio_play(m, &(AudioTone){540, f->selected ? 810 : 360, 0.08f, .gain=0.09f});
   }
-  if (events.ignited)
+  if (events.blocked) {
+    audio_play(m, &(AudioTone){1260, 360, 0.35f, .gain=0.16f});
+    audio_play(m, &(AudioTone){840, 240, 0.42f, .gain=0.12f});
+  }
+  if (events.pulsed)
+    audio_play(m, &(AudioTone){190, 1100, 0.65f, .gain=0.13f});
+  if (events.boosted)
+    audio_play(m, &(AudioTone){230, 46, 0.52f, .gain=0.26f, .noise=0.66f});
+  else if (events.ignited)
     audio_play(m, &(AudioTone){126, 40, 0.16f, .gain=0.15f, .noise=0.42f});
 
   if (events.fired)

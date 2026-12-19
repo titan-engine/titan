@@ -131,6 +131,28 @@ static void steer(Flight *f, int turn, float dt) {
   f->bank = lerpf(f->bank, f->yaw_rate / TURN_RATE, 1 - expf(-15 * dt));
 }
 
+static int boost_requested(const Flight *f, const GameInput *input) {
+  return input->boost && !input->brake && installed(f, AFTERBURNER) && !f->boost_cd;
+}
+
+static void equipment_step(Flight *f, const GameInput *input, FlightEvents *events) {
+  if (f->shield_cd) f->shield_cd--;
+  if (f->pulse_cd) f->pulse_cd--;
+  if (f->boost_cd) f->boost_cd--;
+  if (f->boost_ticks) f->boost_ticks--;
+  if (input->pulse && installed(f, PULSE) && !f->pulse_cd) {
+    f->pulse_cd = PULSE_RECHARGE;
+    events->pulsed = 1;
+  }
+  if (input->brake)
+    f->boost_ticks = 0;
+  else if (boost_requested(f, input)) {
+    f->boost_cd = BOOST_RECHARGE;
+    f->boost_ticks = BOOST_DURATION;
+    events->boosted = 1;
+  }
+}
+
 static void propel(Flight *f, const GameInput *input, Vec2 nose, float dt) {
   Body2D *s = &f->ship;
   Vec2 velocity = v2(s->vx, s->vy);
@@ -155,13 +177,15 @@ static void propel(Flight *f, const GameInput *input, Vec2 nose, float dt) {
 
   // Ease off the engine near cruise instead of clipping the velocity vector.
   // A turn still gives full thrust across or against the current drift.
-  float headroom = clampf((CRUISE_SPEED - forward) / 4, 0, 1);
-  float target = input->thrust * headroom;
+  float cruise = f->boost_ticks ? 14.0f : CRUISE_SPEED;
+  float force = f->boost_ticks ? 2.4f * ENGINE_FORCE : ENGINE_FORCE;
+  float headroom = clampf((cruise - forward) / 4, 0, 1);
+  float target = (input->thrust || f->boost_ticks) * headroom;
   float spool = target > f->thrust ? 0.045f : 0.032f;
   f->thrust = lerpf(f->thrust, target, 1 - expf(-dt / spool));
   float coast = expf(-COAST_DRAG * dt);
-  s->vx = s->vx * coast + nose.x * ENGINE_FORCE * f->thrust * dt;
-  s->vy = s->vy * coast + nose.y * ENGINE_FORCE * f->thrust * dt;
+  s->vx = s->vx * coast + nose.x * force * f->thrust * dt;
+  s->vy = s->vy * coast + nose.y * force * f->thrust * dt;
 }
 
 static void pilot(Flight *f, const GameInput *input, float dt, FlightEvents *events) {
@@ -319,13 +343,14 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
   for (int i = 0; i < SPARKS; i++)
     if (f->sparks[i].life > 0)
       move_particle(&f->sparks[i], dt);
-  if (f->phase == READY && (input->thrust || input->fire || input->turn))
+  if (f->phase == READY && (input->thrust || input->fire || input->turn || boost_requested(f, input)))
     f->phase = FLYING;
   if (f->phase != FLYING)
     return events;
 
   int was_on_pad = on_pad(&f->ship);
   int had_quota = f->cargo >= QUOTA;
+  equipment_step(f, input, &events);
   pilot(f, input, dt, &events);
   for (int i = 0; i < SHOTS; i++) {
     Particle *p = &f->shots[i];
@@ -369,10 +394,17 @@ FlightEvents flight_update(Flight *f, const GameInput *input, float dt) {
       continue;
     events.collisions |= bit;
     if (f->shield <= 0) {
-      events.damage |= bit;
-      f->hull--;
-      f->shield = 1.6f;
-      burst(f, f->ship.x, f->ship.y, 26);
+      // The usual contact grace also prevents a cluster from consuming
+      // the shield and damaging the hull in the same step.
+      f->shield = HIT_GRACE;
+      if (installed(f, SHIELDS) && !f->shield_cd) {
+        f->shield_cd = SHIELD_RECHARGE;
+        events.blocked |= bit;
+      } else {
+        events.damage |= bit;
+        f->hull--;
+        burst(f, f->ship.x, f->ship.y, 26);
+      }
     }
   }
   if (f->hull == 0) {
