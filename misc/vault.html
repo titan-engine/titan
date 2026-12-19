@@ -1,0 +1,203 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ember Vault · Room replay</title>
+<style>
+  :root { color-scheme:dark; background:#101016; color:#f4ede1; font:14px/1.5 system-ui,sans-serif; --ember:#ffb361; --mint:#68ebd0 }
+  body { max-width:980px; margin:3vh auto; padding:0 2vw }
+  body.compare { max-width:1500px }
+  header, nav, footer, .run, .stats { display:flex; flex-wrap:wrap; align-items:center; gap:10px }
+  h1 { font-size:23px; margin:0 auto 0 0; letter-spacing:-.6px }
+  h1 span { color:var(--ember) }
+  small, label, footer { color:#b6b3c5; font-size:13px }
+  select, button { color:inherit; font:inherit; border:1px solid #494551; background:#25232e; border-radius:6px; padding:5px 10px; cursor:pointer }
+  select { width:min(265px,80vw); margin-left:6px; color:#f4ede1 }
+  #play { color:#17141b; background:var(--ember); font-weight:bold; width:80px }
+  nav { margin:18px 0; font-variant-numeric:tabular-nums }
+  .track { position:relative; flex:1; min-width:140px }
+  input { width:100%; margin:0; display:block; accent-color:var(--ember); cursor:pointer }
+  #marks { position:absolute; top:100%; left:8px; width:calc(100% - 16px); height:6px }
+  output, .stats, .detail, .events { font:13px/1.65 ui-monospace,monospace }
+  main { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,470px),1fr)); gap:14px }
+  article { min-width:0; border:1px solid #393644; border-radius:10px; background:#1b1923; padding:12px 16px }
+  .run b { color:var(--ember); overflow-wrap:anywhere }
+  .run small { margin-right:auto }
+  .stats { color:var(--mint); font-weight:bold; text-transform:uppercase }
+  canvas.room { display:block; width:100%; margin:10px auto }
+  .detail { color:#ccc8d8; white-space:pre-line }
+  .events { color:var(--ember); min-height:1.65em }
+  footer { margin-top:14px; justify-content:center; gap:6px 20px }
+  footer b { margin-right:4px; font-size:16px }
+  #controls { text-align:center; margin:12px 0 0 }
+</style>
+<header>
+  <h1><span>◆</span> Ember Vault <small>/ Room replay</small></h1>
+  <label>Jump to<select id="jump"><option value="">Combat &amp; build events…</option></select></label>
+</header>
+<nav>
+  <button id="play">Play</button><button id="back" aria-label="Previous tick">−1</button><button id="next" aria-label="Next tick">+1</button>
+  <div class="track"><input type="range" min="1" value="1" aria-label="Tick"><canvas id="marks" width="1800" height="6"></canvas></div>
+  <output></output>
+</nav>
+<main></main>
+<template>
+  <article>
+    <div class="run"><b></b><small></small><span class="stats"></span></div>
+    <canvas class="room" width="1500" height="900" aria-label="Room map, north up"></canvas>
+    <div class="detail"></div><div class="events"></div>
+  </article>
+</template>
+<div class="detail" id="controls"></div>
+<footer>
+  <span><b style="color:var(--mint)">▲</b>Player &amp; bolts</span>
+  <span><b style="color:#ff8087">●</b>Hound</span>
+  <span><b style="color:#ffb361">◆</b>Sentry &amp; bolts</span>
+  <span><b style="color:#ffb361">┄</b>Locked volley</span>
+  <span><b style="color:#a7a0bd">◉</b>Cover</span>
+  <span>Numbers: enemy slots · bars: HP</span>
+</footer>
+<script>
+const runs = /*TRACES*/;
+const slider = document.querySelector('input'), jump = document.querySelector('#jump');
+const hz = runs[0].hz, count = runs[0].steps.length;
+slider.max = count;
+document.body.classList.toggle('compare', runs.length > 1);
+const mint = '#68ebd0', ember = '#ffb361', rose = '#ff8087', ink = '#15141f';
+const marks = [];
+for (const [i, run] of runs.entries()) {
+  const panel = document.querySelector('template').content.firstElementChild.cloneNode(true);
+  document.querySelector('main').append(panel);
+  run.panel = panel;
+  const tag = i ? 'B' : 'A';
+  panel.querySelector('b').textContent = `${tag} / ${run.name}`;
+  panel.querySelector('small').textContent = `${run.source} · ${run.mode}`;
+  run.labels = new Map();
+  function mark(tick, label) {
+    marks.push({tick, text:`${tag} · ${tick} · ${label}`});
+    // Startup build markers precede the first available post-step frame.
+    const frame = Math.max(1, tick);
+    if (!run.labels.has(frame)) run.labels.set(frame, []);
+    run.labels.get(frame).push(label);
+  }
+  for (const e of run.events) {
+    if (e.kind === 'build') mark(e.tick, 'build: ' + e.changed.join(', '));
+    else mark(e.tick, e.kind + (e.enemy === undefined ? '' : ` #${e.enemy}`));
+  }
+  run.steps.forEach((s, n) => s.enemies?.forEach((e, id) => {
+    if (e.warning && !run.steps[n-1]?.enemies?.[id]?.warning) mark(s.tick, `warning #${id}`);
+  }));
+}
+const ticks = document.querySelector('#marks').getContext('2d');
+ticks.fillStyle = '#dca46a';
+for (const m of marks.sort((a,b) => a.tick-b.tick)) {
+  jump.add(new Option(m.text, m.tick));
+  ticks.fillRect((Math.max(1,m.tick)-1)/Math.max(count-1,1)*1796, 0, 4, 6);
+}
+
+function draw(run, tick) {
+  const s = run.steps[tick-1], panel = run.panel;
+  const ctx = panel.querySelector('canvas').getContext('2d');
+  // Trace 1001 is a fixed 24 × 14 room. Work in world units, north up.
+  ctx.setTransform(60,0,0,-60,750,450);
+  ctx.clearRect(-12.5,-7.5,25,15);
+  function line(x,y,u,v,color,width) {
+    ctx.strokeStyle = color; ctx.lineWidth = width;
+    ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(u,v); ctx.stroke();
+  }
+  function circle(x,y,r,fill,stroke,width=.06) {
+    ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2);
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = width; ctx.stroke(); }
+  }
+  function text(x,y,value,color) {
+    ctx.save(); ctx.scale(1,-1); ctx.font = 'bold .5px monospace'; ctx.textAlign = 'center';
+    ctx.fillStyle = color; ctx.fillText(value,x,-y+.17); ctx.restore();
+  }
+  ctx.fillStyle = ink; ctx.fillRect(-12,-7,24,14);
+  for (let x=-11; x<12; x++) line(x,-7,x,7,'#242332',.025);
+  for (let y=-6; y<7; y++) line(-12,y,12,y,'#242332',.025);
+  ctx.strokeStyle = '#625970'; ctx.lineWidth = .12; ctx.strokeRect(-12,-7,24,14);
+  const open = s.door_open ?? ['clear','won'].includes(s.phase);
+  line(-1.6,7,1.6,7,open ? mint : '#988595',.26);
+  text(0,6.45,open ? 'OPEN' : 'LOCKED',open ? mint : '#b5a6bd');
+  for (const [x,y,r] of s.pillars ?? [[-4.5,0,1.5],[4.5,0,1.5]]) {
+    circle(x,y,r,'#343042','#827990'); circle(x,y,r*.79,'#433e54','#5e576f');
+    circle(x,y,r*.24,'#343042','#827990');
+  }
+  const warnings = [];
+  s.enemies?.forEach((e,id) => {
+    if (!e.warning) return;
+    warnings.push(`#${id} volley in ${e.cooldown} ticks`);
+    ctx.setLineDash([.26,.17]);
+    for (const [x,y] of e.warning) line(e.x,e.y,x,y,ember,.065);
+    ctx.setLineDash([]); circle(e.x,e.y,.78,null,ember);
+  });
+  s.enemies?.forEach(({x,y,kind,hp},id) => {
+    const hit = s.events.find(e => e.enemy === id && (e.kind === 'hit' || e.kind === 'kill'));
+    if (hit) circle(x,y,.69,null,'#fff',.1);
+    if (!hp && !hit) return;
+    const sentry = kind === 'sentry', color = sentry ? ember : rose;
+    if (!hp) { text(x,y,'×',rose); return; }
+    if (sentry) {
+      ctx.save(); ctx.translate(x,y); ctx.rotate(Math.PI/4);
+      ctx.fillStyle = color; ctx.fillRect(-.44,-.44,.88,.88); ctx.restore();
+    } else circle(x,y,.48,color);
+    text(x,y,id,ink);
+    const maxHP = sentry ? 6 : 3, bar = 1.15/maxHP;
+    for (let j=0; j<Math.min(hp,maxHP); j++) {
+      const left = x-.56+j*bar;
+      line(left,y+.93,left+bar-.045,y+.93,color,.11);
+    }
+  });
+  ctx.beginPath(); ctx.moveTo(s.x,s.y);
+  for (let n=tick-1; n>0 && n>=tick-hz; n--) {
+    if (run.steps[n].events.some(e => e.kind === 'restart')) break;
+    const p = run.steps[n-1]; ctx.lineTo(p.x,p.y);
+  }
+  ctx.lineWidth = .09; ctx.strokeStyle = '#42877f'; ctx.stroke();
+  if (s.invulnerable) circle(s.x,s.y,.68,null,s.events.some(e => e.kind === 'hurt') ? rose : mint);
+  circle(s.x,s.y,.42,'#124440',mint,.09);
+  ctx.save(); ctx.translate(s.x,s.y); ctx.rotate(Math.atan2(s.aim[1],s.aim[0]));
+  ctx.beginPath(); ctx.moveTo(.91,0); ctx.lineTo(.18,.24); ctx.lineTo(.18,-.24);
+  ctx.fillStyle = mint; ctx.fill(); ctx.restore();
+  for (const [x,y,hostile] of s.shots ?? []) {
+    const color = hostile ? ember : mint;
+    circle(x,y,.26,color+'35'); circle(x,y,.13,'#fff',color,.08);
+  }
+  panel.querySelector('.stats').textContent = `${s.phase} · ${s.hp} HP · room #${s.room_tick}`;
+  const pos = `Player ${s.x.toFixed(2)}, ${s.y.toFixed(2)}`;
+  const combat = s.enemies && s.shots ? `${s.enemies.filter(e => e.hp).length} alive · ${s.shots.length} bolts · cooldown ${s.cooldown} · shield ${s.invulnerable}` : 'Older trace: enemies, bolts and warnings not recorded';
+  panel.querySelector('.detail').textContent = `${pos} · ${combat}`;
+  panel.querySelector('.events').textContent = [...(run.labels.get(tick) ?? []), ...warnings].join(' · ');
+}
+function show(t) {
+  slider.value = t;
+  const tick = +slider.value, keys = runs[0].steps[tick-1].input;
+  document.querySelector('output').textContent = `#${tick} / ${count} · ${(tick/hz).toFixed(3)}s`;
+  const buttons = ['fire','pause','restart','focus_lost'].filter(k => keys[k]);
+  document.querySelector('#controls').textContent = [`Input #${tick-1}`, `move ${keys.move_x}, ${keys.move_y}`,
+    `aim ${keys.aim_x.toFixed(2)}, ${keys.aim_y.toFixed(2)}`, ...buttons].join(' · ');
+  runs.forEach(run => draw(run,tick));
+}
+const play = document.querySelector('#play');
+let frame;
+function seek(t) {
+  cancelAnimationFrame(frame); frame = null; play.textContent = 'Play'; show(t);
+}
+play.onclick = () => {
+  if (frame) return seek(slider.value);
+  if (+slider.value === count) show(1);
+  const start = performance.now(), first = +slider.value;
+  function advance(now) {
+    const t = first + Math.floor((now-start)*hz/1000);
+    if (t >= count) return seek(count);
+    show(t); frame = requestAnimationFrame(advance);
+  }
+  play.textContent = 'Stop'; frame = requestAnimationFrame(advance);
+};
+slider.oninput = () => seek(slider.value);
+jump.onchange = () => { if (jump.value) seek(jump.value); jump.selectedIndex = 0; };
+document.querySelector('#back').onclick = () => seek(+slider.value-1);
+document.querySelector('#next').onclick = () => seek(+slider.value+1);
+show(1);
+</script>

@@ -92,7 +92,7 @@ static void hurt(Room *r, RoomEvents *e) {
   }
 }
 
-static int blocked(Vec2 pos) {
+int room_shot_blocked(Vec2 pos) {
   if (fabsf(pos.x) >= ROOM_X - ROOM_SHOT_RADIUS || fabsf(pos.y) >= ROOM_Y - ROOM_SHOT_RADIUS)
     return 1;
   for (int i = 0; i < ROOM_PILLARS; i++)
@@ -109,7 +109,7 @@ static void advance_shots(Room *r, RoomEvents *e, int hostile) {
     // Even the fastest bolt travels less than its diameter each tick.
     s->pos = v2_add_scaled(s->pos, s->velocity, 1.0f / ROOM_HZ);
     s->life--;
-    if (blocked(s->pos)) {
+    if (room_shot_blocked(s->pos)) {
       s->life = 0;
     } else if (hostile) {
       if (v2_in_circle(s->pos, r->player, ROOM_PLAYER_RADIUS + ROOM_SHOT_RADIUS)) {
@@ -132,15 +132,30 @@ static void advance_shots(Room *r, RoomEvents *e, int hostile) {
   }
 }
 
+static Vec2 volley_direction(const RoomEnemy *sentry, int lane) {
+  Vec2 side = v2(-sentry->aim.y, sentry->aim.x);
+  return unit(v2_add_scaled(sentry->aim, side, lane * 0.24f));
+}
+
+Vec2 room_warning_end(const RoomEnemy *sentry, int lane) {
+  Vec2 dir = volley_direction(sentry, lane);
+  // Sample in shot-radius increments, starting just outside the sentry.
+  for (int k = 6; k * ROOM_SHOT_RADIUS < 2 * (ROOM_X + ROOM_Y); k++) {
+    Vec2 p = v2_add_scaled(sentry->pos, dir, k * ROOM_SHOT_RADIUS);
+    if (room_shot_blocked(p))
+      return p;
+  }
+  return sentry->pos;
+}
+
 static int volley(Room *r, RoomEnemy *sentry) {
   if (sentry->cooldown > ROOM_WINDUP_TICKS)
     sentry->aim = unit(v2_sub(r->player, sentry->pos));
   if (--sentry->cooldown > 0)
     return 0;
 
-  Vec2 side = v2(-sentry->aim.y, sentry->aim.x);
   for (int j = -1; j <= 1; j++)
-    shoot(r, sentry->pos, unit(v2_add_scaled(sentry->aim, side, j * 0.24f)), 1);
+    shoot(r, sentry->pos, volley_direction(sentry, j), 1);
   sentry->cooldown = 2 * ROOM_HZ;
   return 1;
 }

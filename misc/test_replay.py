@@ -1,6 +1,7 @@
 """Exercise the native fixed-step path without SDL or a display."""
 
 import json
+import math
 import subprocess
 import sys
 import tempfile
@@ -54,10 +55,12 @@ class DungeonReplayTests(unittest.TestCase):
             self.assertIn({"tick": 1, "kind": "fire", "seconds": 1/120}, events)
             self.assertEqual([e["tick"] for e in events if e["kind"] == "build"], [0, 1])
             html = Path(tmp)/"view.html"
-            result = subprocess.run([*cli, "view", src, html], capture_output=True, timeout=5)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn(b"view only supports Drift", result.stderr)
-            self.assertFalse(html.exists())
+            subprocess.run([*cli, "view", src, html], check=True, timeout=5)
+            page = html.read_text()
+            self.assertIn("Ember Vault", page)
+            self.assertIn('"changed":["game"]', page)
+            self.assertNotIn("/*TRACES*/", page)
+            self.assertNotIn('"kind":"input"', page)  # Mouse changes aren't jump targets.
             for mode in ("hot", "dynamic", "static"):
                 with self.subTest(mode=mode):
                     dst = Path(tmp)/mode
@@ -71,12 +74,20 @@ class DungeonReplayTests(unittest.TestCase):
                         self.assertEqual(set(build["build"]), {"engine", "game", "physics", "audio"})
                     self.assertEqual(len(rows), len(steps))
                     for actual, expected in zip(rows, steps):
-                        # Fused multiply-add can change the last bit of normalized aim
-                        # across builds. The world-space input must match exactly.
+                        # Fused multiply-add can change normalized aim and positions
+                        # across builds. Consumed world-space inputs must match exactly.
                         if mode != "static":
                             for axis in (0, 1):
                                 self.assertAlmostEqual(actual["aim"][axis], expected["aim"][axis], places=6)
-                            actual = {**actual, "aim": expected["aim"]}
+                            actual["aim"] = expected["aim"]
+                            for a, b in zip(actual["shots"], expected["shots"]):
+                                for axis in (0, 1):
+                                    self.assertAlmostEqual(a[axis], b[axis], delta=1e-5)
+                                    a[axis] = b[axis]
+                            for a, b in zip(actual["enemies"], expected["enemies"]):
+                                for axis in ("x", "y"):
+                                    self.assertAlmostEqual(a[axis], b[axis], delta=1e-5)
+                                    a[axis] = b[axis]
                         self.assertEqual(actual, expected)
 
     def test_combat_events(self):
@@ -89,6 +100,54 @@ class DungeonReplayTests(unittest.TestCase):
         self.assertIn({"kind": "volley", "enemy": 4}, events)
         self.assertEqual(events[-2:], [{"kind": "hurt"}, {"kind": "lost"}])
         self.assertEqual((steps[-1]["hp"], steps[-1]["phase"]), (0, "lost"))
+
+        first = steps[0]
+        self.assertEqual(first["pillars"], [[-4.5, 0, 1.5], [4.5, 0, 1.5]])
+        self.assertEqual([e["kind"] for e in first["enemies"]], ["hound"] * 4 + ["sentry"] * 2)
+        self.assertEqual(first["shots"][0][2], 0)
+        self.assertLess(steps[1]["shots"][0][0], first["shots"][0][0])
+        self.assertGreater(steps[1]["enemies"][0]["x"], first["enemies"][0]["x"])
+        self.assertEqual(steps[-1]["enemies"][0]["hp"], 0)
+        self.assertGreater(steps[-1]["invulnerable"], 0)
+        # All three lanes point into the west pillar for this stationary target.
+        volley = next(s for s in steps if {"kind": "volley", "enemy": 4} in s["events"])
+        warning = steps[volley["tick"]-2]["enemies"][4]
+        self.assertEqual(warning["cooldown"], 1)
+        self.assertEqual(len(warning["warning"]), 3)
+        for x, y in warning["warning"]:
+            self.assertAlmostEqual(math.hypot(x + 4.5, y), 1.5, delta=.12)
+        self.assertNotIn("warning", volley["enemies"][4])
+        self.assertEqual(sum(hostile for x, y, hostile in volley["shots"]), 3)
+
+    def test_view_legacy_and_compare(self):
+        header, first, second = simulate("D1 1 0 1 0 0 0 2 3\n" * 2, "dungeon/static")
+        old_keys = ("tick", "input", "phase", "room_tick", "hp", "x", "y", "aim", "events")
+        old = [{key: row[key] for key in old_keys} for row in (first, second)]
+        cli = [sys.executable, "replay.py"]
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst, html = (Path(tmp)/name for name in ("old", "new", "view.html"))
+            marker = {"tick": 0, "build": {"game": "</script>"}}
+            src.write_text("".join(json.dumps(r) + "\n" for r in [header, marker, *old]))
+            subprocess.run([*cli, "run", src, dst], check=True, timeout=5)
+            subprocess.run([*cli, "view", src, html, "--compare", dst], check=True, timeout=5)
+            page = html.read_text()
+            self.assertEqual(page.count("</script>"), 1)
+            a, b = json.JSONDecoder().raw_decode(page.split("const runs = ", 1)[1])[0]
+            self.assertEqual(a["steps"], old)
+            self.assertEqual(a["events"][0]["images"], marker["build"])
+            self.assertEqual(a["events"][1], {"tick": 1, "kind": "fire"})
+            self.assertEqual(len(b["steps"][0]["enemies"]), 6)
+            self.assertTrue(b["steps"][0]["shots"])
+            result = subprocess.run([*cli, "view", src, html], capture_output=True, timeout=5)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(html.read_text(), page)
+            html.unlink()
+            changed = {**second, "input": {**second["input"], "aim_x": 1}}
+            for rows in ([header, first], [header, first, changed], simulate("0 0 0 0 0 0 0\n" * 2, "static")):
+                dst.write_text("".join(json.dumps(r) + "\n" for r in rows))
+                result = subprocess.run([*cli, "view", src, html, "--compare", dst], capture_output=True, timeout=5)
+                self.assertIn(b"cannot", result.stderr)
+                self.assertFalse(html.exists())
 
     def test_invalid_controls(self):
         idle = "D1 0 0 0 0 0 0 0 0\n"

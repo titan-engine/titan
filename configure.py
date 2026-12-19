@@ -408,6 +408,7 @@ def main():
                     *(f"build/hot/test/{v}{LIB_SUFFIX}" for v in TEST_IMAGES)]
         w.build("check", "smoke", exes, implicit=["misc/check_build.py", "misc/test_bindings.py",
                                                  "watch.py", "misc/test_watch.py", "replay.py", "misc/replay.html",
+                                                 "misc/vault.html",
                                                  "misc/test_replay.py", "misc/flight_report.py", "misc/test_flight_report.py",
                                                  "build/hot/titan.ready", *fixtures])
         w.default("dynamic")

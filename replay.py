@@ -104,24 +104,28 @@ def run(args, header, rows):
 def timeline(path):
     rows = records(path)
     header = next(rows)
-    if header["trace"] == DUNGEON:
-        raise ValueError("view only supports Drift Salvage; use events for Ember Vault")
     data = list(rows)
-    return {"name": path.name, **header, "events": list(events(data)),
+    # Continuous mouse aim can change on every tick. Show consumed controls
+    # directly from each Dungeon step instead of filling the jump menu with them.
+    marks = [e for e in events(data) if header["trace"] != DUNGEON or e["kind"] != "input"]
+    return {"name": path.name, **header, "events": marks,
             "steps": [r for r in data if "input" in r]}
 
 
 def view(args):
     runs = [timeline(args.trace)]
+    dungeon = runs[0]["trace"] == DUNGEON
     if args.compare:
         runs.append(timeline(args.compare))
+        if (runs[1]["trace"] == DUNGEON) != dungeon:
+            raise ValueError("cannot compare different games")
         # A v2 source replayed on a v3 build has an explicit idle upgrade key.
         first, second = (run["steps"] for run in runs)
         if len(first) != len(second) or any(
                 {"upgrade": 0, **a["input"]} != {"upgrade": 0, **b["input"]}
                 for a, b in zip(first, second)):
             raise ValueError("cannot overlay runs with different inputs or lengths")
-    template = (ROOT / "misc/replay.html").read_text()
+    template = (ROOT / "misc" / ("vault.html" if dungeon else "replay.html")).read_text()
     payload = json.dumps(runs, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
     with args.output.open("x") as out:
         out.write(template.replace("/*TRACES*/", payload))
@@ -132,13 +136,13 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     simulate = commands.add_parser("run", help="replay inputs into a new trace")
     extract = commands.add_parser("events", help="emit timed events as JSON lines")
-    render = commands.add_parser("view", help="write a standalone Drift Salvage HTML scrubber")
+    render = commands.add_parser("view", help="write a standalone HTML scrubber")
     for command in (simulate, extract, render):
         command.add_argument("trace", type=Path)
     simulate.add_argument("output", type=Path)
     simulate.add_argument("--exe", type=Path, help="override the recorded game's hot executable")
     render.add_argument("output", type=Path)
-    render.add_argument("--compare", type=Path, help="overlay another run of the same inputs")
+    render.add_argument("--compare", type=Path, help="compare another run of the same inputs")
     args = parser.parse_args()
     if args.command == "view":
         return view(args)
