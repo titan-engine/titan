@@ -22,6 +22,19 @@ typedef struct {
   uint8_t held, pressed, released;
 } TitanButton;
 
+// One mapped gamepad. Sticks are radial, +X right, +Y up, length <= 1.
+// Triggers are 0..1 and also supply latched digital edges (LT/RT).
+enum TitanPadButton {
+  PAD_A, PAD_B, PAD_X, PAD_Y, PAD_START, PAD_BACK, PAD_LB, PAD_RB,
+  PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_LT, PAD_RT, PAD_COUNT
+};
+
+typedef struct {
+  TitanButton buttons[PAD_COUNT];
+  float left_x, left_y, right_x, right_y, lt, rt;
+  int connected, active; // Last input device, for prompts.
+} TitanGamepad;
+
 // Borrowed for one live simulation tick. No pointers into the window/backend.
 // Incompatible changes require versioning both the engine state and game API.
 typedef struct {
@@ -35,7 +48,8 @@ typedef struct {
   // use mouse_inside for hover (false outside or without a valid viewport).
   int width, height;
   float mouse_x, mouse_y;
-  int mouse_inside;
+  int mouse_inside, mouse_moved;
+  TitanGamepad pad;
   // Focus loss cancels pending presses and releases held buttons and keys.
   int focus_lost;
 } TitanInput;

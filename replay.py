@@ -11,15 +11,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 FIELDS = ("turn", "thrust", "brake", "fire", "pause", "restart", "focus_lost")
 SEEDED_FIELDS = FIELDS + ("new_run", "advance")
-DUNGEON = 1001
+FLIGHT_FIELDS = SEEDED_FIELDS + ("upgrade",)
+ROOM_FIELDS = ("move_x", "move_y", "fire", "pause", "restart", "focus_lost", "aim_x", "aim_y")
+DUNGEON = (1001, 1010)
+SEEDED = (2, 3, 10)
 TRACE_FIELDS = {
-    1: FIELDS, 2: SEEDED_FIELDS, 3: SEEDED_FIELDS + ("upgrade",),
-    DUNGEON: ("move_x", "move_y", "fire", "pause", "restart", "focus_lost", "aim_x", "aim_y"),
+    1: FIELDS, 2: SEEDED_FIELDS, 3: FLIGHT_FIELDS, 10: FLIGHT_FIELDS,
+    1001: ROOM_FIELDS, 1010: ROOM_FIELDS,
 }
+TAGS = {10: "F10 ", 1001: "D1 ", 1010: "D10 "}
 CHOICES = {"turn": (-1, 0, 1), "upgrade": (0, 1, 2, 3, 4), "move_x": (-1, 0, 1), "move_y": (-1, 0, 1)}
 
 
-def valid_control(key, value):
+def valid_control(version, key, value):
+    if version in (10, 1010) and key in ("turn", "thrust", "brake", "move_x", "move_y"):
+        minimum = 0 if key in ("thrust", "brake") else -1
+        return type(value) in (float, int) and minimum <= value <= 1 and (value == 0 or abs(value) >= 2**-126)
     if key in ("aim_x", "aim_y"):
         # Match the native world-space range; reject booleans, NaN and infinity.
         return type(value) in (float, int) and (value == 0 or 2**-126 <= abs(value) <= 2**36)
@@ -30,11 +37,11 @@ def records(path):
     with path.open() as file:
         header = json.loads(file.readline())
         if type(header.get("trace")) is not int or header["trace"] not in TRACE_FIELDS or header.get("hz") != 120:
-            raise ValueError(f"{path}: expected Drift v1–3 or Dungeon 1001 at 120 Hz")
-        dungeon = header["trace"] == DUNGEON
+            raise ValueError(f"{path}: expected Drift v1–3/10 or Dungeon 1001/1010 at 120 Hz")
+        dungeon = header["trace"] in DUNGEON
         if dungeon and "seed" in header:
             raise ValueError(f"{path}: Dungeon traces have no seed")
-        seeded = header["trace"] in (2, 3)
+        seeded = header["trace"] in SEEDED
         if seeded and (type(header.get("seed")) is not int or not 1 <= header["seed"] <= 0xffffffff):
             raise ValueError(f"{path}: invalid run seed")
         fields = set(TRACE_FIELDS[header["trace"]])
@@ -51,7 +58,7 @@ def records(path):
                 tick += 1
                 keys = row["input"]
                 if not isinstance(keys, dict) or keys.keys() != fields or not all(
-                        valid_control(k, v) for k, v in keys.items()):
+                        valid_control(header["trace"], k, v) for k, v in keys.items()):
                     raise ValueError(f"{path}: invalid input at step {tick}")
             if row["tick"] != tick or (dungeon and type(row["tick"]) is not int):
                 raise ValueError(f"{path}: expected tick {tick}, got {row['tick']}")
@@ -83,18 +90,18 @@ def events(rows):
 
 def run(args, header, rows):
     # Only feed the initial seed and inputs, never captured simulation state.
-    dungeon = header["trace"] == DUNGEON
+    dungeon = header["trace"] in DUNGEON
     default = ROOT / ("build/dungeon/hot/titan" if dungeon else "build/hot/titan")
     command = [args.exe or default, "--replay"]
     fields = TRACE_FIELDS[header["trace"]]
-    if header["trace"] in (2, 3):
+    if header["trace"] in SEEDED:
         command += ["--seed", str(header["seed"])]
 
     def encode(keys):
-        # Nine significant digits per aim component keep lines below Titan's 62-byte limit.
+        # Nine significant digits round-trip each binary32 component.
         values = (keys[k] for k in fields)
         controls = " ".join(f"{v:.8e}" if type(v) is float else str(v) for v in values)
-        return ("D1 " if dungeon else "") + controls + "\n"
+        return TAGS.get(header["trace"], "") + controls + "\n"
 
     data = "".join(encode(r["input"]) for r in rows if "input" in r)
     with args.output.open("xb") as out:
@@ -104,7 +111,7 @@ def run(args, header, rows):
 def timeline(path):
     rows = records(path)
     header = next(rows)
-    if header["trace"] == DUNGEON:
+    if header["trace"] in DUNGEON:
         raise ValueError("view only supports Drift Salvage; use events for Ember Vault")
     data = list(rows)
     return {"name": path.name, **header, "events": list(events(data)),

@@ -40,7 +40,17 @@ static inline void input_pointer(TitanInput *input, int x, int y, int window_w, 
                         x >= 0 && x < window_w && y >= 0 && y < window_h;
 }
 
+static inline void input_cancel_pad(TitanGamepad *pad) {
+  pad->left_x = pad->left_y = pad->right_x = pad->right_y = pad->lt = pad->rt = 0;
+  for (int i = 0; i < PAD_COUNT; i++) {
+    input_button(&pad->buttons[i], 0);
+    pad->buttons[i].pressed = 0;
+  }
+}
+
 static inline void input_focus_lost(TitanInput *input) {
+  input_cancel_pad(&input->pad);
+  input->mouse_moved = 0;
   input->focus_lost = 1;
   input->symbol_count = 0;
   for (int i = 0; i < TK_COUNT; i++) {
@@ -55,6 +65,9 @@ static inline void input_focus_lost(TitanInput *input) {
 
 static inline void input_consumed(TitanInput *input) {
   input->focus_lost = 0;
+  input->mouse_moved = 0;
+  for (int i = 0; i < PAD_COUNT; i++)
+    input->pad.buttons[i].pressed = input->pad.buttons[i].released = 0;
   input->symbol_count = 0;
   for (int i = 0; i < TK_COUNT; i++)
     input->keys[i].pressed = input->keys[i].released = 0;

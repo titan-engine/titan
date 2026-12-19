@@ -316,6 +316,7 @@ static int check_upgrades(void) {
 }
 
 static int check_input(void) {
+  Flight f = {0};
   TitanInput input = {0};
   input_pointer(&input, 3, 21, 800, 600, 1600, 900, 1);
   CHECK(input.width == 1600 && input.height == 900 && input.mouse_inside);
@@ -336,11 +337,11 @@ static int check_input(void) {
   input_button(left, 0);
   CHECK(left->pressed && left->released && !left->held);
   CHECK(input.keys[TK_SPACE].pressed && input.keys[TK_SPACE].released && !input.keys[TK_SPACE].held);
-  GameInput c = flight_controls(&input);
+  GameInput c = flight_controls(&input, &f);
   CHECK(c.thrust && c.turn == 1 && c.pause && c.fire);
   input_consumed(&input);
   input_key(&input, TK_E, TK_P, 1); // No second press without a release.
-  c = flight_controls(&input);
+  c = flight_controls(&input, &f);
   CHECK(c.thrust && c.turn == 1 && !c.pause && !c.fire);
   CHECK(!input.keys[TK_W].pressed && !input.keys[TK_SPACE].released && !left->pressed && !left->released);
 
@@ -352,19 +353,61 @@ static int check_input(void) {
   input_key(&input, TK_KP_2, TK_KP_2, 1);
   input_key(&input, TK_KP_2, TK_KP_2, 0);
   input_key(&input, TK_4, TK_4, 1);
-  CHECK(flight_controls(&input).upgrade == 4);
+  CHECK(flight_controls(&input, &f).upgrade == 4);
   input_key(&input, TK_KP_2, TK_KP_2, 1);
-  c = flight_controls(&input);
+  c = flight_controls(&input, &f);
   CHECK(!c.turn && c.brake && c.restart && c.new_run && c.advance && c.upgrade == 2);
 
   input_button(left, 1);
   input_key(&input, TK_SPACE, TK_SPACE, 1);
   input_focus_lost(&input);
-  c = flight_controls(&input);
+  c = flight_controls(&input, &f);
   CHECK(c.focus_lost && !c.thrust && !c.fire && !c.restart && !c.new_run && !c.advance && !c.upgrade);
   CHECK(!left->held && !left->pressed && left->released && input.keys[TK_W].released);
   input_consumed(&input);
   CHECK(!input.focus_lost && !left->released && !input.keys[TK_W].released);
+  return 0;
+}
+
+static int check_gamepad(void) {
+  Flight f;
+  flight_start(&f, 42, 1);
+  f.rock_count = 0;
+  TitanInput input = {.pad = {.connected=1, .left_x=0.5f, .rt=0.25f}};
+  TitanButton *pad = input.pad.buttons;
+  input_button(&pad[PAD_RB], 1);
+  input_button(&pad[PAD_RB], 0);
+  GameInput c = flight_controls(&input, &f);
+  CHECK(c.turn == -0.5f && c.thrust == 0.25f && c.fire);
+  input_consumed(&input);
+  c = flight_controls(&input, &f);
+  CHECK(!c.fire);
+  steps(&f, c, 60);
+  CHECK(fabsf(f.yaw_rate + 1.9f) < 0.001f && fabsf(f.thrust - 0.25f) < 0.001f);
+  input.pad.lt = 0.5f;
+  float speed = hypotf(f.ship.vx, f.ship.vy);
+  steps(&f, flight_controls(&input, &f), 1);
+  CHECK(!f.thrust && fabsf(speed - hypotf(f.ship.vx, f.ship.vy) - 17.f/GAME_HZ) < 0.001f);
+  input_button(&pad[PAD_START], 1);
+  input_focus_lost(&input);
+  CHECK(!pad[PAD_START].pressed && pad[PAD_START].released && !input.pad.rt && !input.pad.left_x);
+  input_consumed(&input);
+
+  // D-pad skips unaffordable slots, cycles through no purchase, and never
+  // repeats during catch-up. A commits exactly the part shown in the menu.
+  f.phase = RECOVERED;
+  f.cargo = QUOTA;
+  f.dock_time = DOCK_RESULTS;
+  const int buttons[] = {PAD_DOWN, PAD_DOWN, PAD_DOWN, PAD_UP, PAD_B, PAD_DOWN, PAD_A};
+  const int selected[] = {TRACTOR, JETS, NONE, JETS, NONE, TRACTOR, NONE};
+  for (size_t i = 0; i < sizeof(buttons)/sizeof(buttons[0]); i++) {
+    input_button(&pad[buttons[i]], 1);
+    steps(&f, flight_controls(&input, &f), 1);
+    input_consumed(&input);
+    CHECK(f.selected == selected[i] && !flight_controls(&input, &f).upgrade);
+    input_button(&pad[buttons[i]], 0);
+  }
+  CHECK(f.sector == 2 && installed(&f, TRACTOR));
   return 0;
 }
 
@@ -428,7 +471,7 @@ static int check_controls(void) {
 }
 
 int main(void) {
-  if (check_math() || check_boundaries() || check_input() || check_controls() || check_sectors() ||
+  if (check_math() || check_boundaries() || check_input() || check_gamepad() || check_controls() || check_sectors() ||
       check_extraction() || check_fractures() || check_upgrades())
     return 1;
   Flight f;

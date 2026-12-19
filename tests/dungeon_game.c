@@ -40,7 +40,7 @@ int main(int argc, char **argv) {
   Game *game = game_create(&allocator, 42);
   CHECK(game && audio && !game->paused && !game->room.tick);
   uint32_t seed = 42;
-  CHECK(game_trace_format(game, &seed) == 1001 && !seed);
+  CHECK(game_trace_format(game, &seed) == 1010 && !seed);
   CHECK(!game_replay_step(game, "", 1.f / GAME_HZ, NULL));
   CHECK(!game_replay_step(game, "D1 1 1 1 1 0 0 0 NaN", 1.f / GAME_HZ, &trace));
   CHECK(!game->paused && !game->room.tick && !trace.tick);
@@ -113,6 +113,47 @@ int main(int argc, char **argv) {
   input_button(left, 1);
   step(game, &input, NULL);
   CHECK(!r->cooldown && r->aim.x == aim.x && r->aim.y == aim.y);
+
+  // Twin sticks work with no pointer. Short trigger taps survive catch-up,
+  // and centering aim must not hand control back to a stationary mouse.
+  input_button(left, 0);
+  input_key(&input, TK_S, TK_NONE, 0);
+  input_key(&input, TK_D, TK_NONE, 0);
+  input.pad = (TitanGamepad){.connected=1, .left_x=-0.5f, .left_y=-0.125f,
+                            .right_x=-0.625f, .right_y=-0.25f};
+  TitanButton *pad = input.pad.buttons;
+  input_button(&pad[PAD_RT], 1);
+  input_button(&pad[PAD_RT], 0);
+  Vec2 previous = r->player;
+  step(game, &input, NULL);
+  CHECK(game->pad_aim && r->cooldown && r->aim.x < -0.9f && r->aim.y < 0);
+  CHECK(fabsf(r->player.x - previous.x + 0.5f * 6 / ROOM_HZ) < 0.00001f);
+  input.pad.right_x = input.pad.right_y = 0;
+  input_pointer(&input, 600, 100, 800, 600, 800, 600, 1);
+  step(game, &input, NULL);
+  CHECK(game->pad_aim && r->aim.x < -0.9f);
+  input.mouse_moved = 1;
+  step(game, &input, NULL);
+  CHECK(!game->pad_aim && r->aim.x > 0);
+  input_button(&pad[PAD_RT], 1);
+  input_button(&pad[PAD_START], 1);
+  step(game, &input, NULL);
+  CHECK(game->paused);
+  input_button(&pad[PAD_START], 0);
+  input_button(&pad[PAD_START], 1);
+  step(game, &input, NULL);
+  CHECK(!game->paused);
+  for (int i = 0; i < ROOM_FIRE_TICKS; i++)
+    step(game, &input, NULL);
+  CHECK(!r->cooldown);
+  input_button(&pad[PAD_RT], 0);
+  input_button(&pad[PAD_RT], 1);
+  step(game, &input, NULL);
+  CHECK(r->cooldown);
+  input_button(&pad[PAD_X], 1);
+  step(game, &input, NULL);
+  step(game, &input, NULL);
+  CHECK(r->tick == 1 && !r->cooldown);
 
   game_destroy(game, &allocator);
   audio_destroy(audio, &allocator);

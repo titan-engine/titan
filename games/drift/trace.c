@@ -13,7 +13,7 @@ void flight_record(GameTrace *trace, const GameInput *input, const Flight *f, Fl
   static const char phases[][sizeof("recovered")] = {"ready", "flying", "paused", "lost", "recovered"};
   static const char kinds[][sizeof("fragment")] = {"stone", "large", "rich", "fragment"};
   FILE *out = trace->file;
-  fprintf(out, "{\"tick\":%" PRIu64 ",\"input\":{\"turn\":%d,\"thrust\":%d,\"brake\":%d,\"fire\":%d,"
+  fprintf(out, "{\"tick\":%" PRIu64 ",\"input\":{\"turn\":%.9g,\"thrust\":%.9g,\"brake\":%.9g,\"fire\":%d,"
                "\"pause\":%d,\"restart\":%d,\"focus_lost\":%d",
           trace->tick, input->turn, input->thrust, input->brake, input->fire,
           input->pause, input->restart, input->focus_lost);

@@ -28,9 +28,9 @@ TITAN_API uint64_t game_tick(Game *game, uint64_t step);
 // Both outputs are optional and borrowed for this step only.
 TITAN_API void game_update_live(Game *game, const TitanInput *input, float dt, AudioMixer *audio, GameTrace *trace);
 // Latest drawable pixel position (top left), or NULL outside the focused window.
-// Return CURSOR_DRAWN only when the game drew its own pointer this frame.
+// pad_hints selects prompts only; return CURSOR_DRAWN when drawing a reticle.
 typedef enum { CURSOR_SYSTEM, CURSOR_DRAWN } GameCursor;
-TITAN_API GameCursor game_draw(const Game *game, int width, int height, const Vec2 *pointer);
+TITAN_API GameCursor game_draw(const Game *game, int width, int height, const Vec2 *pointer, int pad_hints);
 
 // Called before the first step. Return a positive output version and set *seed
 // (zero omits it from the header), or return zero to disable both modes.

@@ -8,7 +8,7 @@
 #define DUNGEON_VIEW_WIDTH 28.0f
 #define DUNGEON_VIEW_HEIGHT 18.0f
 
-void dungeon_draw(const Room *room, int width, int height, int paused);
+void dungeon_draw(const Room *room, int width, int height, int paused, int pad_hints);
 void dungeon_crosshair(Vec2 target);
 void dungeon_sound(AudioMixer *audio, const Room *room, RoomEvents events);
 
