@@ -85,6 +85,25 @@ int main(void) {
     if (cues[i].volleys) CHECK(e.y > e.x);
   }
 
+  // Same contact point, different materials. A volley shouldn't stack
+  // eight identical ricochets or drown out a damage cue.
+  RoomEvents hits = {.impact_count=1};
+  for (int i = 0; i < ROOM_IMPACTS; i++)
+    hits.impacts[i] = (RoomImpact){.pos={-ROOM_X, 0}, .kind=HIT_COVER};
+  audio_reset(audio);
+  dungeon_sound(audio, &room, hits);
+  Vec2 ice = energy(audio);
+  CHECK(ice.x > ice.y && ice.y > 0);
+  audio_reset(audio);
+  hits.impact_count = ROOM_IMPACTS;
+  dungeon_sound(audio, &room, hits);
+  CHECK(energy(audio).x == ice.x);
+  audio_reset(audio);
+  hits.impacts[0].kind = HIT_COVER_HOSTILE;
+  dungeon_sound(audio, &room, hits);
+  Vec2 fire = energy(audio);
+  CHECK(fire.x > fire.y && fire.y > 0 && fire.x != ice.x);
+
   // A killed sentry's charge should fade without waiting for a volley.
   audio_reset(audio);
   room.enemies[4].cooldown = 1;
