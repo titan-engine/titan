@@ -267,13 +267,40 @@ static void enemy(const RoomEnemy *e) {
   glPopMatrix();
 }
 
+// Use the actual path around cover. Each sample fades over one dash duration.
+static void dash_trail(const Room *room) {
+  int age = ROOM_DASH_COOLDOWN_TICKS - room->dash_cooldown;
+  if (age >= 2 * ROOM_DASH_TICKS)
+    return;
+  glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+  for (int i = 0; i < ROOM_DASH_TICKS && i <= age; i++) {
+    float fade = 1 - (float)(age - i) / ROOM_DASH_TICKS;
+    if (fade <= 0)
+      continue;
+    draw_push_facing(room->trail[i], room->dash_direction);
+    draw_glow(0, 0, 0.3f + 0.48f*fade, 0x139bf9, 0.36f*fade);
+    glBegin(GL_QUADS);
+    draw_tint(ICE, 0.48f*fade);
+    draw_diamond_quad(0, 0, 0.38f, 0.16f*fade);
+    if (i%3 == 0) {
+      for (int s = -1; s <= 1; s += 2)
+        draw_diamond_quad(0, s*(0.26f + 0.18f*fade), 0.24f, 0.06f);
+    }
+    glEnd();
+    glPopMatrix();
+  }
+  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+}
+
 static void player(const Room *room, float time) {
   draw_push_facing(room->player, room->aim);
   float cast = (float)room->cooldown / ROOM_FIRE_TICKS;
   int hurt = room->invulnerable > ROOM_INVULNERABLE_TICKS-16;
   draw_glow(0, 0, 1.52f, hurt ? FLAME : 0x17bbea, 0.52f);
   ring(0, 0, 0.58f, 0.032f, ICE, 0.65f);
-  if (room->invulnerable)
+  if (room->dash_ticks)
+    ring(0, 0, 0.72f, 0.08f, ICE, 1);
+  else if (room->invulnerable)
     ring(0, 0, 0.72f, 0.07f, hurt ? FLAME : IVORY, 0.68f+0.31f*sinf(time*36));
   // Windblown mantle, ivory hood and visor, then the wand and aim marker.
   for (int s = -1; s <= 1; s += 2)
@@ -350,8 +377,13 @@ static void hud(const Room *room, int paused) {
     diamond(9.38f + i*0.57f, 8.32f, 0.19f, 0.27f, i < alive ? FLAME : 0x373149);
   int clear = room->phase == ROOM_CLEAR;
   draw_text_centered(0, 8.59f, 0.076f, clear ? MINT : 0xffc880, clear ? "EXIT NORTH" : "EMBER VAULT");
-  draw_text_centered(0, -8.13f, 0.054f, 0xcac9e4,
-                     "WASD MOVE   MOUSE AIM   LEFT CLICK FIRE   ESC/P PAUSE   R RETRY");
+  draw_text(-12.48f, -8.13f, 0.050f, 0xcac9e4, "WASD MOVE");
+  float charge = 1 - (float)room->dash_cooldown / ROOM_DASH_COOLDOWN_TICKS;
+  float width = draw_text_width(0.050f, "SPACE DASH");
+  draw_text(-8.1f, -8.13f, 0.050f, room->dash_cooldown ? 0xaaa9c4 : ICE, "SPACE DASH");
+  rect(-8.1f, -8.74f, width, 0.11f, 0x484463);
+  rect(-8.1f, -8.74f, width*charge, 0.11f, ICE);
+  draw_text(-3.45f, -8.13f, 0.050f, 0xcac9e4, "MOUSE AIM   LMB FIRE   ESC/P PAUSE   R RETRY");
   if (!paused && room->phase != ROOM_WON && room->phase != ROOM_LOST)
     return;
   int won = room->phase == ROOM_WON;
@@ -385,6 +417,7 @@ void dungeon_draw(const Room *room, int width, int height, int paused) {
 
   float time = (float)room->tick / ROOM_HZ;
   vault(room, time);
+  dash_trail(room);
   if (room->phase == ROOM_FIGHT || room->phase == ROOM_LOST) {
     for (int i = 0; i < ROOM_ENEMIES; i++) {
       const RoomEnemy *e = &room->enemies[i];

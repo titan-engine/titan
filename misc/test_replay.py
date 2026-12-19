@@ -27,7 +27,7 @@ class DungeonReplayTests(unittest.TestCase):
         capture = subprocess.check_output(["build/dungeon/static/test/dungeon_game", "--record"], timeout=5)
         steps = [json.loads(line) for line in capture.splitlines()]
         self.assertEqual(steps[0]["input"], dict(move_x=-1, move_y=1, fire=1, pause=0, restart=0,
-                                                 focus_lost=0, aim_x=4, aim_y=0))
+                                                 focus_lost=0, dash=0, aim_x=4, aim_y=0))
         self.assertEqual(steps[1]["input"]["fire"], 0)
         focus = next(i for i, s in enumerate(steps) if s["input"]["focus_lost"])
         self.assertEqual([s["phase"] for s in steps[focus:focus+3]], ["paused", "paused", "fight"])
@@ -40,7 +40,13 @@ class DungeonReplayTests(unittest.TestCase):
             self.assertFalse(steps[retry["tick"]]["input"]["fire"])
         self.assertEqual(steps[-1]["input"]["aim_y"], 0)  # Outside the window.
 
-        header = {"trace": 1001, "hz": 120, "mode": "hot", "source": "observed"}
+        presses = [s for s in steps if s["input"]["dash"]]
+        self.assertEqual(len(presses), 2)
+        self.assertEqual(presses[0]["events"], [{"kind": "dash"}])
+        self.assertEqual(presses[1]["events"], [])  # Cooldown consumes the press.
+        self.assertEqual(sum({"kind": "dash"} in s["events"] for s in steps), 1)
+
+        header = {"trace": 1002, "hz": 120, "mode": "hot", "source": "observed"}
         original = [header, {"tick": 0, "build": {"game": "first"}}, {**steps[0], "hp": -1, "x": 999},
                     {"tick": 1, "build": {"game": "second"}}, *steps[1:]]
         cli = [sys.executable, "replay.py"]
@@ -52,6 +58,7 @@ class DungeonReplayTests(unittest.TestCase):
             self.assertEqual(events[1]["tick"], 0)
             self.assertEqual(events[1]["changes"]["aim_x"], 4)
             self.assertIn({"tick": 1, "kind": "fire", "seconds": 1/120}, events)
+            self.assertEqual([e["tick"] for e in events if e["kind"] == "dash"], [presses[0]["tick"]])
             self.assertEqual([e["tick"] for e in events if e["kind"] == "build"], [0, 1])
             html = Path(tmp)/"view.html"
             result = subprocess.run([*cli, "view", src, html], capture_output=True, timeout=5)
@@ -79,6 +86,20 @@ class DungeonReplayTests(unittest.TestCase):
                             actual = {**actual, "aim": expected["aim"]}
                         self.assertEqual(actual, expected)
 
+    def test_legacy_room(self):
+        header = {"trace": 1001, "hz": 120}
+        row = {"tick": 1, "input": dict(move_x=1, move_y=0, fire=1, pause=0, restart=0,
+                                        focus_lost=0, aim_x=0, aim_y=1)}
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp)/"old", Path(tmp)/"new"
+            src.write_text(json.dumps(header) + "\n" + json.dumps(row) + "\n")
+            subprocess.run([sys.executable, "replay.py", "run", src, dst], check=True, timeout=5)
+            start, _, step = replay.records(dst)
+            self.assertEqual(start["trace"], 1002)
+            self.assertEqual(step["input"], {**row["input"], "dash": 0})
+            self.assertEqual(step["events"], [{"kind": "fire"}])
+            self.assertAlmostEqual(step["x"], 0.05)
+
     def test_combat_events(self):
         # Shoot the western hound, then stand still through a sentry attack.
         inputs = "D1 0 0 1 0 0 0 -9 3\n" * 120 + "D1 0 0 0 0 0 0 0 0\n" * 800
@@ -94,7 +115,8 @@ class DungeonReplayTests(unittest.TestCase):
         idle = "D1 0 0 0 0 0 0 0 0\n"
         for bad in ("0 0 0 0 0 0 0\n", "D1 -2 0 0 0 0 0 0 0\n", "D1 0 0 2 0 0 0 0 0\n",
                     "D1 0 0 0 0 0 0 1\n", "D1 0 0 0 0 0 0 0 NaN\n", "D1 0 0 0 0 0 0 1e30 0\n",
-                    "D1 0 0 0 0 0 0 0 1junk\n", idle.rstrip()):
+                    "D1 0 0 0 0 0 0 0 1junk\n", "D2 0 0 0 0 0 0 2 0 0\n", "D2 0 0 0 0 0 0 0 0\n",
+                    "D1 0 0 0 0 0 0 1 0 0\n", idle.rstrip()):
             with self.subTest(bad=bad), self.assertRaises(subprocess.CalledProcessError) as invalid:
                 simulate(idle + bad, "dungeon/static")
             self.assertIn("Invalid replay input at tick 1", invalid.exception.stderr)
@@ -105,7 +127,7 @@ class DungeonReplayTests(unittest.TestCase):
         header, row = simulate(idle, "dungeon/static")
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp)/"room"
-            for key, value in (("move_y", 2), ("fire", True), ("pause", -1), ("aim_x", "0"),
+            for key, value in (("move_y", 2), ("dash", 2), ("dash", True), ("fire", True), ("pause", -1), ("aim_x", "0"),
                                ("aim_y", float("inf")), ("aim_x", float("nan")), ("extra", 0)):
                 bad = {**row, "input": {**row["input"], key: value}}
                 src.write_text(json.dumps(header) + "\n" + json.dumps(bad) + "\n")

@@ -40,7 +40,7 @@ int main(int argc, char **argv) {
   Game *game = game_create(&allocator, 42);
   CHECK(game && audio && !game->paused && !game->room.tick);
   uint32_t seed = 42;
-  CHECK(game_trace_format(game, &seed) == 1001 && !seed);
+  CHECK(game_trace_format(game, &seed) == 1002 && !seed);
   CHECK(!game_replay_step(game, "", 1.f / GAME_HZ, NULL));
   CHECK(!game_replay_step(game, "D1 1 1 1 1 0 0 0 NaN", 1.f / GAME_HZ, &trace));
   CHECK(!game->paused && !game->room.tick && !trace.tick);
@@ -77,6 +77,7 @@ int main(int argc, char **argv) {
   input_focus_lost(&input);
   tap(&input, TK_P);
   tap(&input, TK_R); // Focus loss wins over both shortcuts.
+  tap(&input, TK_SPACE);
   input_button(left, 1); // Refocus click must not shoot, even after resume.
   step(game, &input, audio);
   CHECK(game->paused && r->tick == tick && !audible(audio));
@@ -113,6 +114,24 @@ int main(int argc, char **argv) {
   input_button(left, 1);
   step(game, &input, NULL);
   CHECK(!r->cooldown && r->aim.x == aim.x && r->aim.y == aim.y);
+
+  // A tap between steps works even without a pointer. Pause freezes the
+  // dash; a new press on cooldown is consumed but never queued or repeated.
+  tap(&input, TK_SPACE);
+  step(game, &input, audio);
+  CHECK(r->dash_ticks == ROOM_DASH_TICKS && r->dash_direction.x > 0 && r->dash_direction.y < 0 && audible(audio));
+  tap(&input, TK_P);
+  step(game, &input, audio);
+  CHECK(game->paused && !audible(audio));
+  tap(&input, TK_SPACE);
+  step(game, &input, audio);
+  tap(&input, TK_P);
+  step(game, &input, audio);
+  CHECK(!game->paused && r->dash_ticks == ROOM_DASH_TICKS && r->dash_cooldown == ROOM_DASH_COOLDOWN_TICKS);
+  input_key(&input, TK_SPACE, TK_SPACE, 1);
+  for (int i = 0; i <= ROOM_DASH_COOLDOWN_TICKS; i++)
+    step(game, &input, NULL);
+  CHECK(!r->dash_cooldown && !r->dash_ticks);
 
   game_destroy(game, &allocator);
   audio_destroy(audio, &allocator);

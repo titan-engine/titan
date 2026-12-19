@@ -105,6 +105,8 @@ ninja dungeon-dynamic
 
 Clear all six enemies, then walk north through the open door. Use the pillars for cover. Move with **WASD**, aim the in-game crosshair with the **mouse**, and tap or hold the **left button** to fire. **Esc** or **P** pauses and resumes. Losing focus pauses automatically; release the mouse button before firing again. **R** retries the room, even while paused. **M** toggles sound and **Q** quits.
 
+Tap **Space** to dash in your **WASD** direction, or along your aim if standing still. You can aim and fire independently while dashing. The cyan trail marks a 0.15-second burst of invulnerability to bites and bolts; walls and pillars still block you. The bar under **SPACE DASH** refills in 0.8 seconds from launch. Press again when it's full; holding Space or tapping early won't queue another dash.
+
 Record a room in any build, then replay headlessly from the fixed layout:
 
 ```sh
@@ -113,7 +115,7 @@ Record a room in any build, then replay headlessly from the fixed layout:
 ./replay.py run build/vault.jsonl build/rerun.jsonl    # defaults to build/dungeon/hot/titan
 ```
 
-Dungeon v1 uses trace **1001**, without a seed. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, and pause, retry and focus loss. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
+Dungeon v2 uses trace **1002**, without a seed. Older **1001** traces replay with dash off. Each 120 Hz step records movement, world-space aim relative to the player, fire after release gating, the dash press, pause, retry and focus loss. A `dash` event marks a successful launch; `dash_ticks` and `dash_cooldown` count down in simulation ticks. Input applies at tick N−1; events and player telemetry are at N, including paused and retry steps. `run` feeds only controls, not captured state or hot build changes. Use `--exe build/dungeon/static/titan` or `--exe build/dungeon/dynamic/titan` after building `dungeon-static` or `dungeon-dynamic`. The HTML viewer and flight report are Drift-only.
 
 ## Engine profiler
 

@@ -73,7 +73,7 @@ int main(void) {
   dungeon_sound(audio, &room, (RoomEvents){0});
   CHECK(v2_len_sq(energy(audio)) == 0);
   const RoomEvents cues[] = {
-    {.fired=1}, {.hurt=1}, {.opened=1}, {.won=1}, {.lost=1},
+    {.dashed=1}, {.fired=1}, {.hurt=1}, {.opened=1}, {.won=1}, {.lost=1},
     {.hits=1u}, {.kills=1u}, {.volleys=1u << 5},
   };
   for (size_t i = 0; i < sizeof(cues)/sizeof(*cues); i++) {
