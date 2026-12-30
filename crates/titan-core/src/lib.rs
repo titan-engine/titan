@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), no_std)]
 
+mod audio;
 mod canvas;
 mod frame;
 mod game;
@@ -14,6 +15,7 @@ mod screen;
 mod sprite;
 mod text;
 
+pub use audio::{Mixer, Sound};
 pub use canvas::Canvas;
 pub use frame::{Color, Frame};
 pub use game::{Draw, Game};
