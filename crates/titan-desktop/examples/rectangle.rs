@@ -2,10 +2,16 @@
 
 use std::{error::Error, time::Duration};
 
-use titan_core::{Color, Draw, Frame, Game, Input, Key};
+use titan_core::{Color, Config, Draw, Frame, Game, Input, Key};
+
+const CONFIG: Config = Config {
+    title: "Rectangle",
+    width: 320,
+    height: 180,
+};
 
 /// Pixels per second.
-const SPEED: f32 = 400.0;
+const SPEED: f32 = 100.0;
 
 const COLORS: [Color; 3] = [
     Color::rgb(255, 176, 59),
@@ -38,15 +44,15 @@ impl Game for Rectangle {
 impl Draw<Frame<'_>> for Rectangle {
     fn draw(&self, frame: &mut Frame<'_>) {
         frame.clear(Color::rgb(24, 26, 38));
-        frame.fill_rect(self.x as i32, self.y as i32, 120, 80, COLORS[self.color]);
+        frame.fill_rect(self.x as i32, self.y as i32, 32, 20, COLORS[self.color]);
     }
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     let game = Rectangle {
-        x: 100.0,
-        y: 100.0,
+        x: 144.0,
+        y: 80.0,
         color: 0,
     };
-    titan_desktop::run("Titan", game)
+    titan_desktop::run(CONFIG, game)
 }

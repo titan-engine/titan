@@ -9,11 +9,13 @@ mod frame;
 mod game;
 mod input;
 mod runner;
+mod screen;
 
 pub use frame::{Color, Frame};
 pub use game::{Draw, Game};
 pub use input::{Input, Key};
 pub use runner::Runner;
+pub use screen::{Config, Viewport};
 
 use core::time::Duration;
 
