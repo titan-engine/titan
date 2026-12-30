@@ -16,18 +16,20 @@ a new platform means writing a backend, not changing the engine.
 
 ## Try it
 
+Play Pong with two players on one keyboard:
+
 ```sh
-cargo run -p rectangle
+cargo run -p pong
 ```
 
 The same game also runs in the browser, using [Trunk](https://trunkrs.dev):
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cd examples/rectangle && trunk serve --open
+cd examples/pong && trunk serve --open
 ```
 
-Move the rectangle with the arrow keys or WASD, and press space to change its color.
+[`examples`](examples) contains all games that can be run this way.
 
 ## License
 
