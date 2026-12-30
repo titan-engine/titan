@@ -26,6 +26,8 @@ const COLORS: [Color; 3] = [
 pub struct Rectangle {
     x: f32,
     y: f32,
+    /// The position before the latest update.
+    previous: (f32, f32),
     color: usize,
 }
 
@@ -35,6 +37,7 @@ impl Rectangle {
         Self {
             x: 144.0,
             y: 80.0,
+            previous: (144.0, 80.0),
             color: 0,
         }
     }
@@ -48,6 +51,8 @@ impl Default for Rectangle {
 
 impl Game for Rectangle {
     fn update(&mut self, input: &Input, dt: Duration) {
+        self.previous = (self.x, self.y);
+
         let axis = |negative: [Key; 2], positive: [Key; 2]| {
             let held = |keys: [Key; 2]| f32::from(keys.iter().any(|&key| input.is_down(key)));
             held(positive) - held(negative)
@@ -63,8 +68,10 @@ impl Game for Rectangle {
 }
 
 impl Draw<Frame<'_>> for Rectangle {
-    fn draw(&self, frame: &mut Frame<'_>) {
+    fn draw(&self, frame: &mut Frame<'_>, interpolation: f32) {
+        let x = self.previous.0 + (self.x - self.previous.0) * interpolation;
+        let y = self.previous.1 + (self.y - self.previous.1) * interpolation;
         frame.clear(Color::rgb(24, 26, 38));
-        frame.fill_rect(self.x as i32, self.y as i32, 32, 20, COLORS[self.color]);
+        frame.fill_rect(x as i32, y as i32, 32, 20, COLORS[self.color]);
     }
 }

@@ -28,6 +28,9 @@ struct Dot {
 }
 
 impl Game for Dot {
+    // The dot moves by one pixel per step.
+    const STEP: Duration = Duration::from_millis(10);
+
     fn update(&mut self, input: &Input, dt: Duration) {
         if input.is_down(Key::ArrowRight) {
             self.x += 100.0 * dt.as_secs_f32();
@@ -39,18 +42,19 @@ impl Game for Dot {
 }
 
 impl Draw<Frame<'_>> for Dot {
-    fn draw(&self, frame: &mut Frame<'_>) {
+    fn draw(&self, frame: &mut Frame<'_>, _: f32) {
         frame.clear(Color::BLACK);
         frame.fill_rect(self.x.round() as i32, self.y, 1, 1, Color::WHITE);
     }
 }
 
 /// A second renderer, standing in for one that isn't based on pixels.
-struct Positions(Vec<(f32, i32)>);
+#[derive(Default)]
+struct Positions(Vec<(f32, i32, f32)>);
 
 impl Draw<Positions> for Dot {
-    fn draw(&self, positions: &mut Positions) {
-        positions.0.push((self.x, self.y));
+    fn draw(&self, positions: &mut Positions, interpolation: f32) {
+        positions.0.push((self.x, self.y, interpolation));
     }
 }
 
@@ -109,8 +113,64 @@ fn a_game_can_support_several_renderers() {
     let clock = ManualClock::default();
     let runner = Runner::new(Dot::default(), &clock);
 
-    let mut positions = Positions(Vec::new());
+    let mut positions = Positions::default();
     runner.draw(&mut positions);
-    assert_eq!(positions.0, [(0.0, 0)]);
+    assert_eq!(positions.0, [(0.0, 0, 0.0)]);
     assert_eq!(dot_position(&runner), (0, 0));
+}
+
+#[test]
+fn frame_rate_does_not_change_the_result() {
+    let run = |frame_times: &[u64]| {
+        let clock = ManualClock::default();
+        let mut runner = Runner::new(Dot::default(), &clock);
+        runner.input_mut().press(Key::ArrowRight);
+        for &ms in frame_times {
+            clock.advance(ms);
+            runner.update();
+        }
+        let mut positions = Positions::default();
+        runner.draw(&mut positions);
+        positions.0
+    };
+
+    // The same 90 ms, in frames that are shorter, longer and more uneven than a step.
+    let expected = run(&[10; 9]);
+    assert_eq!(run(&[3; 30]), expected);
+    assert_eq!(run(&[90]), expected);
+    assert_eq!(run(&[1, 47, 0, 4, 38]), expected);
+}
+
+#[test]
+fn presses_wait_for_the_next_step() {
+    let clock = ManualClock::default();
+    let mut runner = Runner::new(Dot::default(), &clock);
+
+    // A tap during a frame that is too short for a step.
+    runner.input_mut().press(Key::Space);
+    runner.input_mut().release(Key::Space);
+    clock.advance(4);
+    runner.update();
+    assert_eq!(dot_position(&runner), (0, 0));
+
+    // The next frame has two steps, but only the first one sees the press.
+    clock.advance(16);
+    runner.update();
+    assert_eq!(dot_position(&runner), (0, 1));
+}
+
+#[test]
+fn draws_between_steps() {
+    let clock = ManualClock::default();
+    let mut runner = Runner::new(Dot::default(), &clock);
+    let mut positions = Positions::default();
+    for _ in 0..3 {
+        clock.advance(15);
+        runner.update();
+        runner.draw(&mut positions);
+    }
+    assert_eq!(
+        positions.0.iter().map(|p| p.2).collect::<Vec<_>>(),
+        [0.5, 0.0, 0.5]
+    );
 }

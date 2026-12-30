@@ -29,8 +29,9 @@ const DEFAULT_WINDOW_SIZE: (u32, u32) = (1280, 720);
 
 /// Opens a window and runs `game` until the window is closed.
 ///
-/// The game is updated and drawn once per screen refresh. Its [`Frame`] always has the size
-/// given in `config`, and is scaled to the window as described in [`Viewport::fit`].
+/// The game is drawn once per screen refresh, and updated in steps of [`Game::STEP`]. Its
+/// [`Frame`] always has the size given in `config`, and is scaled to the window as described in
+/// [`Viewport::fit`].
 ///
 /// This must be called on the main thread, and only once per program.
 ///
