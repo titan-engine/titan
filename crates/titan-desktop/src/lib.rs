@@ -3,6 +3,7 @@
 //! [`run`] opens a window and runs a game in it.
 
 mod keyboard;
+mod scale;
 
 use std::{
     error::Error,
@@ -12,33 +13,37 @@ use std::{
 };
 
 use softbuffer::{Context, Surface};
-use titan_core::{Draw, Frame, Game, Runner};
+use titan_core::{Config, Draw, Frame, Game, Runner, Viewport};
 use titan_std::StdClock;
 use winit::{
     application::ApplicationHandler,
+    dpi::LogicalSize,
     event::{ElementState, KeyEvent, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle},
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
     window::{Window, WindowId},
 };
 
+/// The space that a new window may take up, in logical pixels.
+const DEFAULT_WINDOW_SIZE: (u32, u32) = (1280, 720);
+
 /// Opens a window and runs `game` until the window is closed.
 ///
-/// The game is updated and drawn once per screen refresh. Its [`Frame`] is as large as the
-/// window in physical pixels, and can change size at any time.
+/// The game is updated and drawn once per screen refresh. Its [`Frame`] always has the size
+/// given in `config`, and is scaled to the window as described in [`Viewport::fit`].
 ///
 /// This must be called on the main thread, and only once per program.
 ///
 /// # Errors
 ///
 /// Returns an error if the window can't be created or drawn to.
-pub fn run<G>(title: &str, game: G) -> Result<(), Box<dyn Error>>
+pub fn run<G>(config: Config<'_>, game: G) -> Result<(), Box<dyn Error>>
 where
     G: Game + for<'a> Draw<Frame<'a>>,
 {
     let event_loop = EventLoop::new()?;
     let mut app = App {
-        title,
+        config,
         context: Context::new(event_loop.owned_display_handle())?,
         runner: Runner::new(game, StdClock::new()),
         view: None,
@@ -49,7 +54,7 @@ where
 }
 
 struct App<'a, G> {
-    title: &'a str,
+    config: Config<'a>,
     context: Context<OwnedDisplayHandle>,
     runner: Runner<G, StdClock>,
     /// Created once the event loop is running.
@@ -74,8 +79,8 @@ where
 {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.view.is_none() {
-            let result =
-                View::new(event_loop, &self.context, self.title).map(|view| self.view = Some(view));
+            let result = View::new(event_loop, &self.context, self.config)
+                .map(|view| self.view = Some(view));
             self.check(event_loop, result);
         }
     }
@@ -128,6 +133,9 @@ where
 struct View {
     window: Rc<Window>,
     surface: Surface<OwnedDisplayHandle, Rc<Window>>,
+    /// The game's frame, before scaling.
+    pixels: Vec<u32>,
+    size: (u32, u32),
     /// When to request the next frame, if that hasn't happened yet.
     next_frame: Option<Instant>,
 }
@@ -136,15 +144,24 @@ impl View {
     fn new(
         event_loop: &ActiveEventLoop,
         context: &Context<OwnedDisplayHandle>,
-        title: &str,
+        config: Config<'_>,
     ) -> Result<Self, Box<dyn Error>> {
-        let attributes = Window::default_attributes().with_title(title);
+        let size = (config.width, config.height);
+        let initial = Viewport::fit(size, DEFAULT_WINDOW_SIZE);
+        let attributes = Window::default_attributes()
+            .with_title(config.title)
+            .with_inner_size(LogicalSize::new(
+                initial.width.max(1),
+                initial.height.max(1),
+            ));
         let window = Rc::new(event_loop.create_window(attributes)?);
         let surface = Surface::new(context, window.clone())?;
         window.request_redraw();
         Ok(Self {
             window,
             surface,
+            pixels: vec![0; size.0 as usize * size.1 as usize],
+            size,
             next_frame: None,
         })
     }
@@ -198,7 +215,8 @@ impl View {
 
         self.surface.resize(width, height)?;
         let mut buffer = self.surface.buffer_mut()?;
-        draw(&mut Frame::new(&mut buffer, size.width, size.height));
+        draw(&mut Frame::new(&mut self.pixels, self.size.0, self.size.1));
+        scale::scale(&self.pixels, self.size, &mut buffer, size.width);
         self.window.pre_present_notify();
         buffer.present()?;
         Ok(())
