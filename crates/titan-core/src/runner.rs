@@ -1,6 +1,6 @@
 use core::time::Duration;
 
-use crate::{Clock, Draw, Game, Input};
+use crate::{Audio, Clock, Draw, Game, Input};
 
 /// The longest time that a game catches up on in one frame.
 ///
@@ -48,15 +48,16 @@ impl<G: Game, C: Clock> Runner<G, C> {
     /// Advances the game by as many steps as fit in the time since the previous call.
     ///
     /// Time that is left over counts towards the next call. After a pause of more than 100 ms,
-    /// the game continues as if only 100 ms had passed.
-    pub fn update(&mut self) {
+    /// the game continues as if only 100 ms had passed. The game's sounds are played with
+    /// `audio`.
+    pub fn update(&mut self, audio: &mut dyn Audio) {
         let now = self.clock.now();
         self.remaining += now.saturating_sub(self.last_update).min(MAX_CATCH_UP);
         self.last_update = now;
 
         while self.remaining >= G::STEP {
             self.remaining -= G::STEP;
-            self.game.update(&self.input, G::STEP);
+            self.game.update(&self.input, audio, G::STEP);
             self.input.end_update();
         }
     }

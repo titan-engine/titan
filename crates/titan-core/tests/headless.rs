@@ -2,7 +2,10 @@
 
 use std::{cell::Cell, time::Duration};
 
-use titan_core::{Canvas, Clock, Color, Draw, Frame, Game, Input, Key, Runner, math::Vec2};
+use titan_core::{
+    Audio, Canvas, Clock, Color, Draw, Frame, Game, Input, Key, Mixer, Runner, Silence, Sound,
+    math::Vec2,
+};
 
 /// A clock that only moves when told to.
 #[derive(Default)]
@@ -20,7 +23,10 @@ impl Clock for &ManualClock {
     }
 }
 
-/// A pixel that moves right at 100 pixels per second, and down one row per press of space.
+const BEEP: Sound = Sound::new(&[0.5, -0.5], 1000);
+
+/// A pixel that moves right at 100 pixels per second, and down one row per press of space, with
+/// a beep.
 #[derive(Default)]
 struct Dot {
     x: f32,
@@ -31,12 +37,13 @@ impl Game for Dot {
     // The dot moves by one pixel per step.
     const STEP: Duration = Duration::from_millis(10);
 
-    fn update(&mut self, input: &Input, dt: Duration) {
+    fn update(&mut self, input: &Input, audio: &mut dyn Audio, dt: Duration) {
         if input.is_down(Key::ArrowRight) {
             self.x += 100.0 * dt.as_secs_f32();
         }
         if input.just_pressed(Key::Space) {
             self.y += 1;
+            audio.play(BEEP);
         }
     }
 }
@@ -78,17 +85,17 @@ fn input_and_time_move_the_dot() {
     runner.input_mut().press(Key::ArrowRight);
     runner.input_mut().press(Key::Space);
     clock.advance(20);
-    runner.update();
+    runner.update(&mut Silence);
     assert_eq!(dot_position(&runner), (2, 1));
 
     // Both keys are still held: moving continues, but space only counts once.
     clock.advance(30);
-    runner.update();
+    runner.update(&mut Silence);
     assert_eq!(dot_position(&runner), (5, 1));
 
     runner.input_mut().release(Key::ArrowRight);
     clock.advance(50);
-    runner.update();
+    runner.update(&mut Silence);
     assert_eq!(dot_position(&runner), (5, 1));
 }
 
@@ -99,12 +106,12 @@ fn long_pauses_are_capped() {
     runner.input_mut().press(Key::ArrowRight);
 
     clock.advance(60_000);
-    runner.update();
+    runner.update(&mut Silence);
     assert_eq!(dot_position(&runner), (10, 0));
 
     // The rest of the pause isn't carried over.
     clock.advance(10);
-    runner.update();
+    runner.update(&mut Silence);
     assert_eq!(dot_position(&runner), (11, 0));
 }
 
@@ -127,7 +134,7 @@ fn frame_rate_does_not_change_the_result() {
         runner.input_mut().press(Key::ArrowRight);
         for &ms in frame_times {
             clock.advance(ms);
-            runner.update();
+            runner.update(&mut Silence);
         }
         let mut positions = Positions::default();
         runner.draw(&mut positions);
@@ -150,12 +157,12 @@ fn presses_wait_for_the_next_step() {
     runner.input_mut().press(Key::Space);
     runner.input_mut().release(Key::Space);
     clock.advance(4);
-    runner.update();
+    runner.update(&mut Silence);
     assert_eq!(dot_position(&runner), (0, 0));
 
     // The next frame has two steps, but only the first one sees the press.
     clock.advance(16);
-    runner.update();
+    runner.update(&mut Silence);
     assert_eq!(dot_position(&runner), (0, 1));
 }
 
@@ -166,11 +173,25 @@ fn draws_between_steps() {
     let mut positions = Positions::default();
     for _ in 0..3 {
         clock.advance(15);
-        runner.update();
+        runner.update(&mut Silence);
         runner.draw(&mut positions);
     }
     assert_eq!(
         positions.0.iter().map(|p| p.2).collect::<Vec<_>>(),
         [0.5, 0.0, 0.5]
     );
+}
+
+#[test]
+fn games_can_be_heard_without_a_device() {
+    let clock = ManualClock::default();
+    let mut runner = Runner::new(Dot::default(), &clock);
+    let mut mixer = Mixer::new(1000, 1);
+    runner.input_mut().press(Key::Space);
+    clock.advance(20);
+    runner.update(&mut mixer);
+
+    let mut samples = [9.0; 4];
+    mixer.fill(&mut samples);
+    assert_eq!(samples, [0.5, -0.5, 0.0, 0.0]);
 }

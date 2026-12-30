@@ -1,7 +1,7 @@
 use std::{error::Error, num::NonZeroU32, sync::Arc};
 
 use softbuffer::{Context, Surface};
-use titan_core::{Config, Draw, Frame, Game, Runner};
+use titan_core::{Audio, Config, Draw, Frame, Game, Runner};
 use titan_std::StdClock;
 use winit::{event_loop::OwnedDisplayHandle, window::Window};
 
@@ -36,8 +36,12 @@ impl<G> Renderer<G> for Software
 where
     G: Game + for<'a> Draw<Frame<'a>>,
 {
-    fn render(&mut self, runner: &mut Runner<G, StdClock>) -> Result<Shown, Box<dyn Error>> {
-        runner.update();
+    fn render(
+        &mut self,
+        runner: &mut Runner<G, StdClock>,
+        audio: &mut dyn Audio,
+    ) -> Result<Shown, Box<dyn Error>> {
+        runner.update(audio);
 
         let size = self.window.inner_size();
         let (Some(width), Some(height)) =

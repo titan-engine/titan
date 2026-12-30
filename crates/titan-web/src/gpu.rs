@@ -4,7 +4,7 @@ use std::{
     rc::Rc,
 };
 
-use titan_core::{Draw, Game, Runner, Viewport};
+use titan_core::{Audio, Draw, Game, Runner, Viewport};
 use titan_wgpu::{
     Lost, Screen, WgpuCanvas,
     wgpu::{InstanceDescriptor, SurfaceTarget, util::new_instance_with_webgpu_detection},
@@ -105,8 +105,12 @@ impl<G> Renderer<G> for Gpu
 where
     G: Game + Draw<WgpuCanvas>,
 {
-    fn render(&mut self, runner: &mut Runner<G, WebClock>) -> Result<(), JsValue> {
-        runner.update();
+    fn render(
+        &mut self,
+        runner: &mut Runner<G, WebClock>,
+        audio: &mut dyn Audio,
+    ) -> Result<(), JsValue> {
+        runner.update(audio);
         let mut connection = self.connection.borrow_mut();
         let Some(Connection {
             screen,

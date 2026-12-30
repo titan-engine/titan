@@ -1,6 +1,6 @@
 use core::time::Duration;
 
-use crate::Input;
+use crate::{Audio, Input};
 
 /// A game's state and logic, independent of platform and renderer.
 ///
@@ -8,7 +8,7 @@ use crate::Input;
 ///
 /// ```
 /// use std::time::Duration;
-/// use titan_core::{Canvas, Color, Draw, Game, Input, Key, math::Vec2};
+/// use titan_core::{Audio, Canvas, Color, Draw, Game, Input, Key, math::Vec2};
 ///
 /// #[derive(Default)]
 /// struct Player {
@@ -17,7 +17,7 @@ use crate::Input;
 /// }
 ///
 /// impl Game for Player {
-///     fn update(&mut self, input: &Input, dt: Duration) {
+///     fn update(&mut self, input: &Input, _: &mut dyn Audio, dt: Duration) {
 ///         self.previous = self.position;
 ///         let direction = input.axis(&[Key::ArrowLeft], &[Key::ArrowRight]);
 ///         self.position.x += direction * 100.0 * dt.as_secs_f32();
@@ -43,7 +43,7 @@ pub trait Game {
     ///
     /// Because the time step never varies, the game behaves the same at every frame rate.
     /// There can be several updates between two frames, or none.
-    fn update(&mut self, input: &Input, dt: Duration);
+    fn update(&mut self, input: &Input, audio: &mut dyn Audio, dt: Duration);
 }
 
 /// Draws a game using the renderer `R`.

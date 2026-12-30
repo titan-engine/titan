@@ -4,7 +4,7 @@
 
 use core::time::Duration;
 
-use titan_core::{Canvas, Color, Config, Draw, Game, Input, Key, math::Vec2};
+use titan_core::{Audio, Canvas, Color, Config, Draw, Game, Input, Key, math::Vec2};
 
 /// How the game is shown.
 pub const CONFIG: Config = Config {
@@ -49,7 +49,7 @@ impl Default for Rectangle {
 }
 
 impl Game for Rectangle {
-    fn update(&mut self, input: &Input, dt: Duration) {
+    fn update(&mut self, input: &Input, _: &mut dyn Audio, dt: Duration) {
         self.previous = self.position;
         let direction = Vec2::new(
             input.axis(&[Key::ArrowLeft, Key::KeyA], &[Key::ArrowRight, Key::KeyD]),

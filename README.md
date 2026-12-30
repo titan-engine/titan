@@ -11,9 +11,9 @@ a new platform means writing a backend, not changing the engine.
 |---|---|
 | [`titan-core`](crates/titan-core) | Platform-independent core |
 | [`titan-std`](crates/titan-std) | Backend using the Rust standard library |
-| [`titan-desktop`](crates/titan-desktop) | Window and keyboard input for Linux, macOS and Windows |
+| [`titan-desktop`](crates/titan-desktop) | Window, keyboard input and sound for Linux, macOS and Windows |
 | [`titan-wgpu`](crates/titan-wgpu) | GPU renderer based on `wgpu`, used by the backends |
-| [`titan-web`](crates/titan-web) | Canvas and keyboard input for browsers |
+| [`titan-web`](crates/titan-web) | Canvas, keyboard input and sound for browsers |
 
 ## Try it
 
@@ -22,6 +22,9 @@ Play Pong with two players on one keyboard:
 ```sh
 cargo run -p pong
 ```
+
+On Linux, this needs `pkg-config` and the headers of ALSA, for example from `libasound2-dev` on
+Debian and Ubuntu.
 
 The same game also runs in the browser, using [Trunk](https://trunkrs.dev):
 

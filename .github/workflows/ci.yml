@@ -42,6 +42,9 @@ jobs:
           # PRs can use the cache from main, but don't fill up the storage with their own.
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      - name: Install ALSA
+        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends libasound2-dev
+
       # Each check runs even if an earlier one failed, so one run reports everything.
       - name: Formatting
         if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
@@ -59,7 +62,7 @@ jobs:
           --target wasm32-unknown-unknown --target thumbv7em-none-eabihf
           -- -D warnings
 
-      - name: Clippy (desktop without GPU support)
+      - name: Clippy (desktop without default features)
         if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
         run: cargo clippy -p titan-desktop --no-default-features --locked -- -D warnings
 
@@ -108,10 +111,13 @@ jobs:
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      # The runners have no GPU, and only Linux doesn't come with a software renderer.
-      - name: Install software Vulkan
+      # Sound on Linux needs ALSA. The runners also have no GPU, and only Linux doesn't come
+      # with a software renderer.
+      - name: Install ALSA and software Vulkan
         if: ${{ runner.os == 'Linux' }}
-        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends mesa-vulkan-drivers
+        run: >
+          sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends
+          libasound2-dev mesa-vulkan-drivers
 
       - name: Tests
         run: cargo nextest run --workspace --locked --profile ci

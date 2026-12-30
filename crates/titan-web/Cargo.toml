@@ -23,11 +23,20 @@ wasm-bindgen-futures = { version = "0.4", optional = true }
 [dependencies.web-sys]
 version = "0.3.108"
 features = [
+    "AudioBuffer",
+    "AudioBufferSourceNode",
+    "AudioContext",
+    "AudioContextState",
+    "AudioDestinationNode",
+    "AudioNode",
+    "AudioParam",
+    "BaseAudioContext",
     "CanvasRenderingContext2d",
     "CssStyleDeclaration",
     "Document",
     "Event",
     "EventTarget",
+    "GainNode",
     "HtmlCanvasElement",
     "HtmlElement",
     "ImageData",
