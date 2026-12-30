@@ -3,6 +3,7 @@
 /// `KeyW` is the key above `KeyS` on every layout, whatever letter is printed on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[repr(u8)] // Limits this to 256 keys, which is what `KeySet` can hold.
 pub enum Key {
     ArrowUp,
     ArrowDown,
@@ -17,9 +18,31 @@ pub enum Key {
     Escape,
 }
 
-impl Key {
-    const fn bit(self) -> u32 {
-        1 << self as u32
+/// A set of keys, with one bit for every possible `u8`.
+#[derive(Debug, Clone, Default)]
+struct KeySet([u32; 8]);
+
+impl KeySet {
+    fn contains(&self, key: u8) -> bool {
+        self.0[usize::from(key / 32)] & (1 << (key % 32)) != 0
+    }
+
+    fn insert(&mut self, key: u8) {
+        self.0[usize::from(key / 32)] |= 1 << (key % 32);
+    }
+
+    fn remove(&mut self, key: u8) {
+        self.0[usize::from(key / 32)] &= !(1 << (key % 32));
+    }
+
+    fn insert_all(&mut self, other: &Self) {
+        for (word, other) in self.0.iter_mut().zip(other.0) {
+            *word |= other;
+        }
+    }
+
+    fn clear(&mut self) {
+        *self = Self::default();
     }
 }
 
@@ -28,60 +51,74 @@ impl Key {
 /// Backends report changes with [`press`](Self::press) and [`release`](Self::release).
 #[derive(Debug, Clone, Default)]
 pub struct Input {
-    // One bit per key.
-    down: u32,
-    pressed: u32,
-    released: u32,
+    down: KeySet,
+    pressed: KeySet,
+    released: KeySet,
 }
 
 impl Input {
     /// Returns whether `key` is currently held down.
     pub fn is_down(&self, key: Key) -> bool {
-        self.down & key.bit() != 0
+        self.down.contains(key as u8)
     }
 
     /// Returns whether `key` was pressed since the previous update.
     ///
     /// This also catches a key that has already been released again.
     pub fn just_pressed(&self, key: Key) -> bool {
-        self.pressed & key.bit() != 0
+        self.pressed.contains(key as u8)
     }
 
     /// Returns whether `key` was released since the previous update.
     pub fn just_released(&self, key: Key) -> bool {
-        self.released & key.bit() != 0
+        self.released.contains(key as u8)
     }
 
     /// Records that `key` was pressed. Does nothing if it's already down, as with key repeat.
     pub fn press(&mut self, key: Key) {
-        self.pressed |= key.bit() & !self.down;
-        self.down |= key.bit();
+        if !self.is_down(key) {
+            self.pressed.insert(key as u8);
+            self.down.insert(key as u8);
+        }
     }
 
     /// Records that `key` was released. Does nothing if it isn't down.
     pub fn release(&mut self, key: Key) {
-        self.released |= key.bit() & self.down;
-        self.down &= !key.bit();
+        if self.is_down(key) {
+            self.released.insert(key as u8);
+            self.down.remove(key as u8);
+        }
     }
 
     /// Releases every key.
     ///
     /// Backends should call this when losing focus, because they won't see later releases.
     pub fn release_all(&mut self) {
-        self.released |= self.down;
-        self.down = 0;
+        self.released.insert_all(&self.down);
+        self.down.clear();
     }
 
     /// Forgets which keys were just pressed or released, keeping those held down.
     pub(crate) fn end_update(&mut self) {
-        self.pressed = 0;
-        self.released = 0;
+        self.pressed.clear();
+        self.released.clear();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_set_keeps_all_256_keys_apart() {
+        for key in 0..=u8::MAX {
+            let mut set = KeySet::default();
+            set.insert(key);
+            assert!((0..=u8::MAX).all(|other| set.contains(other) == (other == key)));
+            set.remove(key);
+            assert!(!set.contains(key));
+        }
+    }
 
     #[test]
     fn holding_a_key_is_one_press() {
