@@ -21,6 +21,10 @@ pub use screen::{Config, Viewport};
 pub use sprite::Sprite;
 pub use text::text_size;
 
+/// Vectors, matrices and other math, from the [`glam`] crate.
+#[doc(no_inline)]
+pub use glam as math;
+
 use core::time::Duration;
 
 /// A monotonic clock.

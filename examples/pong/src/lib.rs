@@ -7,7 +7,7 @@ extern crate alloc;
 use alloc::string::ToString;
 use core::time::Duration;
 
-use titan_core::{Color, Config, Draw, Frame, Game, Input, Key, text_size};
+use titan_core::{Color, Config, Draw, Frame, Game, Input, Key, math::Vec2};
 
 /// How the game is shown.
 pub const CONFIG: Config = Config {
@@ -20,14 +20,13 @@ pub const CONFIG: Config = Config {
 const WIDTH: f32 = 320.0;
 const HEIGHT: f32 = 180.0;
 
-const PADDLE_WIDTH: f32 = 4.0;
-const PADDLE_HEIGHT: f32 = 32.0;
+const PADDLE_SIZE: Vec2 = Vec2::new(4.0, 32.0);
 const PADDLE_SPEED: f32 = 180.0;
 /// The space between a paddle and the edge behind it.
 const PADDLE_MARGIN: f32 = 12.0;
 
-const BALL_SIZE: f32 = 4.0;
-const BALL_START: (f32, f32) = ((WIDTH - BALL_SIZE) / 2.0, (HEIGHT - BALL_SIZE) / 2.0);
+const BALL_SIZE: Vec2 = Vec2::splat(4.0);
+const BALL_START: Vec2 = Vec2::new((WIDTH - BALL_SIZE.x) / 2.0, (HEIGHT - BALL_SIZE.y) / 2.0);
 /// The horizontal speed of the ball, which grows with every hit.
 const SERVE_SPEED: f32 = 130.0;
 const SPEED_PER_HIT: f32 = 12.0;
@@ -65,11 +64,12 @@ impl Side {
         }
     }
 
-    fn paddle_x(self) -> f32 {
-        match self {
+    fn paddle_start(self) -> Vec2 {
+        let x = match self {
             Self::Left => PADDLE_MARGIN,
-            Self::Right => WIDTH - PADDLE_MARGIN - PADDLE_WIDTH,
-        }
+            Self::Right => WIDTH - PADDLE_MARGIN - PADDLE_SIZE.x,
+        };
+        Vec2::new(x, (HEIGHT - PADDLE_SIZE.y) / 2.0)
     }
 }
 
@@ -86,9 +86,9 @@ enum Phase {
 /// The top-left corners of everything that moves.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Positions {
-    /// The y coordinates of the left and right paddle.
-    paddles: [f32; 2],
-    ball: (f32, f32),
+    /// The left and the right paddle.
+    paddles: [Vec2; 2],
+    ball: Vec2,
 }
 
 /// The state of the game.
@@ -96,7 +96,7 @@ struct Positions {
 pub struct Pong {
     phase: Phase,
     scores: [u32; 2],
-    velocity: (f32, f32),
+    velocity: Vec2,
     current: Positions,
     /// The positions before the latest update, for smooth drawing.
     previous: Positions,
@@ -106,13 +106,13 @@ impl Pong {
     /// Creates a game that waits for the players to start.
     pub fn new() -> Self {
         let start = Positions {
-            paddles: [(HEIGHT - PADDLE_HEIGHT) / 2.0; 2],
+            paddles: [Side::Left.paddle_start(), Side::Right.paddle_start()],
             ball: BALL_START,
         };
         Self {
             phase: Phase::Menu { winner: None },
             scores: [0; 2],
-            velocity: (0.0, 0.0),
+            velocity: Vec2::ZERO,
             current: start,
             previous: start,
         }
@@ -132,7 +132,7 @@ impl Pong {
         // Alternate between up and down, so that not every serve is the same.
         let points: u32 = self.scores.iter().sum();
         let vertical = if points.is_multiple_of(2) { 0.4 } else { -0.4 };
-        self.velocity = (to.direction() * SERVE_SPEED, vertical * SERVE_SPEED);
+        self.velocity = Vec2::new(to.direction(), vertical) * SERVE_SPEED;
         self.phase = Phase::Rally;
     }
 
@@ -147,61 +147,57 @@ impl Pong {
 
     fn move_paddles(&mut self, input: &Input, seconds: f32) {
         let keys = [(Key::KeyW, Key::KeyS), (Key::ArrowUp, Key::ArrowDown)];
-        for (y, (up, down)) in self.current.paddles.iter_mut().zip(keys) {
-            let direction = f32::from(input.is_down(down)) - f32::from(input.is_down(up));
-            *y = (*y + direction * PADDLE_SPEED * seconds).clamp(0.0, HEIGHT - PADDLE_HEIGHT);
+        for (paddle, (up, down)) in self.current.paddles.iter_mut().zip(keys) {
+            let y = paddle.y + input.axis(&[up], &[down]) * PADDLE_SPEED * seconds;
+            paddle.y = y.clamp(0.0, HEIGHT - PADDLE_SIZE.y);
         }
     }
 
     fn move_ball(&mut self, seconds: f32) {
-        let (x, y) = &mut self.current.ball;
-        *x += self.velocity.0 * seconds;
-        *y += self.velocity.1 * seconds;
+        let ball = &mut self.current.ball;
+        *ball += self.velocity * seconds;
 
         // Bounce off the top and bottom.
-        if *y < 0.0 {
-            *y = -*y;
-            self.velocity.1 = self.velocity.1.abs();
-        } else if *y > HEIGHT - BALL_SIZE {
-            *y = 2.0 * (HEIGHT - BALL_SIZE) - *y;
-            self.velocity.1 = -self.velocity.1.abs();
+        let bottom = HEIGHT - BALL_SIZE.y;
+        if ball.y < 0.0 {
+            ball.y = -ball.y;
+            self.velocity.y = self.velocity.y.abs();
+        } else if ball.y > bottom {
+            ball.y = 2.0 * bottom - ball.y;
+            self.velocity.y = -self.velocity.y.abs();
         }
 
-        let side = if self.velocity.0 < 0.0 {
+        let side = if self.velocity.x < 0.0 {
             Side::Left
         } else {
             Side::Right
         };
         self.bounce_off_paddle(side);
 
-        let (x, _) = self.current.ball;
-        if x < -BALL_SIZE || x > WIDTH {
+        let x = self.current.ball.x;
+        if x < -BALL_SIZE.x || x > WIDTH {
             self.score(side.other());
         }
     }
 
     fn bounce_off_paddle(&mut self, side: Side) {
-        let (x, y) = self.current.ball;
-        let paddle_x = side.paddle_x();
-        let paddle_y = self.current.paddles[side as usize];
-        let hit = x < paddle_x + PADDLE_WIDTH
-            && x + BALL_SIZE > paddle_x
-            && y < paddle_y + PADDLE_HEIGHT
-            && y + BALL_SIZE > paddle_y;
-        if !hit {
+        let paddle = self.current.paddles[side as usize];
+        let ball = &mut self.current.ball;
+        let hit = ball.cmplt(paddle + PADDLE_SIZE) & (*ball + BALL_SIZE).cmpgt(paddle);
+        if !hit.all() {
             return;
         }
 
         // Where the ball hit, from -1 at the top of the paddle to 1 at the bottom.
-        let reach = (PADDLE_HEIGHT + BALL_SIZE) / 2.0;
-        let offset = (y + BALL_SIZE / 2.0 - paddle_y - PADDLE_HEIGHT / 2.0) / reach;
-        let speed = (self.velocity.0.abs() + SPEED_PER_HIT).min(MAX_SPEED);
-        self.velocity = (-side.direction() * speed, offset * speed);
+        let distance = ball.y + BALL_SIZE.y / 2.0 - paddle.y - PADDLE_SIZE.y / 2.0;
+        let offset = distance / ((PADDLE_SIZE.y + BALL_SIZE.y) / 2.0);
+        let speed = (self.velocity.x.abs() + SPEED_PER_HIT).min(MAX_SPEED);
+        self.velocity = Vec2::new(-side.direction(), offset) * speed;
 
         // Put the ball in front of the paddle, so that it can't hit it twice.
-        self.current.ball.0 = match side {
-            Side::Left => paddle_x + PADDLE_WIDTH,
-            Side::Right => paddle_x - BALL_SIZE,
+        ball.x = match side {
+            Side::Left => paddle.x + PADDLE_SIZE.x,
+            Side::Right => paddle.x - BALL_SIZE.x,
         };
     }
 }
@@ -235,24 +231,17 @@ impl Game for Pong {
 
 impl Draw<Frame<'_>> for Pong {
     fn draw(&self, frame: &mut Frame<'_>, interpolation: f32) {
-        frame.clear(BACKGROUND);
-        for (side, x) in [(Side::Left, WIDTH / 4.0), (Side::Right, WIDTH * 3.0 / 4.0)] {
-            let score = self.scores[side as usize].to_string();
-            draw_centered(frame, x, 12, &score, 4, DIMMED);
-        }
+        const CENTER: i32 = WIDTH as i32 / 2;
 
-        let blend = |from: f32, to: f32| from + (to - from) * interpolation;
-        for side in [Side::Left, Side::Right] {
-            let y = blend(
-                self.previous.paddles[side as usize],
-                self.current.paddles[side as usize],
-            );
+        frame.clear(BACKGROUND);
+        for (score, x) in self.scores.iter().zip([CENTER / 2, CENTER * 3 / 2]) {
+            frame.draw_text_centered(x, 12, &score.to_string(), 4, DIMMED);
+        }
+        for (previous, current) in self.previous.paddles.iter().zip(self.current.paddles) {
             fill(
                 frame,
-                side.paddle_x(),
-                y,
-                PADDLE_WIDTH,
-                PADDLE_HEIGHT,
+                previous.lerp_monotonic(current, interpolation),
+                PADDLE_SIZE,
                 FOREGROUND,
             );
         }
@@ -263,34 +252,27 @@ impl Draw<Frame<'_>> for Pong {
                 Some(Side::Left) => ("Left wins!", "Press space to play again"),
                 Some(Side::Right) => ("Right wins!", "Press space to play again"),
             };
-            draw_centered(frame, WIDTH / 2.0, 64, title, 3, ACCENT);
-            draw_centered(frame, WIDTH / 2.0, 100, hint, 1, FOREGROUND);
             let keys = "Left: W and S\nRight: Up and Down";
-            draw_centered(frame, WIDTH / 2.0, 150, keys, 1, DIMMED);
+            frame.draw_text_centered(CENTER, 64, title, 3, ACCENT);
+            frame.draw_text_centered(CENTER, 100, hint, 1, FOREGROUND);
+            frame.draw_text_centered(CENTER, 150, keys, 1, DIMMED);
             return;
         }
 
         for y in (4..HEIGHT as i32).step_by(12) {
-            frame.fill_rect(WIDTH as i32 / 2 - 1, y, 2, 6, DIMMED);
+            frame.fill_rect(CENTER - 1, y, 2, 6, DIMMED);
         }
-        let x = blend(self.previous.ball.0, self.current.ball.0);
-        let y = blend(self.previous.ball.1, self.current.ball.1);
-        fill(frame, x, y, BALL_SIZE, BALL_SIZE, ACCENT);
+        let ball = self
+            .previous
+            .ball
+            .lerp_monotonic(self.current.ball, interpolation);
+        fill(frame, ball, BALL_SIZE, ACCENT);
     }
 }
 
-fn fill(frame: &mut Frame<'_>, x: f32, y: f32, width: f32, height: f32, color: Color) {
-    frame.fill_rect(x as i32, y as i32, width as u32, height as u32, color);
-}
-
-/// Draws text with every line centered around `x`.
-fn draw_centered(frame: &mut Frame<'_>, x: f32, y: i32, text: &str, scale: u32, color: Color) {
-    let mut y = y;
-    for line in text.split('\n') {
-        let (width, height) = text_size(line, scale);
-        frame.draw_text(x as i32 - width as i32 / 2, y, line, scale, color);
-        y += (height + scale) as i32;
-    }
+fn fill(frame: &mut Frame<'_>, position: Vec2, size: Vec2, color: Color) {
+    let (x, y) = (position.x as i32, position.y as i32);
+    frame.fill_rect(x, y, size.x as u32, size.y as u32, color);
 }
 
 #[cfg(test)]
@@ -309,7 +291,7 @@ mod tests {
     }
 
     /// A game with the ball in motion.
-    fn rally(ball: (f32, f32), velocity: (f32, f32)) -> Pong {
+    fn rally(ball: Vec2, velocity: Vec2) -> Pong {
         let mut game = Pong::new();
         game.phase = Phase::Rally;
         game.current.ball = ball;
@@ -347,7 +329,7 @@ mod tests {
 
         step(&mut game, &[], 20);
         assert_eq!(game.phase, Phase::Rally);
-        assert!(game.current.ball.0 > BALL_START.0);
+        assert!(game.current.ball.x > BALL_START.x);
     }
 
     #[test]
@@ -355,33 +337,40 @@ mod tests {
         let mut game = Pong::new();
         let [_, right] = game.current.paddles;
         step(&mut game, &[Key::KeyW], 10);
-        assert!(game.current.paddles[0] < right);
+        assert!(game.current.paddles[0].y < right.y);
         assert_eq!(game.current.paddles[1], right);
 
         step(&mut game, &[Key::KeyW, Key::ArrowDown], 500);
-        assert_eq!(game.current.paddles, [0.0, HEIGHT - PADDLE_HEIGHT]);
+        let [left, right] = game.current.paddles;
+        assert_eq!((left.y, right.y), (0.0, HEIGHT - PADDLE_SIZE.y));
         step(&mut game, &[Key::KeyW, Key::KeyS], 10);
-        assert_eq!(game.current.paddles[0], 0.0);
+        assert_eq!(game.current.paddles[0].y, 0.0);
     }
 
     #[test]
     fn ball_bounces_off_the_top_and_bottom() {
-        let mut game = rally((160.0, 0.5), (0.0, -120.0));
+        let mut game = rally(Vec2::new(160.0, 0.5), Vec2::new(0.0, -120.0));
         step(&mut game, &[], 1);
-        assert!(game.current.ball.1 >= 0.0 && game.velocity.1 == 120.0);
+        assert!(game.current.ball.y >= 0.0 && game.velocity.y == 120.0);
 
-        let mut game = rally((160.0, HEIGHT - BALL_SIZE - 0.5), (0.0, 120.0));
+        let mut game = rally(
+            Vec2::new(160.0, HEIGHT - BALL_SIZE.y - 0.5),
+            Vec2::new(0.0, 120.0),
+        );
         step(&mut game, &[], 1);
-        assert!(game.current.ball.1 <= HEIGHT - BALL_SIZE && game.velocity.1 == -120.0);
+        assert!(game.current.ball.y <= HEIGHT - BALL_SIZE.y && game.velocity.y == -120.0);
     }
 
     #[test]
     fn paddles_return_the_ball_faster_and_aim_it() {
         let hit = |y_offset: f32| {
-            let mut game = rally((20.0, BALL_START.1 + y_offset), (-SERVE_SPEED, 0.0));
+            let mut game = rally(
+                Vec2::new(20.0, BALL_START.y + y_offset),
+                Vec2::new(-SERVE_SPEED, 0.0),
+            );
             step(&mut game, &[], 10);
-            assert_eq!(game.velocity.0, SERVE_SPEED + SPEED_PER_HIT);
-            game.velocity.1
+            assert_eq!(game.velocity.x, SERVE_SPEED + SPEED_PER_HIT);
+            game.velocity.y
         };
         assert_eq!(hit(0.0), 0.0);
         assert!(hit(-15.0) < hit(-5.0) && hit(-5.0) < 0.0);
@@ -390,7 +379,7 @@ mod tests {
 
     #[test]
     fn missing_the_ball_gives_the_other_side_a_point() {
-        let mut game = rally((20.0, 5.0), (-200.0, 0.0));
+        let mut game = rally(Vec2::new(20.0, 5.0), Vec2::new(-200.0, 0.0));
         finish_rally(&mut game);
         assert_eq!(game.scores, [0, 1]);
         assert!(matches!(game.phase, Phase::Serve { to: Side::Left, .. }));
@@ -403,8 +392,8 @@ mod tests {
         let mut game = Pong::new();
         for points in 1..=WINNING_SCORE {
             game.phase = Phase::Rally;
-            game.current.ball = (300.0, 5.0);
-            game.velocity = (200.0, 0.0);
+            game.current.ball = Vec2::new(300.0, 5.0);
+            game.velocity = Vec2::new(200.0, 0.0);
             finish_rally(&mut game);
             assert_eq!(game.scores, [points, 0]);
         }
@@ -421,29 +410,34 @@ mod tests {
         // Try many starting points, so that updates land everywhere around the paddle.
         for i in 0..200 {
             let start = 40.0 + i as f32 * 0.05;
-            let mut game = rally((start, BALL_START.1), (-MAX_SPEED, 0.0));
+            let mut game = rally(Vec2::new(start, BALL_START.y), Vec2::new(-MAX_SPEED, 0.0));
             step(&mut game, &[], 20);
-            assert!(game.velocity.0 > 0.0, "missed when starting at {start}");
+            assert!(game.velocity.x > 0.0, "missed when starting at {start}");
 
-            let mut game = rally((WIDTH - start, BALL_START.1), (MAX_SPEED, 0.0));
+            let mut game = rally(
+                Vec2::new(WIDTH - start, BALL_START.y),
+                Vec2::new(MAX_SPEED, 0.0),
+            );
             step(&mut game, &[], 20);
-            assert!(game.velocity.0 < 0.0, "missed when starting at {start}");
+            assert!(game.velocity.x < 0.0, "missed when starting at {start}");
         }
     }
 
     #[test]
     fn long_rallies_stay_on_screen() {
-        let mut game = rally(BALL_START, (SERVE_SPEED, 60.0));
+        let mut game = rally(BALL_START, Vec2::new(SERVE_SPEED, 60.0));
         for i in 0..20_000 {
             // Keep the ball on the paddles, but hit it with a different part each time.
-            let y = game.current.ball.1 - (i / 97 % 30) as f32;
-            game.current.paddles = [y.clamp(0.0, HEIGHT - PADDLE_HEIGHT); 2];
+            let y = game.current.ball.y - (i / 97 % 30) as f32;
+            for paddle in &mut game.current.paddles {
+                paddle.y = y.clamp(0.0, HEIGHT - PADDLE_SIZE.y);
+            }
             step(&mut game, &[], 1);
-            let (x, y) = game.current.ball;
-            assert!((0.0..=WIDTH - BALL_SIZE).contains(&x), "x is {x}");
-            assert!((0.0..=HEIGHT - BALL_SIZE).contains(&y), "y is {y}");
+            let Vec2 { x, y } = game.current.ball;
+            assert!((0.0..=WIDTH - BALL_SIZE.x).contains(&x), "x is {x}");
+            assert!((0.0..=HEIGHT - BALL_SIZE.y).contains(&y), "y is {y}");
         }
         assert_eq!(game.scores, [0, 0]);
-        assert_eq!(game.velocity.0.abs(), MAX_SPEED);
+        assert_eq!(game.velocity.x.abs(), MAX_SPEED);
     }
 }

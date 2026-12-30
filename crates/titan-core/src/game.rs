@@ -58,5 +58,8 @@ pub trait Draw<R: ?Sized> {
     /// Frames rarely line up with updates, so drawing only the latest state would make
     /// movement look uneven. `interpolation` says how far to go from the previous state, at 0,
     /// to the latest one, at 1. Things that don't move smoothly can ignore it.
+    ///
+    /// For vectors, use [`Vec2::lerp_monotonic`](crate::math::Vec2::lerp_monotonic) or its 3D
+    /// version. With the plain `lerp`, rounding can make things that stand still flicker.
     fn draw(&self, renderer: &mut R, interpolation: f32);
 }
