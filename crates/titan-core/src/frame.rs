@@ -1,6 +1,6 @@
 use core::ops::Range;
 
-use crate::{Canvas, math::Vec2};
+use crate::{Canvas, Sprite, math::Vec2, sprite::blend};
 
 /// An opaque color, stored as `0x00RRGGBB`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -92,6 +92,31 @@ impl Canvas for Frame<'_> {
         if let Some((columns, rows)) = self.clip(x, y) {
             for row in rows {
                 self.row_mut(row)[columns.clone()].fill(color.0);
+            }
+        }
+    }
+
+    fn draw_sprite(&mut self, position: Vec2, sprite: Sprite) {
+        if position.is_nan() {
+            return;
+        }
+        let (x, y) = (
+            first_pixel(position.x.into()),
+            first_pixel(position.y.into()),
+        );
+        let columns = x..x.saturating_add_unsigned(sprite.width());
+        let rows = y..y.saturating_add_unsigned(sprite.height());
+        let Some((columns, rows)) = self.clip(columns, rows) else {
+            return;
+        };
+        // The first visible column and row of the sprite.
+        let left = (columns.start as i64 - i64::from(x)) as usize;
+        let top = (rows.start as i64 - i64::from(y)) as usize;
+
+        for (sprite_row, row) in (top..).zip(rows) {
+            let source = &sprite.pixels()[sprite_row * sprite.width() as usize + left..];
+            for (pixel, &color) in self.row_mut(row)[columns.clone()].iter_mut().zip(source) {
+                *pixel = blend(*pixel, color);
             }
         }
     }

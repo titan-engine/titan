@@ -3,9 +3,9 @@
 use std::env;
 
 use pollster::block_on;
-use titan_core::{Canvas, Color, Frame, Viewport, math::Vec2};
+use titan_core::{Canvas, Color, Frame, Sprite, Viewport, math::Vec2};
 use titan_wgpu::{
-    Renderer,
+    Renderer, WgpuCanvas,
     wgpu::{
         BufferDescriptor, BufferUsages, CommandEncoderDescriptor, Device, DeviceDescriptor,
         Extent3d, Instance, InstanceDescriptor, Limits, MapMode, PollType, Queue,
@@ -44,8 +44,19 @@ fn gpu() -> Option<(Device, Queue)> {
 fn render(
     (device, queue): (Device, Queue),
     resolution: (u32, u32),
+    size: (u32, u32),
+    draw: impl FnOnce(&mut WgpuCanvas),
+) -> Vec<u32> {
+    let mut renderer = Renderer::new(device.clone(), queue.clone(), FORMAT, resolution);
+    render_with(&mut renderer, &device, &queue, size, draw)
+}
+
+fn render_with(
+    renderer: &mut Renderer,
+    device: &Device,
+    queue: &Queue,
     (width, height): (u32, u32),
-    draw: impl FnOnce(&mut titan_wgpu::WgpuCanvas),
+    draw: impl FnOnce(&mut WgpuCanvas),
 ) -> Vec<u32> {
     let size = Extent3d {
         width,
@@ -64,11 +75,7 @@ fn render(
         texture_binding_view_dimension: None,
     });
     let view = texture.create_view(&TextureViewDescriptor::default());
-    Renderer::new(device.clone(), queue.clone(), FORMAT, resolution).render(
-        &view,
-        (width, height),
-        draw,
-    );
+    renderer.render(&view, (width, height), draw);
 
     // Rows in the buffer have to be aligned to 256 bytes.
     let bytes_per_row = (width * 4).next_multiple_of(256);
@@ -126,11 +133,11 @@ fn assert_same_image(actual: &[u32], expected: &[u32], width: u32) {
     }
 }
 
-/// Draws many overlapping rectangles and some text.
+/// Draws many overlapping rectangles and sprites, and some text.
 ///
 /// The positions are multiples of `step`, which must be at least 1/256. GPUs aren't required
 /// to be more precise than that.
-fn draw_scene(canvas: &mut impl Canvas, step: f32) {
+fn draw_scene(canvas: &mut impl Canvas, sprites: &[Sprite], step: f32) {
     let mut state = 1_u32;
     let mut random = |limit: f32| {
         // A linear congruential generator, whose high bits are the most random ones.
@@ -138,26 +145,51 @@ fn draw_scene(canvas: &mut impl Canvas, step: f32) {
         (state >> 16) as f32 / 65_536.0 * limit
     };
     canvas.clear(Color::rgb(24, 26, 38));
-    for _ in 0..2000 {
+    for i in 0..2000 {
         let mut vector = |start: f32, end: f32| {
             let mut next = || ((start + random(end - start)) / step).round() * step;
             Vec2::new(next(), next())
         };
         let (position, size) = (vector(-30.0, 330.0), vector(-2.0, 40.0));
+        let sprite_position = vector(-30.0, 330.0);
         let mut channel = || random(256.0) as u8;
         let color = Color::rgb(channel(), channel(), channel());
         canvas.fill_rect(position, size, color);
+        canvas.draw_sprite(sprite_position, sprites[i % sprites.len()]);
     }
     let center = canvas.size() / 2.0;
     canvas.draw_text_centered(center, "The quick\nbrown fox!", 3, Color::WHITE);
+}
+
+/// Creates sprites of many sizes, with random colors, and pixels that are opaque or invisible.
+///
+/// They don't fit on a single texture.
+fn create_sprites() -> Vec<Sprite> {
+    let mut state = 7_u32;
+    let mut random = || {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        state >> 8
+    };
+    let mut create = |width: u32, height: u32| {
+        let pixels: Vec<_> = (0..width * height)
+            .map(|_| random() | if random() % 4 == 0 { 0 } else { 0xFF00_0000 })
+            .collect();
+        Sprite::new(pixels.leak(), width, height)
+    };
+    let mut sprites: Vec<_> = (1..60).map(|i| create(i, 1 + i * 7 % 40)).collect();
+    // These are mostly outside the canvas, but take up space.
+    sprites.extend([create(1000, 500), create(900, 800), create(1100, 3)]);
+    sprites
 }
 
 #[test]
 fn matches_the_software_renderer() {
     let Some(gpu) = gpu() else { return };
     let size = (320, 180);
-    let actual = render(gpu, size, size, |canvas| draw_scene(canvas, 1.0 / 64.0));
-    let expected = render_in_software(size, |frame| draw_scene(frame, 1.0 / 64.0));
+    let sprites = create_sprites();
+    let step = 1.0 / 64.0;
+    let actual = render(gpu, size, size, |canvas| draw_scene(canvas, &sprites, step));
+    let expected = render_in_software(size, |frame| draw_scene(frame, &sprites, step));
     assert_same_image(&actual, &expected, 320);
 }
 
@@ -165,9 +197,12 @@ fn matches_the_software_renderer() {
 fn scales_with_bars_like_the_software_renderer() {
     let Some(gpu) = gpu() else { return };
     let (frame, screen) = ((320, 180), (1000, 700));
-    let actual = render(gpu, frame, screen, |canvas| draw_scene(canvas, 1.0));
+    let sprites = create_sprites();
+    let actual = render(gpu, frame, screen, |canvas| {
+        draw_scene(canvas, &sprites, 1.0);
+    });
 
-    let pixels = render_in_software(frame, |frame| draw_scene(frame, 1.0));
+    let pixels = render_in_software(frame, |frame| draw_scene(frame, &sprites, 1.0));
     let viewport = Viewport::fit(frame, screen);
     assert_eq!((viewport.x, viewport.y, viewport.width), (20, 80, 960));
     let expected: Vec<_> = (0..screen.0 * screen.1)
@@ -189,6 +224,56 @@ fn uses_the_full_resolution_of_the_screen() {
     });
     let row = [0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0].map(|lit| lit * 0xFF_FF_FF);
     assert_same_image(&actual, &row.repeat(4), 16);
+}
+
+#[test]
+fn blends_like_the_software_renderer() {
+    let Some(gpu) = gpu() else { return };
+    // Every opacity, over a few colors.
+    let pixels: Vec<_> = (0..=255).map(|alpha| alpha << 24 | 0x00FF_8010).collect();
+    let sprite = Sprite::new(pixels.leak(), 256, 1);
+    let draw = |canvas: &mut dyn FnMut(Vec2, Option<Color>)| {
+        for (y, shade) in [0, 100, 255].into_iter().enumerate() {
+            canvas(Vec2::new(0.0, y as f32), Some(Color::rgb(shade, 50, shade)));
+            canvas(Vec2::new(0.0, y as f32), None);
+        }
+    };
+    let size = (256, 3);
+    let row = Vec2::new(256.0, 1.0);
+    let actual = render(gpu, size, size, |canvas| {
+        draw(&mut |position, color| match color {
+            Some(color) => canvas.fill_rect(position, row, color),
+            None => canvas.draw_sprite(position, sprite),
+        });
+    });
+    let expected = render_in_software(size, |frame| {
+        draw(&mut |position, color| match color {
+            Some(color) => frame.fill_rect(position, row, color),
+            None => frame.draw_sprite(position, sprite),
+        });
+    });
+    for (actual, expected) in actual.iter().zip(&expected) {
+        // GPUs may round differently.
+        for (actual, expected) in actual.to_be_bytes().iter().zip(expected.to_be_bytes()) {
+            assert!(
+                actual.abs_diff(expected) <= 1,
+                "{actual} instead of {expected}"
+            );
+        }
+    }
+}
+
+#[test]
+fn keeps_sprites_for_later_frames() {
+    let Some((device, queue)) = gpu() else { return };
+    let sprite = Sprite::new(&[0xFF11_2233], 1, 1);
+    let mut renderer = Renderer::new(device.clone(), queue.clone(), FORMAT, (1, 1));
+    for _ in 0..3 {
+        let pixels = render_with(&mut renderer, &device, &queue, (1, 1), |canvas| {
+            canvas.draw_sprite(Vec2::ZERO, sprite);
+        });
+        assert_eq!(pixels, [0x11_22_33]);
+    }
 }
 
 #[test]

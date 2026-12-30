@@ -1,4 +1,4 @@
-use crate::{Color, math::Vec2, text};
+use crate::{Color, Sprite, math::Vec2, text};
 
 /// Something that 2D graphics can be drawn on.
 ///
@@ -38,6 +38,13 @@ pub trait Canvas {
     ///
     /// Nothing is drawn if the width or height isn't positive.
     fn fill_rect(&mut self, position: Vec2, size: Vec2, color: Color);
+
+    /// Draws `sprite` with its top-left corner at `position`.
+    ///
+    /// Each pixel of the sprite is as large as one of the canvas. Sprites don't have to be
+    /// loaded first. Renderers that use a GPU do that when a sprite is drawn for the first time.
+    /// Some GPUs don't support sprites that are wider or taller than about 2000 pixels.
+    fn draw_sprite(&mut self, position: Vec2, sprite: Sprite);
 
     /// Draws `text` in a built-in pixel font, with its top-left corner at `position`.
     ///
