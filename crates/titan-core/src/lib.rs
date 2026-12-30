@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), no_std)]
 
+mod canvas;
 mod frame;
 mod game;
 mod input;
@@ -13,6 +14,7 @@ mod screen;
 mod sprite;
 mod text;
 
+pub use canvas::Canvas;
 pub use frame::{Color, Frame};
 pub use game::{Draw, Game};
 pub use input::{Input, Key};

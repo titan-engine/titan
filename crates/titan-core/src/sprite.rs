@@ -1,4 +1,4 @@
-use crate::Frame;
+use crate::{Frame, frame::first_pixel, math::Vec2};
 
 /// A small image that can be drawn on a [`Frame`].
 #[derive(Debug, Clone, Copy)]
@@ -42,14 +42,19 @@ impl<'a> Sprite<'a> {
 }
 
 impl Frame<'_> {
-    /// Draws `sprite` with its top-left corner at (`x`, `y`).
+    /// Draws `sprite` with its top-left corner at `position`, rounded to whole pixels.
     ///
     /// Parts outside the frame are ignored.
-    pub fn draw_sprite(&mut self, x: i32, y: i32, sprite: &Sprite<'_>) {
-        let (columns, rows) = self.clip_rect(x, y, sprite.width, sprite.height);
-        if columns.is_empty() || rows.is_empty() {
+    pub fn draw_sprite(&mut self, position: Vec2, sprite: &Sprite<'_>) {
+        let (x, y) = (
+            first_pixel(position.x.into()),
+            first_pixel(position.y.into()),
+        );
+        let columns = x..x.saturating_add_unsigned(sprite.width);
+        let rows = y..y.saturating_add_unsigned(sprite.height);
+        let Some((columns, rows)) = self.clip(columns, rows) else {
             return;
-        }
+        };
         // The first visible column and row of the sprite.
         let left = (columns.start as i64 - i64::from(x)) as usize;
         let top = (rows.start as i64 - i64::from(y)) as usize;
@@ -90,16 +95,16 @@ mod tests {
     );
 
     /// Draws the sprite on a 4x3 frame filled with nines.
-    fn draw(x: i32, y: i32) -> [u32; 12] {
+    fn draw(x: f32, y: f32) -> [u32; 12] {
         let mut pixels = [9; 12];
-        Frame::new(&mut pixels, 4, 3).draw_sprite(x, y, &SPRITE);
+        Frame::new(&mut pixels, 4, 3).draw_sprite(Vec2::new(x, y), &SPRITE);
         pixels
     }
 
     #[test]
     #[rustfmt::skip]
     fn keeps_what_is_behind_transparent_pixels() {
-        assert_eq!(draw(1, 1), [
+        assert_eq!(draw(1.0, 1.0), [
             9, 9, 9, 9,
             9, 1, 2, 3,
             9, 4, 9, 6,
@@ -109,12 +114,12 @@ mod tests {
     #[test]
     #[rustfmt::skip]
     fn clips_at_the_edges() {
-        assert_eq!(draw(-2, -1), [
+        assert_eq!(draw(-2.0, -1.0), [
             6, 9, 9, 9,
             9, 9, 9, 9,
             9, 9, 9, 9,
         ]);
-        assert_eq!(draw(2, 2), [
+        assert_eq!(draw(2.0, 2.0), [
             9, 9, 9, 9,
             9, 9, 9, 9,
             9, 9, 1, 2,
@@ -124,11 +129,11 @@ mod tests {
     #[test]
     fn handles_positions_outside_the_frame() {
         // Just outside each edge, and further away.
-        for x in [i32::MIN, -4, -3, 4, 5, i32::MAX] {
-            assert_eq!(draw(x, 0), [9; 12]);
+        for x in [f32::MIN, -4.0, -3.0, 4.0, 5.0, f32::MAX] {
+            assert_eq!(draw(x, 0.0), [9; 12]);
         }
-        for y in [i32::MIN, -3, -2, 3, 4, i32::MAX] {
-            assert_eq!(draw(0, y), [9; 12]);
+        for y in [f32::MIN, -3.0, -2.0, 3.0, 4.0, f32::MAX] {
+            assert_eq!(draw(0.0, y), [9; 12]);
         }
     }
 

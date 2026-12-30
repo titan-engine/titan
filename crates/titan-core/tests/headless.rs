@@ -2,7 +2,7 @@
 
 use std::{cell::Cell, time::Duration};
 
-use titan_core::{Clock, Color, Draw, Frame, Game, Input, Key, Runner};
+use titan_core::{Canvas, Clock, Color, Draw, Frame, Game, Input, Key, Runner, math::Vec2};
 
 /// A clock that only moves when told to.
 #[derive(Default)]
@@ -41,14 +41,14 @@ impl Game for Dot {
     }
 }
 
-impl Draw<Frame<'_>> for Dot {
-    fn draw(&self, frame: &mut Frame<'_>, _: f32) {
-        frame.clear(Color::BLACK);
-        frame.fill_rect(self.x.round() as i32, self.y, 1, 1, Color::WHITE);
+impl<C: Canvas> Draw<C> for Dot {
+    fn draw(&self, canvas: &mut C, _: f32) {
+        canvas.clear(Color::BLACK);
+        canvas.fill_rect(Vec2::new(self.x, self.y as f32), Vec2::ONE, Color::WHITE);
     }
 }
 
-/// A second renderer, standing in for one that isn't based on pixels.
+/// A second renderer, standing in for one that isn't a canvas.
 #[derive(Default)]
 struct Positions(Vec<(f32, i32, f32)>);
 

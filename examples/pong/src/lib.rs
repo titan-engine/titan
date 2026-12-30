@@ -7,7 +7,7 @@ extern crate alloc;
 use alloc::string::ToString;
 use core::time::Duration;
 
-use titan_core::{Color, Config, Draw, Frame, Game, Input, Key, math::Vec2};
+use titan_core::{Canvas, Color, Config, Draw, Game, Input, Key, math::Vec2};
 
 /// How the game is shown.
 pub const CONFIG: Config = Config {
@@ -229,21 +229,17 @@ impl Game for Pong {
     }
 }
 
-impl Draw<Frame<'_>> for Pong {
-    fn draw(&self, frame: &mut Frame<'_>, interpolation: f32) {
-        const CENTER: i32 = WIDTH as i32 / 2;
+impl<C: Canvas> Draw<C> for Pong {
+    fn draw(&self, canvas: &mut C, interpolation: f32) {
+        const CENTER: f32 = WIDTH / 2.0;
 
-        frame.clear(BACKGROUND);
-        for (score, x) in self.scores.iter().zip([CENTER / 2, CENTER * 3 / 2]) {
-            frame.draw_text_centered(x, 12, &score.to_string(), 4, DIMMED);
+        canvas.clear(BACKGROUND);
+        for (score, x) in self.scores.iter().zip([WIDTH / 4.0, WIDTH * 3.0 / 4.0]) {
+            canvas.draw_text_centered(Vec2::new(x, 12.0), &score.to_string(), 4, DIMMED);
         }
         for (previous, current) in self.previous.paddles.iter().zip(self.current.paddles) {
-            fill(
-                frame,
-                previous.lerp_monotonic(current, interpolation),
-                PADDLE_SIZE,
-                FOREGROUND,
-            );
+            let paddle = previous.lerp_monotonic(current, interpolation);
+            canvas.fill_rect(paddle, PADDLE_SIZE, FOREGROUND);
         }
 
         if let Phase::Menu { winner } = self.phase {
@@ -253,26 +249,22 @@ impl Draw<Frame<'_>> for Pong {
                 Some(Side::Right) => ("Right wins!", "Press space to play again"),
             };
             let keys = "Left: W and S\nRight: Up and Down";
-            frame.draw_text_centered(CENTER, 64, title, 3, ACCENT);
-            frame.draw_text_centered(CENTER, 100, hint, 1, FOREGROUND);
-            frame.draw_text_centered(CENTER, 150, keys, 1, DIMMED);
+            canvas.draw_text_centered(Vec2::new(CENTER, 64.0), title, 3, ACCENT);
+            canvas.draw_text_centered(Vec2::new(CENTER, 100.0), hint, 1, FOREGROUND);
+            canvas.draw_text_centered(Vec2::new(CENTER, 150.0), keys, 1, DIMMED);
             return;
         }
 
         for y in (4..HEIGHT as i32).step_by(12) {
-            frame.fill_rect(CENTER - 1, y, 2, 6, DIMMED);
+            let dash = Vec2::new(CENTER - 1.0, y as f32);
+            canvas.fill_rect(dash, Vec2::new(2.0, 6.0), DIMMED);
         }
         let ball = self
             .previous
             .ball
             .lerp_monotonic(self.current.ball, interpolation);
-        fill(frame, ball, BALL_SIZE, ACCENT);
+        canvas.fill_rect(ball, BALL_SIZE, ACCENT);
     }
-}
-
-fn fill(frame: &mut Frame<'_>, position: Vec2, size: Vec2, color: Color) {
-    let (x, y) = (position.x as i32, position.y as i32);
-    frame.fill_rect(x, y, size.x as u32, size.y as u32, color);
 }
 
 #[cfg(test)]
