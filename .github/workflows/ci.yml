@@ -67,8 +67,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu, windows, macos]
-    steps:
+        os: [ubuntu, windows]
+    steps: &test-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -88,8 +88,16 @@ jobs:
         run: cargo test --workspace --doc --locked
 
       - name: Run without std
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && matrix.os == 'ubuntu' }}
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && runner.os == 'Linux' }}
         run: cargo run -p titan-core --example basic --features no-std-examples --locked
+
+  # Not required by the CI job below: GitHub is short of macOS runners, so this one can
+  # queue for a long time or be cancelled without running.
+  test-macos:
+    name: Test (macos)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps: *test-steps
 
   # The only check that branch protection needs to require.
   ci:
