@@ -1,0 +1,17 @@
+[package]
+name = "rectangle"
+description = "A movable rectangle, running on every Titan backend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+titan-core.workspace = true
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+titan-web.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+titan-desktop.workspace = true

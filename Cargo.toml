@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "examples/*"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,7 +11,9 @@ publish = false
 
 [workspace.dependencies]
 titan-core = { path = "crates/titan-core" }
+titan-desktop = { path = "crates/titan-desktop" }
 titan-std = { path = "crates/titan-std" }
+titan-web = { path = "crates/titan-web" }
 
 [profile.dev]
 panic = "abort"
