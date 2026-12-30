@@ -1782,9 +1782,11 @@ dependencies = [
 name = "titan-desktop"
 version = "0.1.0"
 dependencies = [
+ "pollster",
  "softbuffer",
  "titan-core",
  "titan-std",
+ "titan-wgpu",
  "winit",
 ]
 

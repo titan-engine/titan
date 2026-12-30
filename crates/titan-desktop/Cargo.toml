@@ -7,8 +7,15 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+default = ["gpu"]
+# Draws games on the GPU if there is one.
+gpu = ["dep:pollster", "dep:titan-wgpu"]
+
 [dependencies]
+pollster = { version = "1.0.3", optional = true }
 softbuffer = { version = "0.4.8", default-features = false, features = ["wayland", "wayland-dlopen", "x11", "x11-dlopen"] }
 titan-core.workspace = true
 titan-std.workspace = true
+titan-wgpu = { workspace = true, optional = true }
 winit = "0.30.13"

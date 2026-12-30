@@ -12,7 +12,7 @@ a new platform means writing a backend, not changing the engine.
 | [`titan-core`](crates/titan-core) | Platform-independent core |
 | [`titan-std`](crates/titan-std) | Backend using the Rust standard library |
 | [`titan-desktop`](crates/titan-desktop) | Window and keyboard input for Linux, macOS and Windows |
-| [`titan-wgpu`](crates/titan-wgpu) | GPU renderer based on `wgpu`, not used by the backends yet |
+| [`titan-wgpu`](crates/titan-wgpu) | GPU renderer based on `wgpu`, used by `titan-desktop` |
 | [`titan-web`](crates/titan-web) | Canvas and keyboard input for browsers |
 
 ## Try it

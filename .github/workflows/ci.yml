@@ -59,6 +59,10 @@ jobs:
           --target wasm32-unknown-unknown --target thumbv7em-none-eabihf
           -- -D warnings
 
+      - name: Clippy (desktop without GPU support)
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+        run: cargo clippy -p titan-desktop --no-default-features --locked -- -D warnings
+
       - name: Clippy (web)
         if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
         run: >
