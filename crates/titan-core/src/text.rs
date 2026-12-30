@@ -1,4 +1,4 @@
-use crate::{Color, Frame};
+use crate::{Canvas, Color, math::Vec2};
 
 /// The space a character takes up, including the gap to the next one.
 const ADVANCE: u32 = GLYPH_WIDTH + 1;
@@ -8,73 +8,41 @@ const LINE_HEIGHT: u32 = GLYPH_HEIGHT + 1;
 const GLYPH_WIDTH: u32 = 5;
 const GLYPH_HEIGHT: u32 = 8;
 
-/// Returns the width and height of `text` in pixels, as drawn by [`Frame::draw_text`].
-pub fn text_size(text: &str, scale: u32) -> (u32, u32) {
+/// Returns the width and height of `text`, as drawn by [`Canvas::draw_text`].
+pub fn text_size(text: &str, scale: u32) -> Vec2 {
     let columns = text.split('\n').map(|line| line.chars().count()).max();
-    let size = |count: usize, step: u32| {
-        // There is no gap after the last character or line.
-        let length = (count as u32).saturating_mul(step).saturating_sub(1);
-        length.saturating_mul(scale)
-    };
-    (
-        size(columns.unwrap_or(0), ADVANCE),
-        size(text.split('\n').count(), LINE_HEIGHT),
-    )
+    let rows = text.split('\n').count();
+    let cells = Vec2::new(columns.unwrap_or(0) as f32, rows as f32);
+    // There is no gap after the last character or line.
+    let size = cells * Vec2::new(ADVANCE as f32, LINE_HEIGHT as f32) - 1.0;
+    size.max(Vec2::ZERO) * scale as f32
 }
 
-impl Frame<'_> {
-    /// Draws `text` in a built-in pixel font, with its top-left corner at (`x`, `y`).
-    ///
-    /// Each pixel of the font becomes a square of `scale` by `scale` pixels. The font covers
-    /// ASCII, and other characters are shown as a box. `\n` starts a new line.
-    ///
-    /// Use [`draw_text_centered`](Self::draw_text_centered) or [`text_size`] to align text.
-    pub fn draw_text(&mut self, x: i32, y: i32, text: &str, scale: u32, color: Color) {
-        for (line, row) in text.split('\n').zip(0..) {
-            self.draw_line(x, offset(y, row, LINE_HEIGHT, 0, scale), line, scale, color);
-        }
-    }
+/// Returns the lines of `text`, and where each one starts.
+pub(crate) fn lines(text: &str, scale: u32) -> impl Iterator<Item = (&str, Vec2)> {
+    let height = LINE_HEIGHT as f32 * scale as f32;
+    let offsets = (0u32..).map(move |row| Vec2::new(0.0, row as f32 * height));
+    text.split('\n').zip(offsets)
+}
 
-    /// Like [`draw_text`](Self::draw_text), but with the middle of every line at `x`.
-    ///
-    /// `y` is still the top edge.
-    pub fn draw_text_centered(&mut self, x: i32, y: i32, text: &str, scale: u32, color: Color) {
-        for (line, row) in text.split('\n').zip(0..) {
-            let (width, _) = text_size(line, scale);
-            let left = x.saturating_sub_unsigned(width / 2);
-            self.draw_line(
-                left,
-                offset(y, row, LINE_HEIGHT, 0, scale),
-                line,
-                scale,
-                color,
-            );
-        }
-    }
-
-    fn draw_line(&mut self, x: i32, y: i32, line: &str, scale: u32, color: Color) {
-        for (character, column) in line.chars().zip(0..) {
-            let glyph = &GLYPHS[glyph_index(character)];
-            for (bits, glyph_y) in glyph.iter().zip(0..) {
-                for glyph_x in (0..GLYPH_WIDTH).filter(|glyph_x| bits >> glyph_x & 1 != 0) {
-                    self.fill_rect(
-                        offset(x, column, ADVANCE, glyph_x, scale),
-                        offset(y, 0, 0, glyph_y, scale),
-                        scale,
-                        scale,
-                        color,
-                    );
-                }
+/// Draws a single line of text as rectangles.
+pub(crate) fn draw_line<C: Canvas + ?Sized>(
+    canvas: &mut C,
+    position: Vec2,
+    line: &str,
+    scale: u32,
+    color: Color,
+) {
+    let scale = scale as f32;
+    for (character, column) in line.chars().zip(0u32..) {
+        let glyph = &GLYPHS[glyph_index(character)];
+        for (bits, y) in glyph.iter().zip(0u32..) {
+            for x in (0..GLYPH_WIDTH).filter(|x| bits >> x & 1 != 0) {
+                let pixel = Vec2::new((column * ADVANCE + x) as f32, y as f32);
+                canvas.fill_rect(position + pixel * scale, Vec2::splat(scale), color);
             }
         }
     }
-}
-
-/// Returns the position of a font pixel, limited to the range of an `i32`.
-fn offset(start: i32, cell: u32, cell_size: u32, pixel: u32, scale: u32) -> i32 {
-    let pixels = u64::from(cell) * u64::from(cell_size) + u64::from(pixel);
-    let distance = pixels.saturating_mul(scale.into()).min(u32::MAX.into());
-    (i64::from(start) + distance as i64).min(i32::MAX.into()) as i32
 }
 
 fn glyph_index(character: char) -> usize {
@@ -169,11 +137,17 @@ const FONT: &str = "\
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Frame;
 
     /// Draws white text on a black frame, and returns it with `#` for white pixels.
-    fn render(text: &str, scale: u32, x: i32, y: i32, width: u32, height: u32) -> Vec<String> {
+    fn render(text: &str, scale: u32, x: f32, y: f32, width: u32, height: u32) -> Vec<String> {
         let mut pixels = vec![0; (width * height) as usize];
-        Frame::new(&mut pixels, width, height).draw_text(x, y, text, scale, Color::WHITE);
+        Frame::new(&mut pixels, width, height).draw_text(
+            Vec2::new(x, y),
+            text,
+            scale,
+            Color::WHITE,
+        );
         pixels
             .chunks(width as usize)
             .map(|row| {
@@ -187,7 +161,7 @@ mod tests {
     #[test]
     fn draws_characters_next_to_each_other() {
         assert_eq!(
-            render("Lp", 1, 0, 0, 11, 8),
+            render("Lp", 1, 0.0, 0.0, 11, 8),
             [
                 "#..........",
                 "#..........",
@@ -204,7 +178,7 @@ mod tests {
     #[test]
     fn scales_and_clips() {
         assert_eq!(
-            render("L", 2, -2, 10, 10, 6),
+            render("L", 2, -2.0, 10.0, 10, 6),
             [
                 "..........",
                 "..........",
@@ -215,7 +189,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            render("L", 2, 0, -10, 10, 6),
+            render("L", 2, 0.0, -10.0, 10, 6),
             [
                 "##........",
                 "##........",
@@ -229,22 +203,27 @@ mod tests {
 
     #[test]
     fn starts_new_lines() {
-        let lines = render("a\nb", 1, 0, 0, 5, 17);
-        assert_eq!(lines[..8], render("a", 1, 0, 0, 5, 8));
+        let lines = render("a\nb", 1, 0.0, 0.0, 5, 17);
+        assert_eq!(lines[..8], render("a", 1, 0.0, 0.0, 5, 8));
         assert_eq!(lines[8], ".....");
-        assert_eq!(lines[9..], render("b", 1, 0, 0, 5, 8));
+        assert_eq!(lines[9..], render("b", 1, 0.0, 0.0, 5, 8));
     }
 
     #[test]
     fn centers_every_line() {
         let mut centered = [0; 40 * 17];
         let mut expected = centered;
-        Frame::new(&mut centered, 40, 17).draw_text_centered(20, 0, "abc\nd", 1, Color::WHITE);
+        Frame::new(&mut centered, 40, 17).draw_text_centered(
+            Vec2::new(20.0, 0.0),
+            "abc\nd",
+            1,
+            Color::WHITE,
+        );
 
         let mut frame = Frame::new(&mut expected, 40, 17);
         // The lines are 17 and 5 pixels wide.
-        frame.draw_text(12, 0, "abc", 1, Color::WHITE);
-        frame.draw_text(18, 9, "d", 1, Color::WHITE);
+        frame.draw_text(Vec2::new(12.0, 0.0), "abc", 1, Color::WHITE);
+        frame.draw_text(Vec2::new(18.0, 9.0), "d", 1, Color::WHITE);
         assert_eq!(centered, expected);
     }
 
@@ -265,19 +244,17 @@ mod tests {
 
     #[test]
     fn measures_text() {
-        assert_eq!(text_size("L", 1), (5, 8));
-        assert_eq!(text_size("Score", 2), (58, 16));
-        assert_eq!(text_size("a\nlong\n", 1), (23, 26));
-        assert_eq!(text_size("", 3), (0, 24));
+        assert_eq!(text_size("L", 1), Vec2::new(5.0, 8.0));
+        assert_eq!(text_size("Score", 2), Vec2::new(58.0, 16.0));
+        assert_eq!(text_size("a\nlong\n", 1), Vec2::new(23.0, 26.0));
+        assert_eq!(text_size("", 3), Vec2::new(0.0, 24.0));
     }
 
     #[test]
     fn handles_extreme_values() {
-        for (x, y) in [(i32::MIN, i32::MIN), (i32::MAX, i32::MAX), (0, 0)] {
-            render("Hi\nthere", u32::MAX, x, y, 2, 2);
-            Frame::new(&mut [0; 4], 2, 2).draw_text_centered(x, y, "Hi\n", u32::MAX, Color::WHITE);
-            assert_eq!(render("Hi", 0, x, y, 2, 1), [".."]);
+        for position in [f32::MIN, f32::MAX, f32::INFINITY, f32::NAN, 0.0] {
+            render("Hi\nthere", u32::MAX, position, position, 2, 2);
+            assert_eq!(render("Hi", 0, position, position, 2, 1), [".."]);
         }
-        assert_eq!(text_size("Hi", u32::MAX), (u32::MAX, u32::MAX));
     }
 }

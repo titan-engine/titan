@@ -4,7 +4,7 @@
 
 use core::time::Duration;
 
-use titan_core::{Color, Config, Draw, Frame, Game, Input, Key, math::Vec2};
+use titan_core::{Canvas, Color, Config, Draw, Game, Input, Key, math::Vec2};
 
 /// How the game is shown.
 pub const CONFIG: Config = Config {
@@ -64,16 +64,10 @@ impl Game for Rectangle {
     }
 }
 
-impl Draw<Frame<'_>> for Rectangle {
-    fn draw(&self, frame: &mut Frame<'_>, interpolation: f32) {
+impl<C: Canvas> Draw<C> for Rectangle {
+    fn draw(&self, canvas: &mut C, interpolation: f32) {
         let position = self.previous.lerp_monotonic(self.position, interpolation);
-        frame.clear(Color::rgb(24, 26, 38));
-        frame.fill_rect(
-            position.x as i32,
-            position.y as i32,
-            32,
-            20,
-            COLORS[self.color],
-        );
+        canvas.clear(Color::rgb(24, 26, 38));
+        canvas.fill_rect(position, Vec2::new(32.0, 20.0), COLORS[self.color]);
     }
 }
