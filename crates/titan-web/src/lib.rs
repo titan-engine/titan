@@ -15,8 +15,9 @@ use web_sys::{
 
 /// Adds a canvas to the page and starts running `game` in it.
 ///
-/// The game is updated and drawn once per screen refresh. Its [`Frame`] always has the size
-/// given in `config`, and is scaled to the page as described in [`Viewport::fit`].
+/// The game is drawn once per screen refresh, and updated in steps of [`Game::STEP`]. Its
+/// [`Frame`] always has the size given in `config`, and is scaled to the page as described in
+/// [`Viewport::fit`].
 ///
 /// This returns once the game has started, and the game keeps running after that. Errors and
 /// panics are also written to the browser's console.
