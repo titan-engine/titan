@@ -62,7 +62,7 @@ jobs:
       - name: Clippy (web)
         if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
         run: >
-          cargo clippy -p titan-web -p rectangle -p pong --locked
+          cargo clippy -p titan-web -p titan-wgpu -p rectangle -p pong --locked
           --target wasm32-unknown-unknown
           -- -D warnings
 
@@ -97,8 +97,16 @@ jobs:
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      # The runners have no GPU, and only Linux doesn't come with a software renderer.
+      - name: Install software Vulkan
+        if: ${{ runner.os == 'Linux' }}
+        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends mesa-vulkan-drivers
+
       - name: Tests
         run: cargo nextest run --workspace --locked --profile ci
+        env:
+          # Fail instead of skipping the tests of the GPU renderer.
+          TITAN_REQUIRE_GPU: 1
 
       # Nextest doesn't run doctests.
       - name: Doctests

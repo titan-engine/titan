@@ -24,6 +24,9 @@ use crate::{Color, math::Vec2, text};
 /// origin is the top-left corner, with y pointing down. Positions can lie between two pixels,
 /// which renderers with a higher resolution can make use of. Anything outside the canvas is
 /// ignored.
+///
+/// What a canvas contains at the start of a frame depends on the renderer, so games should
+/// begin with [`clear`](Self::clear).
 pub trait Canvas {
     /// The size of the canvas.
     fn size(&self) -> Vec2;
