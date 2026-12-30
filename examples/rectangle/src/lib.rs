@@ -1,10 +1,13 @@
 //! Move a rectangle with the arrow keys or WASD, and press space to change its color.
 
-use std::{error::Error, time::Duration};
+#![no_std]
+
+use core::time::Duration;
 
 use titan_core::{Color, Config, Draw, Frame, Game, Input, Key};
 
-const CONFIG: Config = Config {
+/// How the game is shown.
+pub const CONFIG: Config = Config {
     title: "Rectangle",
     width: 320,
     height: 180,
@@ -19,10 +22,28 @@ const COLORS: [Color; 3] = [
     Color::rgb(226, 92, 112),
 ];
 
-struct Rectangle {
+/// The state of the game.
+pub struct Rectangle {
     x: f32,
     y: f32,
     color: usize,
+}
+
+impl Rectangle {
+    /// Starts with the rectangle in the center.
+    pub fn new() -> Self {
+        Self {
+            x: 144.0,
+            y: 80.0,
+            color: 0,
+        }
+    }
+}
+
+impl Default for Rectangle {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Game for Rectangle {
@@ -46,13 +67,4 @@ impl Draw<Frame<'_>> for Rectangle {
         frame.clear(Color::rgb(24, 26, 38));
         frame.fill_rect(self.x as i32, self.y as i32, 32, 20, COLORS[self.color]);
     }
-}
-
-fn main() -> Result<(), Box<dyn Error>> {
-    let game = Rectangle {
-        x: 144.0,
-        y: 80.0,
-        color: 0,
-    };
-    titan_desktop::run(CONFIG, game)
 }
