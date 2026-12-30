@@ -7,9 +7,18 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+default = ["gpu"]
+# Draws games on the GPU if there is one.
+gpu = ["dep:titan-wgpu", "dep:wasm-bindgen-futures"]
+# Also uses the GPU in browsers without WebGPU, but makes pages over 1 MB larger to download.
+webgl = ["gpu", "titan-wgpu/webgl"]
+
 [dependencies]
 titan-core.workspace = true
+titan-wgpu = { workspace = true, optional = true }
 wasm-bindgen = "0.2.131"
+wasm-bindgen-futures = { version = "0.4", optional = true }
 
 [dependencies.web-sys]
 version = "0.3.108"

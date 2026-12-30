@@ -70,6 +70,13 @@ jobs:
           --target wasm32-unknown-unknown
           -- -D warnings
 
+      - name: Clippy (web without GPU support)
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+        run: >
+          cargo clippy -p titan-web --no-default-features --locked
+          --target wasm32-unknown-unknown
+          -- -D warnings
+
       - name: Docs
         if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
         run: cargo doc --workspace --no-deps --locked

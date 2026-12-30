@@ -1,11 +1,13 @@
 //! GPU renderer for the Titan game engine, based on [`wgpu`].
 //!
 //! Games don't use this crate directly. They draw on any [`Canvas`](titan_core::Canvas), and
-//! a backend uses the [`Renderer`] to show the result.
+//! a backend uses a [`Screen`] to show the result.
 
 mod canvas;
+mod screen;
 
 pub use canvas::WgpuCanvas;
+pub use screen::{Lost, Screen};
 pub use wgpu;
 
 use std::mem;
@@ -20,7 +22,7 @@ use wgpu::{
     VertexBufferLayout, VertexState, VertexStepMode, include_wgsl, vertex_attr_array,
 };
 
-/// Draws games on a GPU.
+/// Draws games on a GPU, to any texture.
 #[derive(Debug)]
 pub struct Renderer {
     device: Device,

@@ -1,56 +1,143 @@
 //! Browser backend for the Titan game engine.
 //!
 //! [`run`] adds a canvas to the page and runs a game in it.
+//!
+//! These features change how games are drawn:
+//!
+//! - `gpu` is enabled by default, and uses WebGPU. Without it, there is only
+//!   [`run_in_software`].
+//! - `webgl` also uses the GPU in browsers without WebGPU, but makes pages over 1 MB larger to
+//!   download. Without it, games are drawn in software there.
 
+#[cfg(feature = "gpu")]
+mod gpu;
 mod keyboard;
+mod page;
+mod software;
 
 use std::{cell::RefCell, error::Error, panic, rc::Rc, time::Duration};
 
-use titan_core::{Clock, Config, Draw, Frame, Game, Key, Runner, Viewport};
-use wasm_bindgen::{Clamped, JsCast, JsValue, convert::FromWasmAbi, prelude::Closure};
-use web_sys::{
-    CanvasRenderingContext2d, Event, HtmlCanvasElement, ImageData, KeyboardEvent, Performance,
-    Window, console,
-};
+#[cfg(feature = "gpu")]
+use gpu::Gpu;
+use software::Software;
+use titan_core::{Clock, Config, Draw, Frame, Game, Key, Runner};
+use wasm_bindgen::{JsCast, JsValue, convert::FromWasmAbi, prelude::Closure};
+use web_sys::{Event, KeyboardEvent, Performance, Window, console};
 
-/// Adds a canvas to the page and starts running `game` in it.
+/// Adds a canvas to the page and runs `game` in it.
 ///
-/// The game is drawn once per screen refresh, and updated in steps of [`Game::STEP`]. Its
-/// [`Frame`] always has the size given in `config`, and is scaled to the page as described in
-/// [`Viewport::fit`].
+/// The game is drawn on the GPU, or like in [`run_in_software`] if there is no usable one. Games
+/// that draw on any [`Canvas`](titan_core::Canvas) support both.
 ///
-/// This returns once the game has started, and the game keeps running after that. Errors and
-/// panics are also written to the browser's console.
+/// It's drawn once per screen refresh, and updated in steps of [`Game::STEP`]. The canvas always
+/// has the size given in `config`, and is scaled to the page as described in
+/// [`Viewport::fit`](titan_core::Viewport::fit).
+///
+/// This returns immediately, and the game starts once the GPU is ready. Errors and panics are
+/// also written to the browser's console, including those that happen later.
+///
+/// # Errors
+///
+/// Returns an error if the page doesn't provide what every game needs, such as a clock.
+#[cfg(feature = "gpu")]
+pub fn run<G>(config: Config<'_>, game: G) -> Result<(), Box<dyn Error>>
+where
+    G: Game + Draw<titan_wgpu::WgpuCanvas> + for<'a> Draw<Frame<'a>> + 'static,
+{
+    let page = Page::new(config).map_err(report)?;
+    wasm_bindgen_futures::spawn_local(async move {
+        let result = match Gpu::new(page.window.clone(), page.resolution).await {
+            Ok(gpu) => page.start(game, gpu),
+            Err(_) => page.start_in_software(game),
+        };
+        // It's too late to return the error, but it still gets written to the console.
+        let _ = result.map_err(report);
+    });
+    Ok(())
+}
+
+/// Adds a canvas to the page and runs `game` in it, without using the GPU.
+///
+/// This is for games that need a [`Frame`], for example to change single pixels, and for very
+/// small pages. Apart from that, it's the same as `run`, but the game starts immediately.
 ///
 /// # Errors
 ///
 /// Returns an error if the page doesn't provide what the game needs, such as a canvas.
-pub fn run<G>(config: Config<'_>, game: G) -> Result<(), Box<dyn Error>>
+pub fn run_in_software<G>(config: Config<'_>, game: G) -> Result<(), Box<dyn Error>>
 where
     G: Game + for<'a> Draw<Frame<'a>> + 'static,
 {
-    panic::set_hook(Box::new(|info| {
-        console::error_1(&info.to_string().into());
-    }));
-    start(config, game).map_err(|error| {
-        console::error_1(&error);
-        format!("{error:?}").into()
-    })
+    Page::new(config)
+        .and_then(|page| page.start_in_software(game))
+        .map_err(report)
 }
 
-fn start<G>(config: Config<'_>, game: G) -> Result<(), JsValue>
-where
-    G: Game + for<'a> Draw<Frame<'a>> + 'static,
-{
-    let window = web_sys::window().ok_or("there is no window")?;
-    let performance = window.performance().ok_or("there is no clock")?;
-    let app = Rc::new(RefCell::new(App {
-        runner: Runner::new(game, WebClock(performance)),
-        view: View::new(window.clone(), config)?,
-    }));
+/// Writes an error to the console, and converts it to one that can be returned.
+fn report(error: JsValue) -> Box<dyn Error> {
+    console::error_1(&error);
+    format!("{error:?}").into()
+}
 
-    let state = app.clone();
-    listen(&window, "keydown", move |event: KeyboardEvent| {
+/// Shows a game on the page.
+trait Renderer<G> {
+    /// Updates the game and shows its next frame.
+    fn render(&mut self, runner: &mut Runner<G, WebClock>) -> Result<(), JsValue>;
+}
+
+/// What a game needs from the page, apart from a canvas.
+struct Page {
+    window: Window,
+    clock: WebClock,
+    resolution: (u32, u32),
+}
+
+impl Page {
+    /// Prepares the page for running a game.
+    fn new(config: Config<'_>) -> Result<Self, JsValue> {
+        panic::set_hook(Box::new(|info| {
+            console::error_1(&info.to_string().into());
+        }));
+        let window = web_sys::window().ok_or("there is no window")?;
+        let performance = window.performance().ok_or("there is no clock")?;
+        let document = window.document().ok_or("there is no document")?;
+        document.set_title(config.title);
+        Ok(Self {
+            window,
+            clock: WebClock(performance),
+            resolution: (config.width, config.height),
+        })
+    }
+
+    fn start_in_software<G>(self, game: G) -> Result<(), JsValue>
+    where
+        G: Game + for<'a> Draw<Frame<'a>> + 'static,
+    {
+        let software = Software::new(&self.window, self.resolution)?;
+        self.start(game, software)
+    }
+
+    /// Starts running `game`, which goes on for as long as the page is open.
+    fn start<G: Game + 'static>(
+        self,
+        game: G,
+        mut renderer: impl Renderer<G> + 'static,
+    ) -> Result<(), JsValue> {
+        let runner = Rc::new(RefCell::new(Runner::new(game, self.clock)));
+        listen_to_keys(&self.window, &runner)?;
+        run_every_frame(self.window, move || {
+            renderer.render(&mut runner.borrow_mut())
+        })
+    }
+}
+
+/// Passes key events on to the game.
+fn listen_to_keys<G: Game + 'static>(
+    window: &Window,
+    runner: &Rc<RefCell<Runner<G, WebClock>>>,
+) -> Result<(), JsValue> {
+    let state = runner.clone();
+    listen(window, "keydown", move |event: KeyboardEvent| {
         let Some(key) = keyboard::convert(&event.code()) else {
             return;
         };
@@ -62,20 +149,18 @@ where
         if keyboard::has_browser_action(key) && !event.ctrl_key() && !event.alt_key() {
             event.prevent_default();
         }
-        state.borrow_mut().runner.input_mut().press(key);
+        state.borrow_mut().input_mut().press(key);
     })?;
-    let state = app.clone();
-    listen(&window, "keyup", move |event: KeyboardEvent| {
+    let state = runner.clone();
+    listen(window, "keyup", move |event: KeyboardEvent| {
         if let Some(key) = keyboard::convert(&event.code()) {
-            state.borrow_mut().runner.input_mut().release(key);
+            state.borrow_mut().input_mut().release(key);
         }
     })?;
-    let state = app.clone();
-    listen(&window, "blur", move |_: Event| {
-        state.borrow_mut().runner.input_mut().release_all();
-    })?;
-
-    run_every_frame(window, move || app.borrow_mut().frame())
+    let state = runner.clone();
+    listen(window, "blur", move |_: Event| {
+        state.borrow_mut().input_mut().release_all();
+    })
 }
 
 /// Calls `handler` for every event called `name`, for as long as the page is open.
@@ -121,111 +206,5 @@ struct WebClock(Performance);
 impl Clock for WebClock {
     fn now(&self) -> Duration {
         Duration::from_secs_f64(self.0.now() / 1000.0)
-    }
-}
-
-struct App<G> {
-    runner: Runner<G, WebClock>,
-    view: View,
-}
-
-impl<G> App<G>
-where
-    G: Game + for<'a> Draw<Frame<'a>>,
-{
-    fn frame(&mut self) -> Result<(), JsValue> {
-        self.runner.update();
-        self.view.present(|frame| self.runner.draw(frame))
-    }
-}
-
-/// A canvas and the pixels shown in it.
-///
-/// The canvas has the size of the game's frame, and the browser scales it.
-struct View {
-    window: Window,
-    canvas: HtmlCanvasElement,
-    context: CanvasRenderingContext2d,
-    size: (u32, u32),
-    pixels: Vec<u32>,
-    /// The same pixels in the format that browsers use.
-    rgba: Vec<u8>,
-    /// Where the canvas is on the page, and the pixel ratio used for that.
-    placement: Option<(Viewport, f64)>,
-}
-
-impl View {
-    fn new(window: Window, config: Config<'_>) -> Result<Self, JsValue> {
-        let document = window.document().ok_or("there is no document")?;
-        document.set_title(config.title);
-
-        let canvas: HtmlCanvasElement = document.create_element("canvas")?.dyn_into()?;
-        canvas.set_width(config.width);
-        canvas.set_height(config.height);
-        canvas.style().set_property("position", "fixed")?;
-        canvas
-            .style()
-            .set_property("image-rendering", "pixelated")?;
-        document
-            .body()
-            .ok_or("the page has no body")?
-            .append_child(&canvas)?;
-
-        let context = canvas
-            .get_context("2d")?
-            .ok_or("the canvas has no 2d context")?
-            .dyn_into()?;
-        let pixel_count = config.width as usize * config.height as usize;
-        Ok(Self {
-            window,
-            canvas,
-            context,
-            size: (config.width, config.height),
-            pixels: vec![0; pixel_count],
-            rgba: vec![0; pixel_count * 4],
-            placement: None,
-        })
-    }
-
-    /// Shows what `draw` puts in the frame.
-    fn present(&mut self, draw: impl FnOnce(&mut Frame<'_>)) -> Result<(), JsValue> {
-        self.place()?;
-
-        let (width, height) = self.size;
-        draw(&mut Frame::new(&mut self.pixels, width, height));
-        for (rgba, pixel) in self.rgba.as_chunks_mut().0.iter_mut().zip(&self.pixels) {
-            let [_, r, g, b] = pixel.to_be_bytes();
-            *rgba = [r, g, b, 255];
-        }
-        let image =
-            ImageData::new_with_u8_clamped_array_and_sh(Clamped(&self.rgba), width, height)?;
-        self.context.put_image_data(&image, 0.0, 0.0)
-    }
-
-    /// Moves and scales the canvas if the size of the page has changed.
-    fn place(&mut self) -> Result<(), JsValue> {
-        // The page is measured in CSS pixels, which can each cover several physical ones.
-        let ratio = self.window.device_pixel_ratio();
-        let physical = |length: JsValue| (length.as_f64().unwrap_or(0.0) * ratio).round() as u32;
-        let page = (
-            physical(self.window.inner_width()?),
-            physical(self.window.inner_height()?),
-        );
-        let viewport = Viewport::fit(self.size, page);
-        if self.placement == Some((viewport, ratio)) {
-            return Ok(());
-        }
-        self.placement = Some((viewport, ratio));
-
-        let style = self.canvas.style();
-        for (property, length) in [
-            ("left", viewport.x),
-            ("top", viewport.y),
-            ("width", viewport.width),
-            ("height", viewport.height),
-        ] {
-            style.set_property(property, &format!("{}px", f64::from(length) / ratio))?;
-        }
-        Ok(())
     }
 }
