@@ -1,18 +1,25 @@
 //! Desktop backend for the Titan game engine, for Linux, macOS and Windows.
 //!
 //! [`run`] opens a window and runs a game in it.
+//!
+//! The `gpu` feature is enabled by default. Without it, there is only [`run_in_software`], and
+//! `wgpu` doesn't have to be compiled.
 
+#[cfg(feature = "gpu")]
+mod gpu;
 mod keyboard;
 mod scale;
+mod software;
 
 use std::{
     error::Error,
-    num::NonZeroU32,
-    rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
-use softbuffer::{Context, Surface};
+#[cfg(feature = "gpu")]
+use gpu::Gpu;
+use software::Software;
 use titan_core::{Config, Draw, Frame, Game, Runner, Viewport};
 use titan_std::StdClock;
 use winit::{
@@ -29,8 +36,11 @@ const DEFAULT_WINDOW_SIZE: (u32, u32) = (1280, 720);
 
 /// Opens a window and runs `game` until the window is closed.
 ///
-/// The game is drawn once per screen refresh, and updated in steps of [`Game::STEP`]. Its
-/// [`Frame`] always has the size given in `config`, and is scaled to the window as described in
+/// The game is drawn on the GPU, or like in [`run_in_software`] if there is no usable one. Games
+/// that draw on any [`Canvas`](titan_core::Canvas) support both.
+///
+/// It's drawn once per screen refresh, and updated in steps of [`Game::STEP`]. The canvas always
+/// has the size given in `config`, and is scaled to the window as described in
 /// [`Viewport::fit`].
 ///
 /// This must be called on the main thread, and only once per program.
@@ -38,28 +48,78 @@ const DEFAULT_WINDOW_SIZE: (u32, u32) = (1280, 720);
 /// # Errors
 ///
 /// Returns an error if the window can't be created or drawn to.
+#[cfg(feature = "gpu")]
 pub fn run<G>(config: Config<'_>, game: G) -> Result<(), Box<dyn Error>>
 where
-    G: Game + for<'a> Draw<Frame<'a>>,
+    G: Game + Draw<titan_wgpu::WgpuCanvas> + for<'a> Draw<Frame<'a>> + 'static,
 {
-    let event_loop = EventLoop::new()?;
+    run_with(config, game, |window, display, config| {
+        if let Ok(gpu) = Gpu::new(window.clone(), display.clone(), config) {
+            return Ok(Box::new(gpu));
+        }
+        Ok(Box::new(Software::new(window, display, config)?))
+    })
+}
+
+/// Opens a window and runs `game` until the window is closed, without using the GPU.
+///
+/// This is for games that need a [`Frame`], for example to change single pixels. Apart from
+/// that, it's the same as `run`.
+///
+/// # Errors
+///
+/// Returns an error if the window can't be created or drawn to.
+pub fn run_in_software<G>(config: Config<'_>, game: G) -> Result<(), Box<dyn Error>>
+where
+    G: Game + for<'a> Draw<Frame<'a>> + 'static,
+{
+    run_with(config, game, |window, display, config| {
+        Ok(Box::new(Software::new(window, display, config)?))
+    })
+}
+
+/// Shows a game in a window.
+trait Renderer<G> {
+    /// Updates the game and shows its next frame.
+    fn render(&mut self, runner: &mut Runner<G, StdClock>) -> Result<Shown, Box<dyn Error>>;
+}
+
+/// When a frame appears on the screen.
+#[derive(Clone, Copy, PartialEq)]
+enum Shown {
+    /// The frame was skipped.
+    Nothing,
+    Immediately,
+    /// The renderer waits for the screen if it gets too many frames.
+    #[cfg_attr(not(feature = "gpu"), expect(dead_code))]
+    AtNextRefresh,
+}
+
+type CreateRenderer<G> =
+    fn(Arc<Window>, OwnedDisplayHandle, Config<'_>) -> Result<Box<dyn Renderer<G>>, Box<dyn Error>>;
+
+fn run_with<G: Game>(
+    config: Config<'_>,
+    game: G,
+    create_renderer: CreateRenderer<G>,
+) -> Result<(), Box<dyn Error>> {
     let mut app = App {
         config,
-        context: Context::new(event_loop.owned_display_handle())?,
+        create_renderer,
         runner: Runner::new(game, StdClock::new()),
         view: None,
         result: Ok(()),
     };
-    event_loop.run_app(&mut app)?;
+    EventLoop::new()?.run_app(&mut app)?;
     app.result
 }
 
 struct App<'a, G> {
     config: Config<'a>,
-    context: Context<OwnedDisplayHandle>,
+    create_renderer: CreateRenderer<G>,
     runner: Runner<G, StdClock>,
     /// Created once the event loop is running.
-    view: Option<View>,
+    view: Option<View<G>>,
     /// Why the event loop was stopped.
     result: Result<(), Box<dyn Error>>,
 }
@@ -74,13 +134,10 @@ impl<G> App<'_, G> {
     }
 }
 
-impl<G> ApplicationHandler for App<'_, G>
-where
-    G: Game + for<'a> Draw<Frame<'a>>,
-{
+impl<G: Game> ApplicationHandler for App<'_, G> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.view.is_none() {
-            let result = View::new(event_loop, &self.context, self.config)
+            let result = View::new(event_loop, self.create_renderer, self.config)
                 .map(|view| self.view = Some(view));
             self.check(event_loop, result);
         }
@@ -113,9 +170,7 @@ where
             WindowEvent::Focused(false) => self.runner.input_mut().release_all(),
             WindowEvent::RedrawRequested => {
                 if let Some(view) = &mut self.view {
-                    view.schedule_next_frame();
-                    self.runner.update();
-                    let result = view.present(|frame| self.runner.draw(frame));
+                    let result = view.render(&mut self.runner);
                     self.check(event_loop, result);
                 }
             }
@@ -130,21 +185,18 @@ where
     }
 }
 
-/// A window and the pixels shown in it.
-struct View {
-    window: Rc<Window>,
-    surface: Surface<OwnedDisplayHandle, Rc<Window>>,
-    /// The game's frame, before scaling.
-    pixels: Vec<u32>,
-    size: (u32, u32),
+/// A window and what draws in it.
+struct View<G> {
+    window: Arc<Window>,
+    renderer: Box<dyn Renderer<G>>,
     /// When to request the next frame, if that hasn't happened yet.
     next_frame: Option<Instant>,
 }
 
-impl View {
+impl<G> View<G> {
     fn new(
         event_loop: &ActiveEventLoop,
-        context: &Context<OwnedDisplayHandle>,
+        create_renderer: CreateRenderer<G>,
         config: Config<'_>,
     ) -> Result<Self, Box<dyn Error>> {
         let size = (config.width, config.height);
@@ -155,21 +207,22 @@ impl View {
                 initial.width.max(1),
                 initial.height.max(1),
             ));
-        let window = Rc::new(event_loop.create_window(attributes)?);
-        let surface = Surface::new(context, window.clone())?;
+        let window = Arc::new(event_loop.create_window(attributes)?);
+        let renderer = create_renderer(window.clone(), event_loop.owned_display_handle(), config)?;
         window.request_redraw();
         Ok(Self {
             window,
-            surface,
-            pixels: vec![0; size.0 as usize * size.1 as usize],
-            size,
+            renderer,
             next_frame: None,
         })
     }
 
-    /// Plans the frame after the one that is starting now.
-    fn schedule_next_frame(&mut self) {
-        self.next_frame = Some(Instant::now() + self.frame_interval());
+    /// Shows a frame, and plans the one after it.
+    fn render(&mut self, runner: &mut Runner<G, StdClock>) -> Result<(), Box<dyn Error>> {
+        let start = Instant::now();
+        let shown = self.renderer.render(runner)?;
+        self.next_frame = Some(start + self.frame_interval(shown));
+        Ok(())
     }
 
     /// Requests the next frame if it's due, and returns how long to wait for events.
@@ -185,41 +238,29 @@ impl View {
         }
     }
 
-    /// The minimum time between the starts of two frames.
-    fn frame_interval(&self) -> Duration {
+    /// The minimum time between the starts of two frames, if the first one was shown like this.
+    fn frame_interval(&self, shown: Shown) -> Duration {
         // On Wayland, winit already holds back redraws until the compositor wants a new
         // frame. A timer on top of that would only make some frames miss their slot.
-        if let Ok(handle) = self.window.window_handle()
+        if shown != Shown::Nothing
+            && let Ok(handle) = self.window.window_handle()
             && let RawWindowHandle::Wayland(_) = handle.as_raw()
         {
             return Duration::ZERO;
         }
-        // Elsewhere nothing limits the frame rate, so match the monitor.
         let millihertz = self
             .window
             .current_monitor()
             .and_then(|monitor| monitor.refresh_rate_millihertz())
             .filter(|&rate| rate > 0)
             .unwrap_or(60_000);
-        Duration::from_secs(1000) / millihertz
-    }
-
-    /// Shows what `draw` puts in the frame.
-    fn present(&mut self, draw: impl FnOnce(&mut Frame<'_>)) -> Result<(), Box<dyn Error>> {
-        let size = self.window.inner_size();
-        let (Some(width), Some(height)) =
-            (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
-        else {
-            // There's nothing to draw to, for example because the window is minimized.
-            return Ok(());
-        };
-
-        self.surface.resize(width, height)?;
-        let mut buffer = self.surface.buffer_mut()?;
-        draw(&mut Frame::new(&mut self.pixels, self.size.0, self.size.1));
-        scale::scale(&self.pixels, self.size, &mut buffer, size.width);
-        self.window.pre_present_notify();
-        buffer.present()?;
-        Ok(())
+        let refresh = Duration::from_secs(1000) / millihertz;
+        match shown {
+            // Nothing else limits the frame rate, so match the monitor.
+            Shown::Nothing | Shown::Immediately => refresh,
+            // The renderer matches the monitor. This is only for drivers that never wait, and
+            // short enough to not miss a refresh.
+            Shown::AtNextRefresh => refresh / 2,
+        }
     }
 }
