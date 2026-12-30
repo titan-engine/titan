@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 titan-core = { path = "crates/titan-core" }
+titan-std = { path = "crates/titan-std" }
 
 [profile.dev]
 panic = "abort"
