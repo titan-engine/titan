@@ -5,6 +5,16 @@
 
 #![cfg_attr(not(test), no_std)]
 
+mod frame;
+mod game;
+mod input;
+mod runner;
+
+pub use frame::{Color, Frame};
+pub use game::{Draw, Game};
+pub use input::{Input, Key};
+pub use runner::Runner;
+
 use core::time::Duration;
 
 /// A monotonic clock.
