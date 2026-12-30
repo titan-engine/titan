@@ -2,14 +2,18 @@
 //!
 //! [`run`] opens a window and runs a game in it.
 //!
-//! The `gpu` feature is enabled by default. Without it, there is only [`run_in_software`], and
-//! `wgpu` doesn't have to be compiled.
+//! These features are enabled by default, and leaving them out means less to compile:
+//!
+//! - `audio` plays the game's sounds. Without it, games are silent.
+//! - `gpu` draws games on the GPU. Without it, there is only [`run_in_software`].
 
 #[cfg(feature = "gpu")]
 mod gpu;
 mod keyboard;
 mod scale;
 mod software;
+#[cfg(feature = "audio")]
+mod speaker;
 
 use std::{
     error::Error,
@@ -20,7 +24,7 @@ use std::{
 #[cfg(feature = "gpu")]
 use gpu::Gpu;
 use software::Software;
-use titan_core::{Config, Draw, Frame, Game, Runner, Viewport};
+use titan_core::{Audio, Config, Draw, Frame, Game, Runner, Viewport};
 use titan_std::StdClock;
 use winit::{
     application::ApplicationHandler,
@@ -81,7 +85,11 @@ where
 /// Shows a game in a window.
 trait Renderer<G> {
     /// Updates the game and shows its next frame.
-    fn render(&mut self, runner: &mut Runner<G, StdClock>) -> Result<Shown, Box<dyn Error>>;
+    fn render(
+        &mut self,
+        runner: &mut Runner<G, StdClock>,
+        audio: &mut dyn Audio,
+    ) -> Result<Shown, Box<dyn Error>>;
 }
 
 /// When a frame appears on the screen.
@@ -106,6 +114,7 @@ fn run_with<G: Game>(
     let mut app = App {
         config,
         create_renderer,
+        audio: open_audio(),
         runner: Runner::new(game, StdClock::new()),
         view: None,
         result: Ok(()),
@@ -114,9 +123,17 @@ fn run_with<G: Game>(
     app.result
 }
 
+fn open_audio() -> Box<dyn Audio> {
+    #[cfg(feature = "audio")]
+    return Box::new(speaker::Speaker::default());
+    #[cfg(not(feature = "audio"))]
+    Box::new(titan_core::Silence)
+}
+
 struct App<'a, G> {
     config: Config<'a>,
     create_renderer: CreateRenderer<G>,
+    audio: Box<dyn Audio>,
     runner: Runner<G, StdClock>,
     /// Created once the event loop is running.
     view: Option<View<G>>,
@@ -170,7 +187,7 @@ impl<G: Game> ApplicationHandler for App<'_, G> {
             WindowEvent::Focused(false) => self.runner.input_mut().release_all(),
             WindowEvent::RedrawRequested => {
                 if let Some(view) = &mut self.view {
-                    let result = view.render(&mut self.runner);
+                    let result = view.render(&mut self.runner, &mut *self.audio);
                     self.check(event_loop, result);
                 }
             }
@@ -218,9 +235,13 @@ impl<G> View<G> {
     }
 
     /// Shows a frame, and plans the one after it.
-    fn render(&mut self, runner: &mut Runner<G, StdClock>) -> Result<(), Box<dyn Error>> {
+    fn render(
+        &mut self,
+        runner: &mut Runner<G, StdClock>,
+        audio: &mut dyn Audio,
+    ) -> Result<(), Box<dyn Error>> {
         let start = Instant::now();
-        let shown = self.renderer.render(runner)?;
+        let shown = self.renderer.render(runner, audio)?;
         self.next_frame = Some(start + self.frame_interval(shown));
         Ok(())
     }

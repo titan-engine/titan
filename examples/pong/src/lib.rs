@@ -7,7 +7,7 @@ extern crate alloc;
 use alloc::string::ToString;
 use core::time::Duration;
 
-use titan_core::{Canvas, Color, Config, Draw, Game, Input, Key, math::Vec2};
+use titan_core::{Audio, Canvas, Color, Config, Draw, Game, Input, Key, Sound, math::Vec2};
 
 /// How the game is shown.
 pub const CONFIG: Config = Config {
@@ -41,6 +41,33 @@ const BACKGROUND: Color = Color::rgb(24, 26, 38);
 const FOREGROUND: Color = Color::rgb(236, 238, 246);
 const DIMMED: Color = Color::rgb(78, 84, 112);
 const ACCENT: Color = Color::rgb(255, 176, 59);
+
+const PADDLE_HIT: Sound = sound(&beep::<700>(480));
+const WALL_HIT: Sound = sound(&beep::<500>(240));
+const POINT: Sound = sound(&beep::<3200>(160));
+
+/// The number of samples per second of all sounds.
+const SAMPLE_RATE: u32 = 8000;
+
+const fn sound(samples: &'static [f32]) -> Sound {
+    Sound::new(samples, SAMPLE_RATE).with_volume(0.2)
+}
+
+/// Generates a square wave with this frequency, which fades out to end without a click.
+///
+/// It fades in 16 steps, like on old game consoles. Smooth fades hardly compress, which would
+/// make the web version larger to download.
+const fn beep<const LENGTH: usize>(frequency: usize) -> [f32; LENGTH] {
+    let mut samples = [0.0; LENGTH];
+    let mut i = 0;
+    while i < LENGTH {
+        let is_high = (i * frequency * 2 / SAMPLE_RATE as usize).is_multiple_of(2);
+        let volume = ((LENGTH - i) * 16 / LENGTH) as f32 / 16.0;
+        samples[i] = if is_high { volume } else { -volume };
+        i += 1;
+    }
+    samples
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Side {
@@ -136,7 +163,8 @@ impl Pong {
         self.phase = Phase::Rally;
     }
 
-    fn score(&mut self, side: Side) {
+    fn score(&mut self, side: Side, audio: &mut dyn Audio) {
+        audio.play(POINT);
         self.scores[side as usize] += 1;
         if self.scores[side as usize] == WINNING_SCORE {
             self.phase = Phase::Menu { winner: Some(side) };
@@ -153,7 +181,7 @@ impl Pong {
         }
     }
 
-    fn move_ball(&mut self, seconds: f32) {
+    fn move_ball(&mut self, seconds: f32, audio: &mut dyn Audio) {
         let ball = &mut self.current.ball;
         *ball += self.velocity * seconds;
 
@@ -162,9 +190,11 @@ impl Pong {
         if ball.y < 0.0 {
             ball.y = -ball.y;
             self.velocity.y = self.velocity.y.abs();
+            audio.play(WALL_HIT);
         } else if ball.y > bottom {
             ball.y = 2.0 * bottom - ball.y;
             self.velocity.y = -self.velocity.y.abs();
+            audio.play(WALL_HIT);
         }
 
         let side = if self.velocity.x < 0.0 {
@@ -172,21 +202,22 @@ impl Pong {
         } else {
             Side::Right
         };
-        self.bounce_off_paddle(side);
+        self.bounce_off_paddle(side, audio);
 
         let x = self.current.ball.x;
         if x < -BALL_SIZE.x || x > WIDTH {
-            self.score(side.other());
+            self.score(side.other(), audio);
         }
     }
 
-    fn bounce_off_paddle(&mut self, side: Side) {
+    fn bounce_off_paddle(&mut self, side: Side, audio: &mut dyn Audio) {
         let paddle = self.current.paddles[side as usize];
         let ball = &mut self.current.ball;
         let hit = ball.cmplt(paddle + PADDLE_SIZE) & (*ball + BALL_SIZE).cmpgt(paddle);
         if !hit.all() {
             return;
         }
+        audio.play(PADDLE_HIT);
 
         // Where the ball hit, from -1 at the top of the paddle to 1 at the bottom.
         let distance = ball.y + BALL_SIZE.y / 2.0 - paddle.y - PADDLE_SIZE.y / 2.0;
@@ -209,7 +240,7 @@ impl Default for Pong {
 }
 
 impl Game for Pong {
-    fn update(&mut self, input: &Input, dt: Duration) {
+    fn update(&mut self, input: &Input, audio: &mut dyn Audio, dt: Duration) {
         self.previous = self.current;
         self.move_paddles(input, dt.as_secs_f32());
 
@@ -224,7 +255,7 @@ impl Game for Pong {
                 Some(wait) => self.phase = Phase::Serve { to, wait },
                 None => self.serve(to),
             },
-            Phase::Rally => self.move_ball(dt.as_secs_f32()),
+            Phase::Rally => self.move_ball(dt.as_secs_f32(), audio),
         }
     }
 }
@@ -269,7 +300,23 @@ impl<C: Canvas> Draw<C> for Pong {
 
 #[cfg(test)]
 mod tests {
+    use alloc::{vec, vec::Vec};
+
+    use titan_core::Silence;
+
     use super::*;
+
+    /// Remembers which sounds were played.
+    #[derive(Default)]
+    struct Recorder(Vec<Sound>);
+
+    impl Audio for Recorder {
+        fn play(&mut self, sound: Sound) {
+            self.0.push(sound);
+        }
+
+        fn stop(&mut self, _: u32) {}
+    }
 
     /// Updates the game a number of times while `keys` are pressed.
     fn step(game: &mut Pong, keys: &[Key], times: u32) {
@@ -278,7 +325,7 @@ mod tests {
             input.press(key);
         }
         for _ in 0..times {
-            game.update(&input, Pong::STEP);
+            game.update(&input, &mut Silence, Pong::STEP);
         }
     }
 
@@ -377,6 +424,27 @@ mod tests {
         assert!(matches!(game.phase, Phase::Serve { to: Side::Left, .. }));
         // The ball must not be drawn between the edge and the center.
         assert_eq!(game.previous.ball, BALL_START);
+    }
+
+    #[test]
+    fn hits_and_points_have_different_sounds() {
+        let played = |ball: Vec2, velocity: Vec2| {
+            let mut game = rally(ball, velocity);
+            let mut recorder = Recorder::default();
+            for _ in 0..20 {
+                game.update(&Input::default(), &mut recorder, Pong::STEP);
+            }
+            recorder.0.iter().map(Sound::samples).collect::<Vec<_>>()
+        };
+        let left = Vec2::new(-200.0, 0.0);
+        assert_eq!(played(BALL_START, left), Vec::<&[f32]>::new());
+        let on_paddle = Vec2::new(20.0, BALL_START.y);
+        assert_eq!(played(on_paddle, left), vec![PADDLE_HIT.samples()]);
+        let near_top = Vec2::new(160.0, 5.0);
+        let up = Vec2::new(0.0, -100.0);
+        assert_eq!(played(near_top, up), vec![WALL_HIT.samples()]);
+        let past_paddle = Vec2::new(5.0, 20.0);
+        assert_eq!(played(past_paddle, left), vec![POINT.samples()]);
     }
 
     #[test]

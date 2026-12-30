@@ -1,7 +1,7 @@
 use std::{error::Error, sync::Arc};
 
 use pollster::block_on;
-use titan_core::{Config, Draw, Game, Runner};
+use titan_core::{Audio, Config, Draw, Game, Runner};
 use titan_std::StdClock;
 use titan_wgpu::{
     Lost, Screen, WgpuCanvas,
@@ -54,14 +54,18 @@ impl<G> Renderer<G> for Gpu
 where
     G: Game + Draw<WgpuCanvas>,
 {
-    fn render(&mut self, runner: &mut Runner<G, StdClock>) -> Result<Shown, Box<dyn Error>> {
+    fn render(
+        &mut self,
+        runner: &mut Runner<G, StdClock>,
+        audio: &mut dyn Audio,
+    ) -> Result<Shown, Box<dyn Error>> {
         let Some(screen) = &mut self.screen else {
             return Err("there is no GPU anymore".into());
         };
         let next = screen.next_frame(self.window.inner_size().into());
         // Getting the frame can take a while, so update the game after it to show the latest
         // state.
-        runner.update();
+        runner.update(audio);
         match next {
             Ok(Some(frame)) => {
                 self.window.pre_present_notify();

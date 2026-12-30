@@ -1,4 +1,4 @@
-use titan_core::{Draw, Frame, Game, Runner, Viewport};
+use titan_core::{Audio, Draw, Frame, Game, Runner, Viewport};
 use wasm_bindgen::{Clamped, JsCast, JsValue};
 use web_sys::{CanvasRenderingContext2d, ImageData, Window};
 
@@ -45,12 +45,16 @@ impl<G> Renderer<G> for Software
 where
     G: Game + for<'a> Draw<Frame<'a>>,
 {
-    fn render(&mut self, runner: &mut Runner<G, WebClock>) -> Result<(), JsValue> {
+    fn render(
+        &mut self,
+        runner: &mut Runner<G, WebClock>,
+        audio: &mut dyn Audio,
+    ) -> Result<(), JsValue> {
         let page = self.canvas.page_size()?;
         self.canvas.place(Viewport::fit(self.size, page))?;
 
         let (width, height) = self.size;
-        runner.update();
+        runner.update(audio);
         runner.draw(&mut Frame::new(&mut self.pixels, width, height));
         for (rgba, pixel) in self.rgba.as_chunks_mut().0.iter_mut().zip(&self.pixels) {
             let [_, r, g, b] = pixel.to_be_bytes();

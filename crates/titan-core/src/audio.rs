@@ -1,6 +1,28 @@
 /// The most sounds that a [`Mixer`] plays at once.
 const VOICES: usize = 32;
 
+/// Plays the sounds of a game.
+///
+/// Games can only tell it what to do. They can't read anything back, so sound never changes how
+/// a game behaves, even if there is none.
+pub trait Audio {
+    /// Starts playing `sound`, along with everything that is already playing.
+    fn play(&mut self, sound: Sound);
+
+    /// Stops all sounds of a [group](Sound::with_group).
+    fn stop(&mut self, group: u32);
+}
+
+/// Ignores all sounds, for tests and for devices that can't play any.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Silence;
+
+impl Audio for Silence {
+    fn play(&mut self, _: Sound) {}
+
+    fn stop(&mut self, _: u32) {}
+}
+
 /// A mono sound, and how it should be played.
 ///
 /// Sounds can be generated at compile time, such as this short beep:
@@ -11,7 +33,7 @@ const VOICES: usize = 32;
 /// const BEEP: Sound = Sound::new(&SAMPLES, 8000).with_volume(0.5);
 ///
 /// /// A square wave of 400 Hz, for a tenth of a second.
-/// const SAMPLES: [f32; 800] = {
+/// static SAMPLES: [f32; 800] = {
 ///     let mut samples = [1.0; 800];
 ///     let mut i = 0;
 ///     while i < samples.len() {
@@ -24,29 +46,31 @@ const VOICES: usize = 32;
 /// };
 /// ```
 #[derive(Debug, Clone, Copy)]
-pub struct Sound<'a> {
-    samples: &'a [f32],
+pub struct Sound {
+    samples: &'static [f32],
     sample_rate: u32,
     volume: f32,
-    looping: bool,
+    group: u32,
+    is_looping: bool,
 }
 
-impl<'a> Sound<'a> {
+impl Sound {
     /// Creates a sound from samples between -1 and 1, with `sample_rate` of them per second.
     ///
-    /// It plays once, at full volume.
+    /// It plays once, at full volume, and is in group 0.
     ///
     /// # Panics
     ///
     /// Panics if the sample rate is 0. For a `const` or `static`, that is an error at compile
     /// time.
-    pub const fn new(samples: &'a [f32], sample_rate: u32) -> Self {
+    pub const fn new(samples: &'static [f32], sample_rate: u32) -> Self {
         assert!(sample_rate > 0, "the sample rate must not be 0");
         Self {
             samples,
             sample_rate,
             volume: 1.0,
-            looping: false,
+            group: 0,
+            is_looping: false,
         }
     }
 
@@ -59,24 +83,58 @@ impl<'a> Sound<'a> {
         self
     }
 
+    /// Returns the sound in a different group, which can be any number.
+    ///
+    /// All sounds of a group are [stopped](Audio::stop) together.
+    pub const fn with_group(mut self, group: u32) -> Self {
+        self.group = group;
+        self
+    }
+
     /// Returns the sound, but repeating without a gap until it's stopped.
     pub const fn looping(mut self) -> Self {
-        self.looping = true;
+        self.is_looping = true;
         self
+    }
+
+    /// The samples of the sound, before applying its volume.
+    pub const fn samples(&self) -> &'static [f32] {
+        self.samples
+    }
+
+    /// The number of samples per second, which is never 0.
+    pub const fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    /// The volume, from 0 to 1.
+    pub const fn volume(&self) -> f32 {
+        self.volume
+    }
+
+    /// The group that the sound is stopped with.
+    pub const fn group(&self) -> u32 {
+        self.group
+    }
+
+    /// Whether the sound repeats until it's stopped.
+    pub const fn is_looping(&self) -> bool {
+        self.is_looping
     }
 }
 
 /// Plays sounds by mixing them into buffers that the backend provides.
 ///
-/// It never allocates, locks or waits, so it can be used in a real-time audio callback.
+/// It never allocates, locks or waits, so it can be used in a real-time audio callback. Up to 32
+/// sounds can play at once, and any more are ignored.
 #[derive(Debug)]
-pub struct Mixer<'a> {
-    voices: [Option<Voice<'a>>; VOICES],
+pub struct Mixer {
+    voices: [Option<Voice>; VOICES],
     sample_rate: u32,
     channels: usize,
 }
 
-impl<'a> Mixer<'a> {
+impl Mixer {
     /// Creates a mixer for an output with this many samples per second and channel.
     ///
     /// # Panics
@@ -89,35 +147,6 @@ impl<'a> Mixer<'a> {
             voices: [None; VOICES],
             sample_rate,
             channels,
-        }
-    }
-
-    /// Starts playing `sound`, along with everything that is already playing.
-    ///
-    /// `group` is any number that [`stop`](Self::stop) can later be called with. Sounds that
-    /// are never stopped separately can share one.
-    ///
-    /// Up to 32 sounds can play at once. Any more are ignored.
-    pub fn play(&mut self, group: u32, sound: Sound<'a>) {
-        if sound.samples.is_empty() {
-            return;
-        }
-        if let Some(slot) = self.voices.iter_mut().find(|slot| slot.is_none()) {
-            *slot = Some(Voice {
-                group,
-                sound,
-                index: 0,
-                fraction: 0,
-            });
-        }
-    }
-
-    /// Stops all sounds that were played with this `group`.
-    pub fn stop(&mut self, group: u32) {
-        for slot in &mut self.voices {
-            if slot.as_ref().is_some_and(|voice| voice.group == group) {
-                *slot = None;
-            }
         }
     }
 
@@ -143,11 +172,33 @@ impl<'a> Mixer<'a> {
     }
 }
 
+impl Audio for Mixer {
+    fn play(&mut self, sound: Sound) {
+        if sound.samples.is_empty() {
+            return;
+        }
+        if let Some(slot) = self.voices.iter_mut().find(|slot| slot.is_none()) {
+            *slot = Some(Voice {
+                sound,
+                index: 0,
+                fraction: 0,
+            });
+        }
+    }
+
+    fn stop(&mut self, group: u32) {
+        for slot in &mut self.voices {
+            if slot.is_some_and(|voice| voice.sound.group == group) {
+                *slot = None;
+            }
+        }
+    }
+}
+
 /// A sound that is being played.
 #[derive(Debug, Clone, Copy)]
-struct Voice<'a> {
-    group: u32,
-    sound: Sound<'a>,
+struct Voice {
+    sound: Sound,
     /// The current sample, which is always inside the sound.
     index: usize,
     /// How far to go towards the next sample, as a multiple of `1 / output_rate`.
@@ -156,14 +207,14 @@ struct Voice<'a> {
     fraction: u32,
 }
 
-impl Voice<'_> {
+impl Voice {
     /// Returns the value at the current position, blending the two samples around it.
     fn sample(&self, output_rate: u32) -> f32 {
         let samples = self.sound.samples;
         let current = samples[self.index];
         let next = match samples.get(self.index + 1) {
             Some(&next) => next,
-            None if self.sound.looping => samples[0],
+            None if self.sound.is_looping => samples[0],
             None => 0.0,
         };
         let fraction = self.fraction as f32 / output_rate as f32;
@@ -185,7 +236,7 @@ impl Voice<'_> {
         }
 
         let length = self.sound.samples.len();
-        if self.sound.looping {
+        if self.sound.is_looping {
             self.index %= length;
         }
         self.index < length
@@ -197,15 +248,15 @@ mod tests {
     use super::*;
 
     /// Plays sounds on a new mono output and returns its first `N` samples.
-    fn play<const N: usize>(sample_rate: u32, sounds: &[Sound<'_>]) -> [f32; N] {
+    fn play<const N: usize>(sample_rate: u32, sounds: &[Sound]) -> [f32; N] {
         let mut mixer = Mixer::new(sample_rate, 1);
         for &sound in sounds {
-            mixer.play(0, sound);
+            mixer.play(sound);
         }
         fill(&mut mixer)
     }
 
-    fn fill<const N: usize>(mixer: &mut Mixer<'_>) -> [f32; N] {
+    fn fill<const N: usize>(mixer: &mut Mixer) -> [f32; N] {
         // The mixer has to overwrite whatever is in the buffer.
         let mut buffer = [9.0; N];
         mixer.fill(&mut buffer);
@@ -223,7 +274,7 @@ mod tests {
     #[test]
     fn plays_the_same_on_every_channel() {
         let mut mixer = Mixer::new(10, 2);
-        mixer.play(0, Sound::new(&[0.5, -0.5], 10));
+        mixer.play(Sound::new(&[0.5, -0.5], 10));
         assert_eq!(fill(&mut mixer), [0.5, 0.5, -0.5, -0.5, 0.0, 0.0]);
     }
 
@@ -252,17 +303,20 @@ mod tests {
 
     #[test]
     fn buffer_sizes_make_no_difference() {
-        let samples: Vec<f32> = (0..500).map(|i| (i as f32 * 0.3).sin()).collect();
+        let samples: &[f32] = (0..500)
+            .map(|i| (i as f32 * 0.3).sin())
+            .collect::<Vec<_>>()
+            .leak();
         let sounds = [
-            Sound::new(&samples, 44_100).with_volume(0.3),
-            Sound::new(&samples, 8_000).with_volume(0.7),
+            Sound::new(samples, 44_100).with_volume(0.3),
+            Sound::new(samples, 8_000).with_volume(0.7),
             Sound::new(&samples[..77], 22_050).looping(),
             Sound::new(&samples[..10], 96_000).looping(),
         ];
         let start = || {
             let mut mixer = Mixer::new(48_000, 2);
             for sound in sounds {
-                mixer.play(0, sound);
+                mixer.play(sound);
             }
             mixer
         };
@@ -279,9 +333,12 @@ mod tests {
 
     #[test]
     fn long_loops_do_not_drift() {
-        let samples: Vec<f32> = (0..100).map(|i| i as f32 / 100.0).collect();
+        let samples = (0..100)
+            .map(|i| i as f32 / 100.0)
+            .collect::<Vec<_>>()
+            .leak();
         let mut mixer = Mixer::new(48_000, 1);
-        mixer.play(0, Sound::new(&samples, 44_100).looping());
+        mixer.play(Sound::new(samples, 44_100).looping());
         // One round takes 108.84 output samples, and 441 of them exactly a second.
         let first: [f32; 48_000] = fill(&mut mixer);
         for _ in 0..100 {
@@ -293,9 +350,9 @@ mod tests {
     fn stops_only_the_given_group() {
         let sound = Sound::new(&[0.25], 10).looping();
         let mut mixer = Mixer::new(10, 1);
-        mixer.play(1, sound);
-        mixer.play(1, sound);
-        mixer.play(2, sound);
+        mixer.play(sound.with_group(1));
+        mixer.play(sound.with_group(1));
+        mixer.play(sound.with_group(2));
         assert_eq!(fill(&mut mixer), [0.75; 2]);
         mixer.stop(1);
         assert_eq!(fill(&mut mixer), [0.25; 2]);
@@ -310,13 +367,13 @@ mod tests {
         let volume = 1.0 / 64.0;
         let mut mixer = Mixer::new(10, 1);
         for _ in 0..VOICES {
-            mixer.play(0, Sound::new(&[1.0; 2], 10).with_volume(volume));
+            mixer.play(Sound::new(&[1.0; 2], 10).with_volume(volume));
         }
         let extra = Sound::new(&[1.0], 10).looping();
-        mixer.play(0, extra);
+        mixer.play(extra);
         assert_eq!(fill(&mut mixer), [0.5, 0.5, 0.0]);
         // Sounds that ended make room for new ones.
-        mixer.play(0, extra);
+        mixer.play(extra);
         assert_eq!(fill(&mut mixer), [1.0; 2]);
     }
 
@@ -345,18 +402,17 @@ mod tests {
     fn output_stays_in_range() {
         let loud = Sound::new(&[1.0, -1.0], 10);
         assert_eq!(play(10, &[loud; 3]), [1.0, -1.0, 0.0]);
-        let broken = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX];
+        static BROKEN: [f32; 4] = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX];
         for rate in [7, 10, 20] {
-            let output: [f32; 16] = play(rate, &[Sound::new(&broken, 10).looping(); 2]);
+            let output: [f32; 16] = play(rate, &[Sound::new(&BROKEN, 10).looping(); 2]);
             assert!(output.iter().all(|sample| sample.abs() <= 1.0));
         }
     }
 
     #[test]
     fn handles_extreme_sample_rates() {
-        let samples = [0.5; 3];
         for (from, to) in [(u32::MAX, 1), (1, u32::MAX), (u32::MAX - 1, u32::MAX)] {
-            let sound = Sound::new(&samples, from);
+            let sound = Sound::new(&[0.5; 3], from);
             assert_eq!(play::<2>(to, &[sound])[0], 0.5);
             assert_eq!(play(to, &[sound.looping()]), [0.5; 100]);
         }
@@ -371,12 +427,12 @@ mod tests {
         let (sender, receiver) = std::sync::mpsc::channel();
         let mut mixer = Mixer::new(10, 1);
         let audio = std::thread::spawn(move || {
-            for (group, sound) in receiver {
-                mixer.play(group, sound);
+            for sound in receiver {
+                mixer.play(sound);
             }
             fill::<2>(&mut mixer)
         });
-        sender.send((0, Sound::new(&[0.5], 10))).unwrap();
+        sender.send(Sound::new(&[0.5], 10)).unwrap();
         drop(sender);
         assert_eq!(audio.join().unwrap(), [0.5, 0.0]);
     }

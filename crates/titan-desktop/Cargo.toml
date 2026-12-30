@@ -8,11 +8,14 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-default = ["gpu"]
+default = ["audio", "gpu"]
+# Plays sounds. On Linux, this needs the headers of ALSA.
+audio = ["dep:cpal"]
 # Draws games on the GPU if there is one.
 gpu = ["dep:pollster", "dep:titan-wgpu"]
 
 [dependencies]
+cpal = { version = "0.18.2", optional = true }
 pollster = { version = "1.0.3", optional = true }
 softbuffer = { version = "0.4.8", default-features = false, features = ["wayland", "wayland-dlopen", "x11", "x11-dlopen"] }
 titan-core.workspace = true

@@ -15,7 +15,7 @@ mod screen;
 mod sprite;
 mod text;
 
-pub use audio::{Mixer, Sound};
+pub use audio::{Audio, Mixer, Silence, Sound};
 pub use canvas::Canvas;
 pub use frame::{Color, Frame};
 pub use game::{Draw, Game};

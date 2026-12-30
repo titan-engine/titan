@@ -14,13 +14,15 @@ mod gpu;
 mod keyboard;
 mod page;
 mod software;
+mod speaker;
 
 use std::{cell::RefCell, error::Error, panic, rc::Rc, time::Duration};
 
 #[cfg(feature = "gpu")]
 use gpu::Gpu;
 use software::Software;
-use titan_core::{Clock, Config, Draw, Frame, Game, Key, Runner};
+use speaker::Speaker;
+use titan_core::{Audio, Clock, Config, Draw, Frame, Game, Key, Runner};
 use wasm_bindgen::{JsCast, JsValue, convert::FromWasmAbi, prelude::Closure};
 use web_sys::{Event, KeyboardEvent, Performance, Window, console};
 
@@ -82,7 +84,11 @@ fn report(error: JsValue) -> Box<dyn Error> {
 /// Shows a game on the page.
 trait Renderer<G> {
     /// Updates the game and shows its next frame.
-    fn render(&mut self, runner: &mut Runner<G, WebClock>) -> Result<(), JsValue>;
+    fn render(
+        &mut self,
+        runner: &mut Runner<G, WebClock>,
+        audio: &mut dyn Audio,
+    ) -> Result<(), JsValue>;
 }
 
 /// What a game needs from the page, apart from a canvas.
@@ -123,20 +129,30 @@ impl Page {
         game: G,
         mut renderer: impl Renderer<G> + 'static,
     ) -> Result<(), JsValue> {
-        let runner = Rc::new(RefCell::new(Runner::new(game, self.clock)));
-        listen_to_keys(&self.window, &runner)?;
+        let app = Rc::new(RefCell::new(App {
+            runner: Runner::new(game, self.clock),
+            speaker: Speaker::new(),
+        }));
+        listen_to_keys(&self.window, &app)?;
         run_every_frame(self.window, move || {
-            renderer.render(&mut runner.borrow_mut())
+            let App { runner, speaker } = &mut *app.borrow_mut();
+            renderer.render(runner, speaker)
         })
     }
+}
+
+/// Everything that events and frames both need.
+struct App<G> {
+    runner: Runner<G, WebClock>,
+    speaker: Speaker,
 }
 
 /// Passes key events on to the game.
 fn listen_to_keys<G: Game + 'static>(
     window: &Window,
-    runner: &Rc<RefCell<Runner<G, WebClock>>>,
+    app: &Rc<RefCell<App<G>>>,
 ) -> Result<(), JsValue> {
-    let state = runner.clone();
+    let state = app.clone();
     listen(window, "keydown", move |event: KeyboardEvent| {
         let Some(key) = keyboard::convert(&event.code()) else {
             return;
@@ -149,17 +165,19 @@ fn listen_to_keys<G: Game + 'static>(
         if keyboard::has_browser_action(key) && !event.ctrl_key() && !event.alt_key() {
             event.prevent_default();
         }
-        state.borrow_mut().input_mut().press(key);
+        let App { runner, speaker } = &mut *state.borrow_mut();
+        speaker.allow();
+        runner.input_mut().press(key);
     })?;
-    let state = runner.clone();
+    let state = app.clone();
     listen(window, "keyup", move |event: KeyboardEvent| {
         if let Some(key) = keyboard::convert(&event.code()) {
-            state.borrow_mut().input_mut().release(key);
+            state.borrow_mut().runner.input_mut().release(key);
         }
     })?;
-    let state = runner.clone();
+    let state = app.clone();
     listen(window, "blur", move |_: Event| {
-        state.borrow_mut().input_mut().release_all();
+        state.borrow_mut().runner.input_mut().release_all();
     })
 }
 
