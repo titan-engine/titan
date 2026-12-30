@@ -16,6 +16,12 @@ impl Color {
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self(u32::from_be_bytes([0, r, g, b]))
     }
+
+    /// Returns the red, green and blue components.
+    pub const fn to_rgb(self) -> [u8; 3] {
+        let [_, r, g, b] = self.0.to_be_bytes();
+        [r, g, b]
+    }
 }
 
 /// A software-rendered [`Canvas`], borrowing its pixels from the backend.
@@ -121,7 +127,9 @@ mod tests {
 
     #[test]
     fn color_layout() {
-        assert_eq!(Color::rgb(0x12, 0x34, 0x56).0, 0x0012_3456);
+        let color = Color::rgb(0x12, 0x34, 0x56);
+        assert_eq!(color.0, 0x0012_3456);
+        assert_eq!(color.to_rgb(), [0x12, 0x34, 0x56]);
     }
 
     #[test]
