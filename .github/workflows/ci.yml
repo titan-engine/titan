@@ -62,7 +62,7 @@ jobs:
       - name: Clippy (web)
         if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
         run: >
-          cargo clippy -p titan-web -p rectangle --locked
+          cargo clippy -p titan-web -p rectangle -p pong --locked
           --target wasm32-unknown-unknown
           -- -D warnings
 
