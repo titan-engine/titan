@@ -1,0 +1,5 @@
+[profile.ci]
+# Report every failure in one run.
+fail-fast = false
+# Kill hanging tests after a minute, instead of waiting for the job to time out.
+slow-timeout = { period = "30s", terminate-after = 2 }

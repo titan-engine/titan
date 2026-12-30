@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push to a PR cancels its previous run. Runs on main always finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # Faster builds, while panics still show file and line numbers.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        id: rust
+        run: >
+          rustup toolchain install stable --profile minimal --no-self-update
+          --component clippy,rustfmt
+          --target wasm32-unknown-unknown,thumbv7em-none-eabihf
+
+      # Each check runs even if an earlier one failed, so one run reports everything.
+      - name: Formatting
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+      # The bare-metal target has no std at all, so it also catches dependencies that need it.
+      - name: Clippy (core on wasm and bare metal)
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+        run: >
+          cargo clippy -p titan-core --locked
+          --target wasm32-unknown-unknown --target thumbv7em-none-eabihf
+          -- -D warnings
+
+      - name: Docs
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+        run: cargo doc --workspace --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  # Uses the Rust version preinstalled on the runners, to skip the download.
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu, windows, macos]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install nextest
+        id: nextest
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
+        with:
+          tool: nextest
+
+      - name: Tests
+        run: cargo nextest run --workspace --locked --profile ci
+
+      # Nextest doesn't run doctests.
+      - name: Doctests
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
+        run: cargo test --workspace --doc --locked
+
+      - name: Run without std
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' && matrix.os == 'ubuntu' }}
+        run: cargo run -p titan-core --example basic --features no-std-examples --locked
+
+  # The only check that branch protection needs to require.
+  ci:
+    name: CI
+    if: ${{ always() }}
+    needs: [lint, test]
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    steps:
+      - name: Fail unless every job succeeded
+        if: ${{ needs.lint.result != 'success' || needs.test.result != 'success' }}
+        run: exit 1
