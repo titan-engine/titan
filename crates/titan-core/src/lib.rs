@@ -10,12 +10,16 @@ mod game;
 mod input;
 mod runner;
 mod screen;
+mod sprite;
+mod text;
 
 pub use frame::{Color, Frame};
 pub use game::{Draw, Game};
 pub use input::{Input, Key};
 pub use runner::Runner;
 pub use screen::{Config, Viewport};
+pub use sprite::Sprite;
+pub use text::text_size;
 
 use core::time::Duration;
 

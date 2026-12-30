@@ -1,3 +1,5 @@
+use core::ops::Range;
+
 /// An opaque color, stored as `0x00RRGGBB`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Color(u32);
@@ -62,20 +64,32 @@ impl<'a> Frame<'a> {
     ///
     /// Parts outside the frame are ignored.
     pub fn fill_rect(&mut self, x: i32, y: i32, width: u32, height: u32, color: Color) {
-        let columns = clip(x, width, self.width);
-        let rows = clip(y, height, self.height);
-        if columns.is_empty() || rows.is_empty() {
-            return;
+        let (columns, rows) = self.clip_rect(x, y, width, height);
+        for row in rows {
+            self.row_mut(row)[columns.clone()].fill(color.0);
         }
-        let stride = self.width as usize;
-        for row in self.pixels[rows.start * stride..rows.end * stride].chunks_exact_mut(stride) {
-            row[columns.clone()].fill(color.0);
-        }
+    }
+
+    /// Returns the columns and rows of a rectangle that are inside the frame.
+    pub(crate) fn clip_rect(
+        &self,
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+    ) -> (Range<usize>, Range<usize>) {
+        (clip(x, width, self.width), clip(y, height, self.height))
+    }
+
+    /// Returns the pixels of a row, which must be inside the frame.
+    pub(crate) fn row_mut(&mut self, row: usize) -> &mut [u32] {
+        let width = self.width as usize;
+        &mut self.pixels[row * width..][..width]
     }
 }
 
 /// Limits the span of `len` pixels from `start` to `0..limit`.
-fn clip(start: i32, len: u32, limit: u32) -> core::ops::Range<usize> {
+fn clip(start: i32, len: u32, limit: u32) -> Range<usize> {
     let limit = i64::from(limit);
     let end = i64::from(start) + i64::from(len);
     i64::from(start).clamp(0, limit) as usize..end.clamp(0, limit) as usize
