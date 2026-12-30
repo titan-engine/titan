@@ -3,7 +3,9 @@
 //! Games don't use this crate directly. They draw on any [`Canvas`](titan_core::Canvas), and
 //! a backend uses a [`Screen`] to show the result.
 
+mod atlas;
 mod canvas;
+mod pages;
 mod screen;
 
 pub use canvas::WgpuCanvas;
@@ -12,14 +14,17 @@ pub use wgpu;
 
 use std::mem;
 
-use canvas::Rect;
+use canvas::Quad;
+use pages::Pages;
 use titan_core::Viewport;
 use wgpu::{
-    Buffer, BufferDescriptor, BufferUsages, Color, CommandEncoderDescriptor, Device, FragmentState,
-    LoadOp, MultisampleState, Operations, PipelineCompilationOptions, PipelineLayoutDescriptor,
-    PrimitiveState, PrimitiveTopology, Queue, RenderPassColorAttachment, RenderPassDescriptor,
-    RenderPipeline, RenderPipelineDescriptor, StoreOp, TextureFormat, TextureView,
-    VertexBufferLayout, VertexState, VertexStepMode, include_wgsl, vertex_attr_array,
+    BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingType, BlendState, Buffer,
+    BufferDescriptor, BufferUsages, Color, ColorTargetState, ColorWrites, CommandEncoderDescriptor,
+    Device, FragmentState, LoadOp, MultisampleState, Operations, PipelineCompilationOptions,
+    PipelineLayoutDescriptor, PrimitiveState, PrimitiveTopology, Queue, RenderPassColorAttachment,
+    RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, ShaderStages, StoreOp,
+    TextureFormat, TextureSampleType, TextureView, TextureViewDimension, VertexBufferLayout,
+    VertexState, VertexStepMode, include_wgsl, vertex_attr_array,
 };
 
 /// Draws games on a GPU, to any texture.
@@ -28,8 +33,9 @@ pub struct Renderer {
     device: Device,
     queue: Queue,
     pipeline: RenderPipeline,
-    /// Holds the rectangles of the current frame, and grows when there are more.
+    /// Holds the quads of the current frame, and grows when there are more.
     buffer: Buffer,
+    pages: Pages,
     canvas: WgpuCanvas,
     resolution: (u32, u32),
 }
@@ -51,26 +57,48 @@ impl Renderer {
     ) -> Self {
         assert!(!format.has_srgb_suffix(), "the format must not be sRGB");
 
-        let shader = device.create_shader_module(include_wgsl!("rect.wgsl"));
-        let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor::default());
+        let shader = device.create_shader_module(include_wgsl!("quad.wgsl"));
+        let page_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("page"),
+            entries: &[BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: false },
+                    view_dimension: TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            bind_group_layouts: &[Some(&page_layout)],
+            ..PipelineLayoutDescriptor::default()
+        });
         let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: Some("rectangles"),
+            label: Some("quads"),
             layout: Some(&layout),
             vertex: VertexState {
                 module: &shader,
                 entry_point: Some("vertex"),
                 compilation_options: PipelineCompilationOptions::default(),
                 buffers: &[Some(VertexBufferLayout {
-                    array_stride: mem::size_of::<Rect>() as u64,
+                    array_stride: mem::size_of::<Quad>() as u64,
                     step_mode: VertexStepMode::Instance,
-                    attributes: &vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Unorm8x4],
+                    attributes: &vertex_attr_array![
+                        0 => Float32x2, 1 => Float32x2, 2 => Uint16x4, 3 => Unorm8x4
+                    ],
                 })],
             },
             fragment: Some(FragmentState {
                 module: &shader,
                 entry_point: Some("fragment"),
                 compilation_options: PipelineCompilationOptions::default(),
-                targets: &[Some(format.into())],
+                targets: &[Some(ColorTargetState {
+                    format,
+                    blend: Some(BlendState::ALPHA_BLENDING),
+                    write_mask: ColorWrites::ALL,
+                })],
             }),
             primitive: PrimitiveState {
                 topology: PrimitiveTopology::TriangleStrip,
@@ -88,6 +116,7 @@ impl Renderer {
             queue,
             pipeline,
             buffer,
+            pages: Pages::new(page_layout),
             canvas: WgpuCanvas::new(resolution),
             resolution,
         }
@@ -103,15 +132,17 @@ impl Renderer {
         size: (u32, u32),
         draw: impl FnOnce(&mut WgpuCanvas),
     ) {
-        self.canvas.rects.clear();
+        self.canvas.reset();
         draw(&mut self.canvas);
 
-        let rects = &self.canvas.rects;
-        if self.buffer.size() < mem::size_of_val(&rects[..]) as u64 {
-            self.buffer = create_buffer(&self.device, rects.len().next_power_of_two());
+        self.pages
+            .update(&mut self.canvas.atlas, &self.device, &self.queue);
+        let WgpuCanvas { quads, batches, .. } = &self.canvas;
+        if self.buffer.size() < mem::size_of_val(&quads[..]) as u64 {
+            self.buffer = create_buffer(&self.device, quads.len().next_power_of_two());
         }
         self.queue
-            .write_buffer(&self.buffer, 0, bytemuck::cast_slice(rects));
+            .write_buffer(&self.buffer, 0, bytemuck::cast_slice(quads));
 
         let mut encoder = self
             .device
@@ -130,7 +161,7 @@ impl Renderer {
             ..RenderPassDescriptor::default()
         });
         let viewport = Viewport::fit(self.resolution, size);
-        if viewport.width > 0 && !rects.is_empty() {
+        if viewport.width > 0 && !quads.is_empty() {
             pass.set_viewport(
                 viewport.x as f32,
                 viewport.y as f32,
@@ -140,18 +171,24 @@ impl Renderer {
                 1.0,
             );
             pass.set_pipeline(&self.pipeline);
-            pass.set_vertex_buffer(0, self.buffer.slice(..));
-            pass.draw(0..4, 0..rects.len() as u32);
+            let ends = batches.iter().skip(1).map(|next| next.start);
+            for (batch, end) in batches.iter().zip(ends.chain([quads.len()])) {
+                pass.set_bind_group(0, self.pages.bind_group(batch.page), &[]);
+                // WebGL can't start at a later instance, but at a later part of the buffer.
+                let start = batch.start * mem::size_of::<Quad>();
+                pass.set_vertex_buffer(0, self.buffer.slice(start as u64..));
+                pass.draw(0..4, 0..(end - batch.start) as u32);
+            }
         }
         drop(pass);
         self.queue.submit([encoder.finish()]);
     }
 }
 
-fn create_buffer(device: &Device, rects: usize) -> Buffer {
+fn create_buffer(device: &Device, quads: usize) -> Buffer {
     device.create_buffer(&BufferDescriptor {
-        label: Some("rectangles"),
-        size: (rects * mem::size_of::<Rect>()) as u64,
+        label: Some("quads"),
+        size: (quads * mem::size_of::<Quad>()) as u64,
         usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })

@@ -1,14 +1,12 @@
-use crate::{Frame, frame::first_pixel, math::Vec2};
-
-/// A small image that can be drawn on a [`Frame`].
+/// A small image that can be drawn on a [`Canvas`](crate::Canvas).
 #[derive(Debug, Clone, Copy)]
-pub struct Sprite<'a> {
-    pixels: &'a [u32],
+pub struct Sprite {
+    pixels: &'static [u32],
     width: u32,
     height: u32,
 }
 
-impl<'a> Sprite<'a> {
+impl Sprite {
     /// Creates a sprite from `0xAARRGGBB` pixels, stored row by row from the top.
     ///
     /// `AA` is the opacity, from `00` for invisible to `FF` for opaque. The colors must not be
@@ -18,7 +16,7 @@ impl<'a> Sprite<'a> {
     ///
     /// Panics if the number of pixels isn't `width * height`. For a `const` or `static`, that
     /// is an error at compile time.
-    pub const fn new(pixels: &'a [u32], width: u32, height: u32) -> Self {
+    pub const fn new(pixels: &'static [u32], width: u32, height: u32) -> Self {
         assert!(
             pixels.len() as u64 == width as u64 * height as u64,
             "pixel count must match the sprite size"
@@ -28,6 +26,11 @@ impl<'a> Sprite<'a> {
             width,
             height,
         }
+    }
+
+    /// The `0xAARRGGBB` pixels, stored row by row from the top.
+    pub const fn pixels(&self) -> &'static [u32] {
+        self.pixels
     }
 
     /// The width in pixels.
@@ -41,35 +44,8 @@ impl<'a> Sprite<'a> {
     }
 }
 
-impl Frame<'_> {
-    /// Draws `sprite` with its top-left corner at `position`, rounded to whole pixels.
-    ///
-    /// Parts outside the frame are ignored.
-    pub fn draw_sprite(&mut self, position: Vec2, sprite: &Sprite<'_>) {
-        let (x, y) = (
-            first_pixel(position.x.into()),
-            first_pixel(position.y.into()),
-        );
-        let columns = x..x.saturating_add_unsigned(sprite.width);
-        let rows = y..y.saturating_add_unsigned(sprite.height);
-        let Some((columns, rows)) = self.clip(columns, rows) else {
-            return;
-        };
-        // The first visible column and row of the sprite.
-        let left = (columns.start as i64 - i64::from(x)) as usize;
-        let top = (rows.start as i64 - i64::from(y)) as usize;
-
-        for (sprite_row, row) in (top..).zip(rows) {
-            let source = &sprite.pixels[sprite_row * sprite.width as usize + left..];
-            for (pixel, &color) in self.row_mut(row)[columns.clone()].iter_mut().zip(source) {
-                *pixel = blend(*pixel, color);
-            }
-        }
-    }
-}
-
 /// Puts an `0xAARRGGBB` color over an opaque one.
-fn blend(under: u32, over: u32) -> u32 {
+pub(crate) fn blend(under: u32, over: u32) -> u32 {
     let [alpha, over @ ..] = over.to_be_bytes();
     let [_, under @ ..] = under.to_be_bytes();
     let channel = |i: usize| {
@@ -83,6 +59,7 @@ fn blend(under: u32, over: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Canvas, Frame, math::Vec2};
 
     #[rustfmt::skip]
     const SPRITE: Sprite = Sprite::new(
@@ -97,7 +74,7 @@ mod tests {
     /// Draws the sprite on a 4x3 frame filled with nines.
     fn draw(x: f32, y: f32) -> [u32; 12] {
         let mut pixels = [9; 12];
-        Frame::new(&mut pixels, 4, 3).draw_sprite(Vec2::new(x, y), &SPRITE);
+        Frame::new(&mut pixels, 4, 3).draw_sprite(Vec2::new(x, y), SPRITE);
         pixels
     }
 
@@ -135,6 +112,7 @@ mod tests {
         for y in [f32::MIN, -3.0, -2.0, 3.0, 4.0, f32::MAX] {
             assert_eq!(draw(0.0, y), [9; 12]);
         }
+        assert_eq!(draw(f32::NAN, 0.0), [9; 12]);
     }
 
     #[test]
