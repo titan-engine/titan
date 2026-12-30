@@ -1,0 +1,17 @@
+[package]
+name = "titan-core"
+description = "Platform-independent, no_std core of the Titan game engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# Gates the no_std examples so `cargo test` / `cargo nextest run` skip them:
+# Cargo ignores `panic = "abort"` for test builds, and they can't build without it.
+no-std-examples = []
+
+[[example]]
+name = "basic"
+required-features = ["no-std-examples"]

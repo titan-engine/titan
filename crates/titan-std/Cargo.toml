@@ -1,0 +1,11 @@
+[package]
+name = "titan-std"
+description = "Standard library backend for the Titan game engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+titan-core.workspace = true

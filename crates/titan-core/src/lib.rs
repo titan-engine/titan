@@ -1,0 +1,16 @@
+//! Platform-independent core of the Titan game engine.
+//!
+//! This crate is `no_std`. Everything it needs from the platform goes through
+//! traits, which backend crates such as `titan-std` implement.
+
+#![cfg_attr(not(test), no_std)]
+
+use core::time::Duration;
+
+/// A monotonic clock.
+pub trait Clock {
+    /// Returns the time elapsed since a fixed, implementation-defined origin.
+    ///
+    /// Later calls never return a smaller value than earlier ones.
+    fn now(&self) -> Duration;
+}
