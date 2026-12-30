@@ -7,6 +7,10 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[dependencies]
+# With `libm`, math gives the same results on every platform, with or without std.
+glam = { version = "0.34.4", default-features = false, features = ["libm"] }
+
 [features]
 # Gates the no_std examples so `cargo test` / `cargo nextest run` skip them:
 # Cargo ignores `panic = "abort"` for test builds, and they can't build without it.

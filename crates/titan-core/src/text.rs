@@ -28,21 +28,42 @@ impl Frame<'_> {
     /// Each pixel of the font becomes a square of `scale` by `scale` pixels. The font covers
     /// ASCII, and other characters are shown as a box. `\n` starts a new line.
     ///
-    /// Use [`text_size`] to align text.
+    /// Use [`draw_text_centered`](Self::draw_text_centered) or [`text_size`] to align text.
     pub fn draw_text(&mut self, x: i32, y: i32, text: &str, scale: u32, color: Color) {
         for (line, row) in text.split('\n').zip(0..) {
-            for (character, column) in line.chars().zip(0..) {
-                let glyph = &GLYPHS[glyph_index(character)];
-                for (bits, glyph_y) in glyph.iter().zip(0..) {
-                    for glyph_x in (0..GLYPH_WIDTH).filter(|glyph_x| bits >> glyph_x & 1 != 0) {
-                        self.fill_rect(
-                            offset(x, column, ADVANCE, glyph_x, scale),
-                            offset(y, row, LINE_HEIGHT, glyph_y, scale),
-                            scale,
-                            scale,
-                            color,
-                        );
-                    }
+            self.draw_line(x, offset(y, row, LINE_HEIGHT, 0, scale), line, scale, color);
+        }
+    }
+
+    /// Like [`draw_text`](Self::draw_text), but with the middle of every line at `x`.
+    ///
+    /// `y` is still the top edge.
+    pub fn draw_text_centered(&mut self, x: i32, y: i32, text: &str, scale: u32, color: Color) {
+        for (line, row) in text.split('\n').zip(0..) {
+            let (width, _) = text_size(line, scale);
+            let left = x.saturating_sub_unsigned(width / 2);
+            self.draw_line(
+                left,
+                offset(y, row, LINE_HEIGHT, 0, scale),
+                line,
+                scale,
+                color,
+            );
+        }
+    }
+
+    fn draw_line(&mut self, x: i32, y: i32, line: &str, scale: u32, color: Color) {
+        for (character, column) in line.chars().zip(0..) {
+            let glyph = &GLYPHS[glyph_index(character)];
+            for (bits, glyph_y) in glyph.iter().zip(0..) {
+                for glyph_x in (0..GLYPH_WIDTH).filter(|glyph_x| bits >> glyph_x & 1 != 0) {
+                    self.fill_rect(
+                        offset(x, column, ADVANCE, glyph_x, scale),
+                        offset(y, 0, 0, glyph_y, scale),
+                        scale,
+                        scale,
+                        color,
+                    );
                 }
             }
         }
@@ -215,6 +236,19 @@ mod tests {
     }
 
     #[test]
+    fn centers_every_line() {
+        let mut centered = [0; 40 * 17];
+        let mut expected = centered;
+        Frame::new(&mut centered, 40, 17).draw_text_centered(20, 0, "abc\nd", 1, Color::WHITE);
+
+        let mut frame = Frame::new(&mut expected, 40, 17);
+        // The lines are 17 and 5 pixels wide.
+        frame.draw_text(12, 0, "abc", 1, Color::WHITE);
+        frame.draw_text(18, 9, "d", 1, Color::WHITE);
+        assert_eq!(centered, expected);
+    }
+
+    #[test]
     fn unknown_characters_are_boxes() {
         assert_eq!(glyph_index('~'), 94);
         for character in ['é', '\t', '\x7f', '🎮'] {
@@ -241,6 +275,7 @@ mod tests {
     fn handles_extreme_values() {
         for (x, y) in [(i32::MIN, i32::MIN), (i32::MAX, i32::MAX), (0, 0)] {
             render("Hi\nthere", u32::MAX, x, y, 2, 2);
+            Frame::new(&mut [0; 4], 2, 2).draw_text_centered(x, y, "Hi\n", u32::MAX, Color::WHITE);
             assert_eq!(render("Hi", 0, x, y, 2, 1), [".."]);
         }
         assert_eq!(text_size("Hi", u32::MAX), (u32::MAX, u32::MAX));

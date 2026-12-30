@@ -4,7 +4,7 @@
 
 use core::time::Duration;
 
-use titan_core::{Color, Config, Draw, Frame, Game, Input, Key};
+use titan_core::{Color, Config, Draw, Frame, Game, Input, Key, math::Vec2};
 
 /// How the game is shown.
 pub const CONFIG: Config = Config {
@@ -24,20 +24,19 @@ const COLORS: [Color; 3] = [
 
 /// The state of the game.
 pub struct Rectangle {
-    x: f32,
-    y: f32,
+    position: Vec2,
     /// The position before the latest update.
-    previous: (f32, f32),
+    previous: Vec2,
     color: usize,
 }
 
 impl Rectangle {
     /// Starts with the rectangle in the center.
     pub fn new() -> Self {
+        let position = Vec2::new(144.0, 80.0);
         Self {
-            x: 144.0,
-            y: 80.0,
-            previous: (144.0, 80.0),
+            position,
+            previous: position,
             color: 0,
         }
     }
@@ -51,15 +50,13 @@ impl Default for Rectangle {
 
 impl Game for Rectangle {
     fn update(&mut self, input: &Input, dt: Duration) {
-        self.previous = (self.x, self.y);
-
-        let axis = |negative: [Key; 2], positive: [Key; 2]| {
-            let held = |keys: [Key; 2]| f32::from(keys.iter().any(|&key| input.is_down(key)));
-            held(positive) - held(negative)
-        };
-        let distance = SPEED * dt.as_secs_f32();
-        self.x += distance * axis([Key::ArrowLeft, Key::KeyA], [Key::ArrowRight, Key::KeyD]);
-        self.y += distance * axis([Key::ArrowUp, Key::KeyW], [Key::ArrowDown, Key::KeyS]);
+        self.previous = self.position;
+        let direction = Vec2::new(
+            input.axis(&[Key::ArrowLeft, Key::KeyA], &[Key::ArrowRight, Key::KeyD]),
+            input.axis(&[Key::ArrowUp, Key::KeyW], &[Key::ArrowDown, Key::KeyS]),
+        );
+        // Moving diagonally shouldn't be faster.
+        self.position += direction.normalize_or_zero() * SPEED * dt.as_secs_f32();
 
         if input.just_pressed(Key::Space) {
             self.color = (self.color + 1) % COLORS.len();
@@ -69,9 +66,14 @@ impl Game for Rectangle {
 
 impl Draw<Frame<'_>> for Rectangle {
     fn draw(&self, frame: &mut Frame<'_>, interpolation: f32) {
-        let x = self.previous.0 + (self.x - self.previous.0) * interpolation;
-        let y = self.previous.1 + (self.y - self.previous.1) * interpolation;
+        let position = self.previous.lerp_monotonic(self.position, interpolation);
         frame.clear(Color::rgb(24, 26, 38));
-        frame.fill_rect(x as i32, y as i32, 32, 20, COLORS[self.color]);
+        frame.fill_rect(
+            position.x as i32,
+            position.y as i32,
+            32,
+            20,
+            COLORS[self.color],
+        );
     }
 }

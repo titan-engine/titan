@@ -185,6 +185,25 @@ impl Input {
         self.released.contains(key as u8)
     }
 
+    /// Returns the direction that the player is steering in along an axis.
+    ///
+    /// This is -1 if any of the `negative` keys is down, 1 if any of the `positive` ones is,
+    /// and 0 if both or neither are.
+    ///
+    /// ```
+    /// use titan_core::{Input, Key, math::Vec2};
+    ///
+    /// # let input = Input::default();
+    /// let direction = Vec2::new(
+    ///     input.axis(&[Key::KeyA, Key::ArrowLeft], &[Key::KeyD, Key::ArrowRight]),
+    ///     input.axis(&[Key::KeyW, Key::ArrowUp], &[Key::KeyS, Key::ArrowDown]),
+    /// );
+    /// ```
+    pub fn axis(&self, negative: &[Key], positive: &[Key]) -> f32 {
+        let any_down = |keys: &[Key]| f32::from(keys.iter().any(|&key| self.is_down(key)));
+        any_down(positive) - any_down(negative)
+    }
+
     /// Records that `key` was pressed. Does nothing if it's already down, as with key repeat.
     pub fn press(&mut self, key: Key) {
         if !self.is_down(key) {
@@ -241,6 +260,23 @@ mod tests {
         input.end_update();
         input.press(Key::Space);
         assert!(input.is_down(Key::Space) && !input.just_pressed(Key::Space));
+    }
+
+    #[test]
+    fn axis_combines_keys() {
+        let mut input = Input::default();
+        let axis = |input: &Input| input.axis(&[Key::KeyA, Key::ArrowLeft], &[Key::KeyD]);
+        assert_eq!(axis(&input), 0.0);
+
+        input.press(Key::KeyA);
+        assert_eq!(axis(&input), -1.0);
+        input.press(Key::ArrowLeft);
+        assert_eq!(axis(&input), -1.0);
+        input.press(Key::KeyD);
+        assert_eq!(axis(&input), 0.0);
+        input.release_all();
+        input.press(Key::KeyD);
+        assert_eq!(axis(&input), 1.0);
     }
 
     #[test]
