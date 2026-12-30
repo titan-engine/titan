@@ -136,14 +136,56 @@ jobs:
     timeout-minutes: 15
     steps: *test-steps
 
+  # Builds Pong like for a real website, and plays it in a browser.
+  web:
+    name: Web
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Trunk
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
+        with:
+          tool: trunk
+
+      # Like the tests, this uses the preinstalled Rust version.
+      - name: Install Rust's wasm target
+        run: rustup target add wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: false
+          # Trunk downloads wasm-bindgen and wasm-opt to here.
+          cache-directories: ~/.cache/trunk
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build Pong
+        run: trunk build --release --locked
+        working-directory: examples/pong
+
+      # Most web servers compress each file on its own, often with gzip.
+      - name: Show the download size
+        run: |
+          size=$(for file in *; do gzip -9 < "$file"; done | wc -c)
+          echo "Pong is a download of $((size / 1000)) kB, compressed with gzip." >> "$GITHUB_STEP_SUMMARY"
+        working-directory: examples/pong/dist
+
+      - name: Play Pong in a browser
+        run: python3 examples/pong/check-web.py
+
   # The only check that branch protection needs to require.
   ci:
     name: CI
     if: ${{ always() }}
-    needs: [lint, test]
+    needs: [lint, test, web]
     runs-on: ubuntu-slim
     timeout-minutes: 2
     steps:
       - name: Fail unless every job succeeded
-        if: ${{ needs.lint.result != 'success' || needs.test.result != 'success' }}
+        if: >-
+          ${{ needs.lint.result != 'success' || needs.test.result != 'success'
+          || needs.web.result != 'success' }}
         run: exit 1
